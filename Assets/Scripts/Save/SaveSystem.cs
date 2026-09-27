@@ -1,0 +1,535 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using ProjectMine.Economy;
+using ProjectMine.Items;
+using ProjectMine.Player;
+using ProjectMine.Voxel;
+using ProjectMine.World;
+using UnityEngine;
+using Debug = UnityEngine.Debug;
+
+namespace ProjectMine.Save
+{
+    public enum LoadStatus
+    {
+        Ok,
+        NoFile,
+        VersionMismatch,
+        Corrupt,
+    }
+
+    public struct SaveReport
+    {
+        public bool Ok;
+        public string Path;
+        public int Bytes;
+        public int ChangedBlocks;
+        public int ChangedChunks;
+        public int RawDeltaBytes;
+        public double Milliseconds;
+        public string Message;
+    }
+
+    public struct LoadReport
+    {
+        public LoadStatus Status;
+        public string Path;
+        public int Bytes;
+        public int RestoredBlocks;
+        public int FileVersion;
+        public double Milliseconds;
+        public string Message;
+
+        public bool Ok => Status == LoadStatus.Ok;
+    }
+
+    /// <summary>
+    /// SPEC 10장 세이브. 슬롯 1개, <see cref="Application.persistentDataPath"/> 아래에 둔다.
+    ///
+    /// 형식은 **JSON 한 파일 + 복셀 델타만 GZip base64** 다.
+    /// 스칼라 상태(소지금·부채·날짜·위치·인벤)는 디버깅할 때 눈으로 봐야 하는 값이라 평문 JSON 으로 두고,
+    /// 사람이 절대 읽지 않을 복셀 델타만 압축한다. 델타를 JSON 객체 배열로 적으면 칸당 30바이트쯤
+    /// 되는데, 지금 방식은 압축 전 3바이트다.
+    ///
+    /// 참조를 들고 있지 않고 필요한 것을 인자로 받는다. 테스트에서 씬 없이 부를 수 있어야 한다.
+    /// </summary>
+    public static class SaveSystem
+    {
+        public static string DefaultPath =>
+            Path.Combine(Application.persistentDataPath, SaveFormat.FileName);
+
+        public static bool Exists(string path = null) => File.Exists(path ?? DefaultPath);
+
+        public static bool Delete(string path = null)
+        {
+            path ??= DefaultPath;
+            if (!File.Exists(path)) return false;
+            File.Delete(path);
+            return true;
+        }
+
+        // --- 저장 ---
+
+        /// <summary>지금 상태를 SaveFile 로 뜬다. 파일로 쓰지는 않는다.</summary>
+        public static SaveFile Capture(VoxelWorld world, Transform player, FirstPersonController controller,
+                                       Inventory inventory, Finances finances, PickaxeRack rack, GameClock clock,
+                                       out VoxelDelta.EncodeResult delta,
+                                       Minecart cart = null,
+                                       MachineYard yard = null, Hotbar hotbar = null)
+        {
+            var file = new SaveFile
+            {
+                version = SaveFormat.CurrentVersion,
+                seed = world != null ? world.seed : 0,
+            };
+
+            if (player != null)
+            {
+                Vector3 p = player.position;
+                file.player.posX = p.x;
+                file.player.posY = p.y;
+                file.player.posZ = p.z;
+                file.player.yaw = player.eulerAngles.y;
+                file.player.pitch = controller != null ? controller.Pitch : 0f;
+            }
+
+            if (finances != null)
+            {
+                file.economy.money = finances.Money;
+                file.economy.debt = finances.Debt;
+                file.economy.bankrupt = finances.IsBankrupt;
+            }
+            if (clock != null) file.economy.elapsedGameSeconds = clock.ElapsedGameSeconds;
+
+            if (inventory != null)
+            {
+                var types = new int[inventory.SlotCount];
+                var counts = new int[inventory.SlotCount];
+                for (int i = 0; i < inventory.SlotCount; i++)
+                {
+                    var slot = inventory.GetSlot(i);
+                    types[i] = (int)slot.Type;
+                    counts[i] = slot.Count;
+                }
+                file.inventory.slotTypes = types;
+                file.inventory.slotCounts = counts;
+            }
+
+            // 보유 곡괭이는 위 인벤 배열이 담는다. 여기는 장착만.
+            if (rack != null)
+                file.pickaxes.equipped = rack.Equipped.HasValue ? (int)rack.Equipped.Value : -1;
+
+            CaptureMachines(file, yard);
+
+            if (hotbar != null) file.hotbar.selected = hotbar.SelectedIndex;
+
+            // 수레: 설치돼 있을 때만 칸과 인벤. 달리던 중이면 발 위치의 칸(CartRailCell) — 복원되면 그 칸에 정렬돼 선다.
+            file.minecart.placed = yard != null && yard.CartPlaced && yard.CartRailCell(out var cartCell);
+            if (file.minecart.placed && cart != null)
+            {
+                yard.CartRailCell(out cartCell);
+                file.minecart.cellX = cartCell.x;
+                file.minecart.cellY = cartCell.y;
+                file.minecart.cellZ = cartCell.z;
+
+                var cartTypes = new int[cart.Inventory.SlotCount];
+                var cartCounts = new int[cart.Inventory.SlotCount];
+                for (int i = 0; i < cart.Inventory.SlotCount; i++)
+                {
+                    var slot = cart.Inventory.GetSlot(i);
+                    cartTypes[i] = (int)slot.Type;
+                    cartCounts[i] = slot.Count;
+                }
+                file.minecart.slotTypes = cartTypes;
+                file.minecart.slotCounts = cartCounts;
+            }
+
+            delta = world != null
+                ? VoxelDelta.Encode(world, file.seed)
+                : new VoxelDelta.EncodeResult { Bytes = Array.Empty<byte>() };
+
+            file.voxelDelta = Convert.ToBase64String(delta.Bytes);
+            file.statChangedBlocks = delta.ChangedBlocks;
+            file.statChangedChunks = delta.ChangedChunks;
+            file.statSavedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+
+            return file;
+        }
+
+        /// <summary>
+        /// 2a 설치물. 광맥은 결정론적이라 저장하지 않고, 어느 광맥에 무엇이 붙었는지만 남긴다.
+        /// </summary>
+        static void CaptureMachines(SaveFile file, MachineYard yard)
+        {
+            if (yard == null) return;
+
+            var extractors = new List<ExtractorSave>();
+            foreach (var e in yard.Extractors)
+            {
+                if (e == null) continue;
+                var slot = e.Inventory.GetSlot(0);
+                Vector3 p = e.transform.position;
+                extractors.Add(new ExtractorSave
+                {
+                    tier = (int)e.Tier,
+                    veinX = e.VeinOrigin.x, veinY = e.VeinOrigin.y, veinZ = e.VeinOrigin.z,
+                    veinType = (int)e.VeinType,
+                    posX = p.x, posY = p.y, posZ = p.z,
+                    itemType = (int)slot.Type,
+                    itemCount = slot.Count,
+                });
+            }
+            file.machines.extractors = extractors.ToArray();
+
+            var boxes = new List<BoxSave>();
+            foreach (var b in yard.Boxes)
+            {
+                if (b == null) continue;
+                var types = new int[b.Inventory.SlotCount];
+                var counts = new int[b.Inventory.SlotCount];
+                for (int i = 0; i < b.Inventory.SlotCount; i++)
+                {
+                    var slot = b.Inventory.GetSlot(i);
+                    types[i] = (int)slot.Type;
+                    counts[i] = slot.Count;
+                }
+                boxes.Add(new BoxSave
+                {
+                    cellX = b.Cell.x, cellY = b.Cell.y, cellZ = b.Cell.z,
+                    yaw = b.transform.eulerAngles.y,
+                    slotTypes = types, slotCounts = counts,
+                });
+            }
+            file.machines.boxes = boxes.ToArray();
+
+            CaptureConveyors(file, yard);
+            CaptureRails(file, yard);
+        }
+
+        /// <summary>2c 레일·레버·하역장.</summary>
+        static void CaptureRails(SaveFile file, MachineYard yard)
+        {
+            var rails = new List<RailSave>();
+            if (yard.Rails != null)
+                foreach (var p in yard.Rails.All)
+                    rails.Add(new RailSave { cellX = p.Cell.x, cellY = p.Cell.y, cellZ = p.Cell.z, kind = (int)p.Kind, facing = (int)p.Facing });
+            file.machines.rails = rails.ToArray();
+
+            var levers = new List<LeverSave>();
+            foreach (var l in yard.Levers)
+                if (l != null) levers.Add(new LeverSave { cellX = l.Cell.x, cellY = l.Cell.y, cellZ = l.Cell.z, facing = (int)l.Facing });
+            file.machines.levers = levers.ToArray();
+
+            var docks = new List<DockSave>();
+            foreach (var d in yard.Docks)
+                if (d != null) docks.Add(new DockSave { cellX = d.Cell.x, cellY = d.Cell.y, cellZ = d.Cell.z, facing = (int)d.Facing, mode = (int)d.Mode });
+            file.machines.docks = docks.ToArray();
+        }
+
+        /// <summary>
+        /// 설치된 컨베이어. 실린 아이템과 진행도까지 남긴다 —
+        /// 라인에 아이템 수십 개가 흘러가는 중에 저장했다가 불러오면 그게 사라지는 것이 눈에 띈다.
+        /// </summary>
+        static void CaptureConveyors(SaveFile file, MachineYard yard)
+        {
+            var net = yard.Conveyors;
+            if (net == null) { file.machines.conveyors = System.Array.Empty<ConveyorSave>(); return; }
+
+            var list = new List<ConveyorSave>(net.Count);
+            foreach (int i in net.AliveIndices())
+            {
+                var c = net.CellOf(i);
+                list.Add(new ConveyorSave
+                {
+                    cellX = c.x, cellY = c.y, cellZ = c.z,
+                    kind = (int)net.KindOf(i),
+                    facing = (int)net.FacingOf(i),
+                    liftUp = net.LiftsUp(i),
+                    itemType = (int)net.ItemOn(i),
+                    progress = net.ProgressOf(i),
+                });
+            }
+            file.machines.conveyors = list.ToArray();
+        }
+
+        static void RestoreMachines(SaveFile file, MachineYard yard)
+        {
+            if (yard == null) return;
+
+            // 지금 놓여 있는 것을 전부 치우고 파일 내용으로 다시 세운다.
+            // 남겨 두면 저장 후에 설치한 것이 그대로 남는다.
+            yard.Clear();
+
+            if (file.machines.extractors != null)
+            {
+                foreach (var e in file.machines.extractors)
+                {
+                    // 저장된 posX/Y/Z 는 읽지 않는다 — 자리는 광맥 원점에서 다시 계산한다 (MachineYard.RestoreExtractor).
+                    var restored = yard.RestoreExtractor(
+                        new Vector3Int(e.veinX, e.veinY, e.veinZ),
+                        (BlockType)e.veinType,
+                        (ExtractorTier)e.tier);
+                    if (restored == null) continue;
+
+                    restored.Inventory.Restore(new[] { e.itemType }, new[] { e.itemCount });
+                }
+            }
+
+            if (file.machines.boxes != null)
+            {
+                foreach (var b in file.machines.boxes)
+                {
+                    var box = yard.RestoreBox(new Vector3Int(b.cellX, b.cellY, b.cellZ), b.yaw);
+                    if (box != null) box.Inventory.Restore(b.slotTypes, b.slotCounts);
+                }
+            }
+
+            var net = yard.Conveyors;
+            if (net != null && file.machines.conveyors != null)
+            {
+                foreach (var c in file.machines.conveyors)
+                    net.Restore(new Vector3Int(c.cellX, c.cellY, c.cellZ),
+                                (ConveyorKind)c.kind,
+                                (Facing)c.facing,
+                                c.liftUp,
+                                (ItemType)c.itemType,
+                                c.progress);
+            }
+
+            // 2c: 레일 → 레버 → 하역장. 레버·하역장은 붙을 레일 칸을 다시 찾는다 (RefreshWiring).
+            if (file.machines.rails != null)
+                foreach (var r in file.machines.rails)
+                    yard.RestoreRail(new Vector3Int(r.cellX, r.cellY, r.cellZ), (RailKind)r.kind, (Facing)r.facing);
+            if (file.machines.levers != null)
+                foreach (var l in file.machines.levers)
+                    yard.RestoreLever(new Vector3Int(l.cellX, l.cellY, l.cellZ), (Facing)l.facing);
+            if (file.machines.docks != null)
+                foreach (var d in file.machines.docks)
+                    yard.RestoreDock(new Vector3Int(d.cellX, d.cellY, d.cellZ), (Facing)d.facing, (DockMode)d.mode);
+        }
+
+        public static SaveReport Save(VoxelWorld world, Transform player, FirstPersonController controller,
+                                      Inventory inventory, Finances finances, PickaxeRack rack, GameClock clock,
+                                      string path = null, Minecart cart = null,
+                                      MachineYard yard = null, Hotbar hotbar = null)
+        {
+            path ??= DefaultPath;
+            var watch = Stopwatch.StartNew();
+            try
+            {
+                var file = Capture(world, player, controller, inventory, finances, rack, clock, out var delta,
+                                   cart, yard, hotbar);
+                string json = JsonUtility.ToJson(file, prettyPrint: true);
+
+                string dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllText(path, json);
+                watch.Stop();
+
+                var report = new SaveReport
+                {
+                    Ok = true,
+                    Path = path,
+                    Bytes = System.Text.Encoding.UTF8.GetByteCount(json),
+                    ChangedBlocks = delta.ChangedBlocks,
+                    ChangedChunks = delta.ChangedChunks,
+                    RawDeltaBytes = delta.RawBytes,
+                    Milliseconds = watch.Elapsed.TotalMilliseconds,
+                    Message = "저장했다",
+                };
+                Debug.Log($"[세이브] 저장 완료 — {report.Bytes:N0} 바이트, " +
+                          $"바뀐 칸 {report.ChangedBlocks:N0}개 / 청크 {report.ChangedChunks}개, " +
+                          $"{report.Milliseconds:0.0} ms\n        {path}");
+                return report;
+            }
+            catch (Exception e)
+            {
+                watch.Stop();
+                Debug.LogError($"[세이브] 저장 실패 — {e.GetType().Name}: {e.Message}");
+                return new SaveReport { Ok = false, Path = path, Message = $"저장 실패: {e.Message}" };
+            }
+        }
+
+        // --- 불러오기 ---
+
+        /// <summary>
+        /// 파일을 읽어 검사만 한다. 월드를 건드리지 않는다.
+        /// 버전이 다르면 여기서 걸러진다.
+        /// </summary>
+        public static LoadReport Read(out SaveFile file, string path = null)
+        {
+            path ??= DefaultPath;
+            file = null;
+
+            if (!File.Exists(path))
+                return new LoadReport
+                {
+                    Status = LoadStatus.NoFile, Path = path,
+                    Message = "저장된 게임이 없다",
+                };
+
+            try
+            {
+                string json = File.ReadAllText(path);
+                var parsed = JsonUtility.FromJson<SaveFile>(json);
+                if (parsed == null)
+                    return new LoadReport
+                    {
+                        Status = LoadStatus.Corrupt, Path = path,
+                        Message = "저장 파일을 읽을 수 없다",
+                    };
+
+                if (parsed.version != SaveFormat.CurrentVersion)
+                    return new LoadReport
+                    {
+                        Status = LoadStatus.VersionMismatch, Path = path,
+                        FileVersion = parsed.version,
+                        Bytes = System.Text.Encoding.UTF8.GetByteCount(json),
+                        Message = $"저장 파일 버전 {parsed.version} 은 이 버전({SaveFormat.CurrentVersion})에서 읽을 수 없다",
+                    };
+
+                file = parsed;
+                return new LoadReport
+                {
+                    Status = LoadStatus.Ok, Path = path,
+                    FileVersion = parsed.version,
+                    Bytes = System.Text.Encoding.UTF8.GetByteCount(json),
+                };
+            }
+            catch (Exception e)
+            {
+                return new LoadReport
+                {
+                    Status = LoadStatus.Corrupt, Path = path,
+                    Message = $"저장 파일이 손상됐다: {e.Message}",
+                };
+            }
+        }
+
+        /// <summary>
+        /// 파일을 읽어 월드와 상태에 적용한다.
+        ///
+        /// 월드는 저장된 시드로 **다시 생성한 뒤** 델타를 얹는다.
+        /// 지금 화면에 있는 월드에 그냥 덮어쓰면, 저장 후에 판 자리가 남아 있게 된다.
+        /// </summary>
+        public static LoadReport Load(VoxelWorld world, Transform player, FirstPersonController controller,
+                                      Inventory inventory, Finances finances, PickaxeRack rack, GameClock clock,
+                                      string path = null, Minecart cart = null,
+                                      MachineYard yard = null, Hotbar hotbar = null)
+        {
+            var watch = Stopwatch.StartNew();
+            var report = Read(out var file, path);
+            if (!report.Ok)
+            {
+                watch.Stop();
+                Debug.LogWarning($"[세이브] 불러오기 거부 — {report.Message}");
+                return report;
+            }
+
+            try
+            {
+                if (world != null)
+                {
+                    world.seed = file.seed;
+                    world.Generate();   // 저장된 시드로 초기 상태를 되만든다
+
+                    byte[] blob = string.IsNullOrEmpty(file.voxelDelta)
+                        ? Array.Empty<byte>()
+                        : Convert.FromBase64String(file.voxelDelta);
+                    report.RestoredBlocks = VoxelDelta.Apply(blob, world);
+                    world.FlushDirtyChunks();
+
+                    // 치트로 놓은 광맥의 블록은 델타에 실려 살아나지만 원점 표는 런타임 전용이라
+                    // 사라진다. 그대로 두면 광맥이 보이는데 추출기를 못 얹는 상태가 된다.
+                    // 표를 저장하는 대신 지형에서 되짚는다 — 세이브 형식이 안 늘어난다.
+                    world.RebuildVeinOverrides();
+                }
+
+                if (player != null)
+                {
+                    // CharacterController 가 붙어 있으면 위치 대입이 먹히지 않는다. 잠시 끈다.
+                    var cc = player.GetComponent<CharacterController>();
+                    bool had = cc != null && cc.enabled;
+                    if (had) cc.enabled = false;
+
+                    player.position = new Vector3(file.player.posX, file.player.posY, file.player.posZ);
+                    player.rotation = Quaternion.Euler(0f, file.player.yaw, 0f);
+                    if (controller != null) controller.RestoreLook(file.player.yaw, file.player.pitch);
+
+                    if (had) cc.enabled = true;
+                }
+
+                finances?.Restore(file.economy.money, file.economy.debt, file.economy.bankrupt);
+                if (clock != null) clock.RestoreElapsed(file.economy.elapsedGameSeconds);
+                // 인벤(핫바 0~8 + 곡괭이 + 설치물 재고)을 먼저 되돌리고, 그 위에 장착을 얹는다.
+                // 인벤 복원이 Changed 를 쏘면 랙이 "장착 곡괭이가 아직 있나" 를 스스로 맞추지만,
+                // 파일에 적힌 장착 티어가 최종이다.
+                inventory?.Restore(file.inventory.slotTypes, file.inventory.slotCounts);
+
+                if (rack != null)
+                {
+                    PickaxeTier? equipped = file.pickaxes.equipped >= 0
+                        ? (PickaxeTier)file.pickaxes.equipped
+                        : (PickaxeTier?)null;
+                    rack.Restore(null, equipped);
+                }
+
+                RestoreMachines(file, yard);
+
+                // 고른 칸만 되돌린다. 칸 내용은 인벤이 이미 복원했다.
+                // SelectionChanged 를 안 쏘는 이유는 Hotbar.Restore 주석에 있다 (곡괭이 장착의 원천은 하나여야 한다).
+                hotbar?.Restore(file.hotbar.selected);
+
+                // 수레: RestoreMachines 가 레일을 다시 세운 뒤에 그 칸에 놓는다(Yard.Clear 가 내려 두었다).
+                // 달리던 중이었어도 그 칸에 정렬돼 선다 — 폴리라인은 옛것이라 이어 달리지 않는다 (탄 사람은 내린다).
+                if (cart != null)
+                {
+                    cart.EndTravel();
+                    bool seated = false;
+                    if (file.minecart.placed && yard != null)
+                    {
+                        var cell = new Vector3Int(file.minecart.cellX, file.minecart.cellY, file.minecart.cellZ);
+                        seated = yard.RestoreCart(cell);
+                        if (seated) cart.Inventory.Restore(file.minecart.slotTypes, file.minecart.slotCounts);
+                        else
+                        {
+                            // 손상된 파일(설치 칸에 레일이 없다). 산 물건은 사라지지 않는다 — 수레와 내용물을 인벤으로 돌린다.
+                            // 인벤(1,800)이 수레(2,000)보다 작아 다 못 들어갈 수 있다 — 그때는 몇 개가 사라졌는지 적어도 남긴다.
+                            int back = inventory.Add(ItemType.Minecart, 1);
+                            var tmp = new Inventory(Inventory.MinecartSlotCount);
+                            tmp.Restore(file.minecart.slotTypes, file.minecart.slotCounts);
+                            int moved = 0, lost = 0;
+                            foreach (var slot in tmp.Contents()) { int n = inventory.Add(slot.Type, slot.Count); moved += n; lost += slot.Count - n; }
+                            UnityEngine.Debug.LogWarning($"[세이브] 수레 칸 {cell} 에 레일이 없다 — 수레{(back == 1 ? "" : "(자리 없음, 사라짐)")}와 내용물 {moved}개를 인벤으로 돌렸다"
+                                                         + (lost > 0 ? $" (자리가 없어 {lost}개는 사라졌다)" : ""));
+                        }
+                    }
+                    if (!seated)
+                    {
+                        cart.Inventory.Clear();
+                        cart.gameObject.SetActive(false);
+                    }
+                }
+
+                watch.Stop();
+                report.Milliseconds = watch.Elapsed.TotalMilliseconds;
+                report.Message = "불러왔다";
+                Debug.Log($"[세이브] 불러오기 완료 — 되돌린 칸 {report.RestoredBlocks:N0}개, " +
+                          $"{report.Milliseconds:0.0} ms\n        {report.Path}");
+                return report;
+            }
+            catch (Exception e)
+            {
+                watch.Stop();
+                Debug.LogError($"[세이브] 불러오기 실패 — {e.GetType().Name}: {e.Message}");
+                return new LoadReport
+                {
+                    Status = LoadStatus.Corrupt, Path = report.Path,
+                    Message = $"불러오기 실패: {e.Message}",
+                };
+            }
+        }
+    }
+}

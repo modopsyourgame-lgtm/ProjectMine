@@ -1,0 +1,486 @@
+using System.Collections.Generic;
+using ProjectMine.Economy;
+using ProjectMine.Items;
+using ProjectMine.Player;
+using ProjectMine.UI;
+using ProjectMine.Voxel;
+using ProjectMine.World;
+using UnityEngine;
+
+namespace ProjectMine.Game
+{
+    /// <summary>
+    /// 씬에 이 컴포넌트 하나만 놓으면 광산 / 지상 구역 / 플레이어 / 경제 / UI 가 만들어진다.
+    /// 프리팹·씬 에셋을 손으로 관리하지 않아도 되게 전부 코드로 조립한다.
+    ///
+    /// 플레이어는 SPEC 2장 지상 구역의 상점 앞에서 시작한다.
+    /// </summary>
+    public class GameBootstrap : MonoBehaviour
+    {
+        [Header("배경")]
+        [Tooltip("SPEC 9장: 광산 내부는 항상 깜깜하다. 조명 시스템은 범위 밖이라 배경만 어둡게 둔다.")]
+        public Color background = new Color(0.02f, 0.02f, 0.03f, 1f);
+
+        [Header("개발용 치트")]
+        [Tooltip("치트 전체 스위치. 끄면 시작 소지금과 F5~F9 / 1/2/3 단축키가 전부 죽는다. 출시 전에 끈다.")]
+        public bool debugCheats = true;
+
+        [Tooltip("시작 소지금. 기본 0 (SPEC 7장). debugCheats 가 꺼져 있으면 무시하고 0 으로 시작한다.")]
+        public int debugStartMoney = 0;
+
+        public VoxelWorld World { get; private set; }
+        public SurfaceWorld Surface { get; private set; }
+        public FirstPersonController PlayerController { get; private set; }
+        public PlayerMiner Miner { get; private set; }
+        public GoldPanning Panning { get; private set; }
+        public SurfaceInteractor Interactor { get; private set; }
+        public BlockHighlight Highlight { get; private set; }
+        public PlayerDiagnostics Diagnostics { get; private set; }
+        public Camera PlayerCamera { get; private set; }
+
+        public Inventory Inventory { get; private set; }
+        public HotbarView HotbarView { get; private set; }
+        public Finances Finances { get; private set; }
+        public PickaxeRack Pickaxes { get; private set; }
+        public Shop Shop { get; private set; }
+        public GameClock Clock { get; private set; }
+        public HudView Hud { get; private set; }
+        public ShopView ShopView { get; private set; }
+        public DebugCheats Cheats { get; private set; }
+        public PauseMenuView PauseMenu { get; private set; }
+        public PauseMenuController Pause { get; private set; }
+        public Minecart Cart { get; private set; }
+        public MachineYard Yard { get; private set; }
+        public StorageView MachineView { get; private set; }
+        public InventoryPanelView InventoryPanel { get; private set; }
+        public LeverView LeverView { get; private set; }
+        public DockView DockView { get; private set; }
+
+        /// <summary>지금 무엇을 설치할지. TAB 패널·R 순환·조준 안내가 모두 이걸 본다.</summary>
+        /// <summary>화면 하단 빠른 선택. 무엇을 설치할지의 **유일한** 원천이다.</summary>
+        public Hotbar Hotbar { get; private set; }
+
+        /// <summary>커서·조작 소유권. 모달이 하나라도 열려 있으면 조작을 막는다.</summary>
+        public UiGate Gate { get; private set; }
+        public StorageView CartView { get; private set; }
+
+        /// <summary>상점 앞에 수레를 두면 그 안의 아이템도 판매 대상이 된다 (m).</summary>
+        public float cartShopRange = 8f;
+
+        void Awake()
+        {
+            World = BuildWorld();
+            Surface = BuildSurface(World);
+            BuildEconomy();
+            BuildPlayer(World, Surface);
+            BuildCart(Surface);
+            BuildYard(Surface);
+            BuildCheats();
+            BuildUi();
+            WireInteractions();
+            BuildPauseController();
+
+            Debug.Log($"[GameBootstrap] 시작 — {Finances}, 상환 기한 {GameClock.LoanTermDays}일" +
+                      $"({GameClock.LoanTermYears}년), 곡괭이 {Pickaxes}. " +
+                      "E = 상점/사금, TAB = 인벤토리, 1~9 = 핫바, Q = 설치 / X = 철거 / R = 방향 회전, F1 = 진단 덤프" +
+                      (debugCheats ? "\n[치트 켜짐] F5 = 소지금 +10,000, F6 = 인벤 채우기, F7 = 곡괭이 전 티어, F8 = 설치물, F9 = 테스트 광맥"
+                                   : "\n[치트 꺼짐]"));
+        }
+
+        VoxelWorld BuildWorld()
+        {
+            var go = new GameObject("VoxelWorld");
+            go.transform.SetParent(transform, false);
+            var world = go.AddComponent<VoxelWorld>();
+            world.Generate();
+            return world;
+        }
+
+        SurfaceWorld BuildSurface(VoxelWorld world)
+        {
+            var go = new GameObject("SurfaceWorld");
+            go.transform.SetParent(transform, false);
+            var surface = go.AddComponent<SurfaceWorld>();
+            surface.Build(world);
+            return surface;
+        }
+
+        void BuildEconomy()
+        {
+            Inventory = Inventory.CreatePlayer();   // 핫바 9 + 본 격자 18. 전부 빈 칸으로 시작한다
+
+            // SPEC 7장은 소지금 0 / 부채 10,000 이다. debugStartMoney 는 개발용 예외라
+            // 치트가 꺼져 있으면 값이 뭐든 무시한다.
+            int startMoney = debugCheats ? debugStartMoney : 0;
+            Finances = new Finances(startMoney);
+            if (startMoney != 0)
+                Debug.Log($"[치트] 시작 소지금 {startMoney:N0} (debugStartMoney)");
+
+            Pickaxes = new PickaxeRack(Inventory);   // 맨손으로 시작한다 (SPEC 1장 루프). 보유는 인벤에서 파생
+            Shop = new Shop(Inventory, Finances, Pickaxes);
+
+            var clockGo = new GameObject("GameClock");
+            clockGo.transform.SetParent(transform, false);
+            Clock = clockGo.AddComponent<GameClock>();
+        }
+
+        /// <summary>
+        /// SPEC 4-1 광산수레. 실체는 하나뿐이고 레일 칸에 설치(MachineYard.InstallCart)되기 전에는 씬에 있되 꺼져 있다.
+        /// 만들어 두고 켜고 끄는 쪽이, 설치할 때 조립하는 것보다 세이브 복원이 단순하다.
+        /// </summary>
+        void BuildCart(SurfaceWorld surface)
+        {
+            var go = new GameObject("Minecart");
+            go.transform.SetParent(transform, false);
+
+            Cart = go.AddComponent<Minecart>();
+            Cart.BuildBody(surface != null
+                ? surface.CreateUnlitMaterial(new Color(0.45f, 0.32f, 0.20f))   // 나무색 수레
+                : null);
+
+            go.SetActive(false);   // 설치되기 전엔 없는 것과 같다. 위치는 InstallCart 가 정한다.
+        }
+
+        /// <summary>
+        /// 핫바는 재고가 0 이 되어도 칸을 바꾸지 않는다.
+        ///
+        /// 예전 PlaceableSelection 은 재고가 떨어지면 다른 변종으로 자동으로 옮겨갔다.
+        /// 핫바에서는 그게 재앙이다 — 컨베이어를 다 쓰는 순간 내가 고른 칸이 저절로 바뀌어
+        /// 다음 Q 가 엉뚱한 것을 놓는다. 개수가 0 으로 흐려질 뿐 칸은 그대로 둔다.
+        /// </summary>
+        /// <summary>
+        /// 핫바에서 곡괭이 칸을 고르면 장착한다. 보유하지 않은 티어면 아무 일도 안 한다 —
+        /// 여기서 지급해 버리면 상점을 거치지 않고 곡괭이가 생긴다.
+        /// </summary>
+        void OnHotbarSelectionChanged(int index)
+        {
+            heldType = Hotbar != null ? Hotbar.Current.Type : ItemType.None;
+            EquipFromHotbar();
+        }
+
+        /// <summary>굴착 시작 — 고른 칸이 설치물이면 손을 비운다. 곡괭이·광석 칸은 그대로다.</summary>
+        void OnMiningStarted() => Hotbar?.DeselectPlaceable();
+
+        /// <summary>
+        /// 고른 핫바 칸에 곡괭이가 들어 있으면 장착한다. 다른 칸을 골라도 장착은 풀지 않는다 (SPEC 13).
+        /// </summary>
+        void EquipFromHotbar()
+        {
+            if (Hotbar == null || Pickaxes == null) return;
+            if (!Hotbar.TryGetPickaxe(out var tier)) return;
+            Pickaxes.Equip(tier);
+        }
+
+        /// <summary>고른 칸에 마지막으로 들어 있던 종류. 내용이 바뀌었는지 가리는 기준이다.</summary>
+        ItemType heldType;
+
+        /// <summary>
+        /// 선택이 바뀌거나 세이브가 복원되면 기준을 지금 고른 칸으로 맞춘다.
+        /// 안 맞추면 불러온 뒤 첫 광석을 캐는 순간 "칸이 바뀌었다" 로 오인해 파일의 장착을 덮어쓴다.
+        /// </summary>
+        void SyncHeldType()
+        {
+            heldType = Hotbar != null ? Hotbar.Current.Type : ItemType.None;
+        }
+
+        /// <summary>
+        /// 인벤이 바뀌었을 때 — **고른 칸의 종류가 바뀐 경우에만** 장착을 다시 본다.
+        /// 드래그로 곡괭이를 고른 칸에 넣거나 상점에서 산 곡괭이가 그 칸에 들어오면 SelectionChanged 가 안 난다.
+        /// 반대로 매번 재평가하면 상위 곡괭이를 산 뒤 광석 하나만 캐도(인벤 변경) 고른 칸의 하위 곡괭이로 되돌아간다.
+        /// </summary>
+        void OnInventoryChangedForEquip()
+        {
+            if (Hotbar == null) return;
+            var now = Hotbar.Current.Type;
+            if (now == heldType) return;
+            heldType = now;
+            EquipFromHotbar();
+        }
+
+        /// <summary>2a 설치물(추출기 / 상자) 관리자.</summary>
+        void BuildYard(SurfaceWorld surface)
+        {
+            var go = new GameObject("MachineYard");
+            go.transform.SetParent(transform, false);
+            Yard = go.AddComponent<MachineYard>();
+            Yard.world = World;
+            Yard.PlayerInventory = Inventory;   // 철거한 것이 돌아갈 곳
+            Hotbar = new Hotbar(Inventory);
+
+            if (surface != null)
+            {
+                Yard.extractorMaterial = surface.CreateUnlitMaterial(new Color(0.22f, 0.55f, 0.62f));
+                Yard.boxMaterial = surface.CreateUnlitMaterial(new Color(0.52f, 0.40f, 0.24f));
+                Yard.leverMaterial = surface.CreateUnlitMaterial(new Color(0.70f, 0.20f, 0.18f));   // 빨간 레버
+                Yard.dockMaterial = surface.CreateUnlitMaterial(new Color(0.30f, 0.34f, 0.40f));    // 회색 하역장
+            }
+            Yard.Cart = Cart;   // 레일 주행·하역장 판정이 수레를 본다
+
+            // 2b 컨베이어망. world 를 넣은 뒤에 붙여야 지지 판정이 지형을 본다.
+            Yard.BindConveyors(surface);
+        }
+
+        void BuildCheats()
+        {
+            var go = new GameObject("DebugCheats");
+            go.transform.SetParent(transform, false);
+            Cheats = go.AddComponent<DebugCheats>();
+            Cheats.cheatsEnabled = debugCheats;
+            Cheats.Finances = Finances;
+            Cheats.Inventory = Inventory;
+            Cheats.Pickaxes = Pickaxes;
+            Cheats.World = World;
+
+            // 곡괭이 1/2/3 은 DebugCheats 가 PickaxeRack 을 거쳐 처리한다.
+            // PlayerMiner 쪽 경로는 랙을 건너뛰어서 상점 표시와 어긋나므로 켜지 않는다.
+            Miner.debugTierHotkeys = false;
+        }
+
+        void BuildPlayer(VoxelWorld world, SurfaceWorld surface)
+        {
+            var playerGo = new GameObject("Player");
+            playerGo.transform.SetParent(transform, false);
+            playerGo.transform.position = surface.PlayerSpawn;
+            playerGo.transform.rotation = Quaternion.Euler(0f, 90f, 0f);   // 광산 쪽(+X)을 본다
+
+            playerGo.AddComponent<CharacterController>();
+
+            var camGo = new GameObject("PlayerCamera");
+            camGo.transform.SetParent(playerGo.transform, false);
+            PlayerCamera = camGo.AddComponent<Camera>();
+            PlayerCamera.tag = "MainCamera";
+            PlayerCamera.clearFlags = CameraClearFlags.SolidColor;
+            PlayerCamera.backgroundColor = background;
+            PlayerCamera.nearClipPlane = 0.05f;
+            PlayerCamera.farClipPlane = 300f;
+            camGo.AddComponent<AudioListener>();
+
+            PlayerController = playerGo.AddComponent<FirstPersonController>();
+            PlayerController.SetCamera(PlayerCamera);   // 필드 직접 대입은 눈높이가 반영되지 않는다
+
+            Miner = playerGo.AddComponent<PlayerMiner>();
+            Miner.world = world;
+            Miner.cam = PlayerCamera;
+            Miner.Inventory = Inventory;
+            Miner.Unequip();   // SPEC 1장 루프: 사금을 팔아 나무 곡괭이부터 산다
+
+            Panning = playerGo.AddComponent<GoldPanning>();
+            Panning.Inventory = Inventory;
+            Panning.PondCenter = surface.PondCenter;
+            Panning.pondRadius = SurfaceWorld.PondRadius;
+
+            var probe = playerGo.AddComponent<MiningPerformanceProbe>();
+            probe.world = world;
+            probe.cam = PlayerCamera;
+
+            // 하이라이트는 플레이어가 아니라 월드 공간에 놓인다. 조준한 블록 좌표로 직접 이동하기 때문에
+            // 플레이어 밑에 두면 부모 변환이 한 번 더 끼어들어 좌표가 어긋난다.
+            var highlightGo = new GameObject("BlockHighlight");
+            highlightGo.transform.SetParent(transform, false);
+            Highlight = highlightGo.AddComponent<BlockHighlight>();
+            Highlight.miner = Miner;
+
+            Diagnostics = playerGo.AddComponent<PlayerDiagnostics>();
+            Diagnostics.world = world;
+            Diagnostics.cam = PlayerCamera;
+            Diagnostics.controller = PlayerController;
+            Diagnostics.miner = Miner;
+
+            Interactor = playerGo.AddComponent<SurfaceInteractor>();
+            Interactor.ShopDoor = surface.ShopDoor;
+        }
+
+        void BuildUi()
+        {
+            var invGo = new GameObject("InventoryUI");
+            invGo.transform.SetParent(transform, false);
+            HotbarView = invGo.AddComponent<HotbarView>();
+            HotbarView.Bind(Hotbar, Inventory, Pickaxes);
+
+            var hudGo = new GameObject("HudUI");
+            hudGo.transform.SetParent(transform, false);
+            Hud = hudGo.AddComponent<HudView>();
+            Hud.Bind(Finances, Clock);
+
+            var shopGo = new GameObject("ShopUI");
+            shopGo.transform.SetParent(transform, false);
+            ShopView = shopGo.AddComponent<ShopView>();
+            ShopView.Bind(Shop, Inventory, Finances, Pickaxes);
+
+            var cartGo = new GameObject("MinecartUI");
+            cartGo.transform.SetParent(transform, false);
+            CartView = cartGo.AddComponent<StorageView>();
+            CartView.Bind(Inventory, Cart.Inventory, "광산수레");
+
+            // 추출기와 상자가 같은 패널을 돌려 쓴다. 열 때마다 Bind 로 대상을 갈아 끼운다.
+            var machineGo = new GameObject("MachineUI");
+            machineGo.transform.SetParent(transform, false);
+            MachineView = machineGo.AddComponent<StorageView>();
+            MachineView.Bind(Inventory, new Inventory(1), "상자");
+
+            // 2c 레버 / 하역장 UI. 둘 다 IModalView — 아래 Gate.Register 한 줄로 배타·커서·ESC 가 따라온다.
+            var leverGo = new GameObject("LeverUI");
+            leverGo.transform.SetParent(transform, false);
+            LeverView = leverGo.AddComponent<LeverView>();
+            var dockGo = new GameObject("DockUI");
+            dockGo.transform.SetParent(transform, false);
+            DockView = dockGo.AddComponent<DockView>();
+
+            // TAB 재고 패널. 상점/보관(10) 위, ESC 메뉴(20) 아래에 뜬다.
+            var gateGo = new GameObject("UiGate");
+            gateGo.transform.SetParent(transform, false);
+            Gate = gateGo.AddComponent<UiGate>();
+
+            var stockGo = new GameObject("InventoryPanelUI");
+            stockGo.transform.SetParent(transform, false);
+            InventoryPanel = stockGo.AddComponent<InventoryPanelView>();
+            InventoryPanel.Bind(Hotbar, Inventory, Pickaxes, HotbarView);   // 열리는 동안 하단 핫바가 드롭 대상이 된다
+
+            var pauseGo = new GameObject("PauseMenuUI");
+            pauseGo.transform.SetParent(transform, false);
+            PauseMenu = pauseGo.AddComponent<PauseMenuView>();
+        }
+
+        void BuildPauseController()
+        {
+            var go = new GameObject("PauseMenuController");
+            go.transform.SetParent(transform, false);
+            Pause = go.AddComponent<PauseMenuController>();
+
+            Pause.view = PauseMenu;
+            Pause.shopView = ShopView;
+            Pause.interactor = Interactor;
+
+            Pause.world = World;
+            Pause.player = PlayerController.transform;
+            Pause.controller = PlayerController;
+            Pause.miner = Miner;
+            Pause.panning = Panning;
+            Pause.clock = Clock;
+
+            Pause.inventory = Inventory;
+            Pause.finances = Finances;
+            Pause.pickaxes = Pickaxes;
+
+            Pause.cart = Cart;
+            Pause.yard = Yard;
+            Pause.hotbar = Hotbar;
+            Pause.inventoryPanel = InventoryPanel;
+            Pause.gate = Gate;
+            Pause.cartView = CartView;
+            Pause.machineView = MachineView;
+
+            // 불러오면 랙 내용이 통째로 바뀐다. 미너가 든 곡괭이를 다시 맞춰 준다.
+            Pause.AfterLoad = () =>
+            {
+                SyncPickaxe();
+                if (CartView != null) CartView.Refresh();
+            };
+
+            // 필드를 다 채운 뒤에 불러야 한다. AddComponent 가 이미 Awake 를 돌려버린 뒤라
+            // 구독을 Awake 에 두면 clock 이 null 인 상태로 지나간다.
+            Pause.Bind();
+        }
+
+        void WireInteractions()
+        {
+            Interactor.controller = PlayerController;
+            Interactor.miner = Miner;
+            Interactor.panning = Panning;
+            Interactor.shopView = ShopView;
+            Interactor.hud = Hud;
+            Interactor.clock = Clock;
+            Interactor.finances = Finances;
+            Interactor.cart = Cart;
+            Interactor.cartView = CartView;
+            // 상점이 "수레가 설치돼 있는가" 를 물을 수 있게 연결한다 — 인벤에 없어도 설치돼 있으면 두 대째를 막는다.
+            Shop.CartPlaced = () => Yard != null && Yard.CartPlaced;
+
+            Interactor.yard = Yard;
+            Interactor.inventoryPanel = InventoryPanel;
+            Interactor.hotbar = Hotbar;
+            Interactor.ghost = Yard != null ? Yard.Ghost : null;
+            Interactor.gate = Gate;
+            Interactor.machineView = MachineView;
+            Interactor.world = World;
+            Interactor.playerInventory = Inventory;
+            Interactor.surface = Surface;
+            Interactor.leverView = LeverView;
+            Interactor.dockView = DockView;
+
+            // 2c: 수레와 플레이어 캡슐은 서로 충돌하지 않는다 — 1칸 갱도에서 플레이어가 레일 위에 서 있어도 수레가 지나가고,
+            // 타는 동안 겹쳐도 된다. CC 를 껐다 켜면 풀리므로 수레가 스스로 다시 건다.
+            if (Cart != null && PlayerController != null)
+                Cart.IgnoreCollisionWith(PlayerController.GetComponent<CharacterController>());
+
+            // 타는 동안 / 철거 모드 중엔 굴착이 없다 (Q 설치는 인터랙터가 직접 막는다).
+            if (Miner != null && PlayerController != null)
+                Miner.InputLocked = () => PlayerController.IsRiding || (Interactor != null && Interactor.DemolitionMode);
+
+            // 곡괭이 칸을 고르면 장착한다. 세이브 복원은 Restore(silent) 라 이걸 쏘지 않는다 —
+            // 장착의 원천은 파일의 pickaxes.equipped 하나여야 한다.
+            // 인벤 내용이 바뀌어 고른 칸에 곡괭이가 들어오는 경우도 같은 규칙을 탄다.
+            if (Hotbar != null) Hotbar.SelectionChanged += OnHotbarSelectionChanged;
+            if (Hotbar != null) Hotbar.Changed += SyncHeldType;   // 세이브 복원(silent)도 여기로 온다
+            if (Inventory != null) Inventory.Changed += OnInventoryChangedForEquip;
+            // 굴착을 시작하면 설치물 선택을 푼다 — 파는 동안 고스트가 시야에 남지 않게. 곡괭이 장착은 그대로다 (SPEC 13장).
+            if (Miner != null) Miner.MiningStarted += OnMiningStarted;
+
+            // 커서·조작 소유권을 한 곳으로 모은다. 열릴 수 있는 모달을 전부 등록한다.
+            Gate.controller = PlayerController;
+            Gate.miner = Miner;
+            Gate.panning = Panning;
+            Gate.clock = Clock;
+            Gate.hud = Hud;
+            // 모달 뷰는 전부 여기 등록한다 — 등록된 것끼리 한 번에 하나만 열리고(UiGate.TryOpen),
+            // 열린 동안 커서·조작·크로스헤어·게임 입력(SurfaceInteractor.ModalOpen)이 같이 막힌다.
+            // 2c 의 레버·하역장 UI 도 IModalView 를 구현하고 여기 한 줄이면 된다.
+            Gate.Register(ShopView);
+            Gate.Register(CartView);
+            Gate.Register(MachineView);
+            Gate.Register(InventoryPanel);
+            Gate.Register(LeverView);
+            Gate.Register(DockView);
+            Gate.Register(PauseMenu, pausesTime: true);   // ESC 메뉴만 게임 시간까지 멈춘다
+
+            // 상점 앞 레일에 설치한 수레의 아이템도 판매 대상에 들어간다 (SPEC 4-1). 상자도 같은 규칙, 같은 거리(2a).
+            // 2c 부터는 **8m 안의 수레와 상자 전부** — 하역장이 상자에 부어 놓은 광석이 옆에 선 수레에 가리면 안 된다.
+            // 거리 판정은 여기서 한다. Shop 은 Minecart 를 직접 모른다. 인벤에 든 수레는 늘 비어 있어 셀 것이 없다.
+            Shop.NearbyStorages = () =>
+            {
+                nearbyStorages.Clear();
+                if (Yard != null && Yard.CartPlaced && Cart != null)
+                {
+                    Vector3 d = Cart.transform.position - Surface.ShopDoor;
+                    d.y = 0f;
+                    if (d.magnitude <= cartShopRange) nearbyStorages.Add(Cart.Inventory);
+                }
+                if (Yard != null)
+                    foreach (var box in Yard.BoxesNear(Surface.ShopDoor, cartShopRange))
+                        nearbyStorages.Add(box.Inventory);
+                return nearbyStorages;
+            };
+
+            // 곡괭이를 사거나 팔면 미너에 즉시 반영된다.
+            Pickaxes.Changed += SyncPickaxe;
+            SyncPickaxe();
+        }
+
+        readonly List<Inventory> nearbyStorages = new List<Inventory>(4);
+
+        void SyncPickaxe()
+        {
+            if (Pickaxes.Equipped.HasValue) Miner.pickaxe = Pickaxes.Equipped.Value;
+            else Miner.Unequip();
+        }
+
+        void OnDestroy()
+        {
+            if (Pickaxes != null) Pickaxes.Changed -= SyncPickaxe;
+            if (Hotbar != null) Hotbar.SelectionChanged -= OnHotbarSelectionChanged;
+            if (Hotbar != null) Hotbar.Changed -= SyncHeldType;
+            if (Inventory != null) Inventory.Changed -= OnInventoryChangedForEquip;
+            if (Miner != null) Miner.MiningStarted -= OnMiningStarted;
+        }
+    }
+}

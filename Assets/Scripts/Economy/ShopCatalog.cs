@@ -1,0 +1,173 @@
+using ProjectMine.Voxel;
+using ProjectMine.World;
+
+namespace ProjectMine.Economy
+{
+    public enum ShopGoodKind
+    {
+        Pickaxe,
+        Minecart,
+        Extractor,
+        StorageBox,
+        Conveyor,
+        Rail,      // Variant = RailKind (Flat / Ramp)
+        Lever,
+        Dock,      // Variant = DockMode (Unload 하역장 / Load 적재장)
+    }
+
+    /// <summary>
+    /// 상점에서 파는 물건 하나.
+    ///
+    /// 값은 전부 PriceTable / 각 티어표에서 끌어온다. 여기에 가격을 복사해 두지 않는다 —
+    /// 두 곳에 있으면 반드시 어긋난다.
+    /// </summary>
+    public readonly struct ShopGood
+    {
+        public readonly ShopGoodKind Kind;
+
+        /// <summary>PickaxeTier 나 ExtractorTier 의 값. 수레·상자는 0.</summary>
+        public readonly int Variant;
+
+        public ShopGood(ShopGoodKind kind, int variant = 0)
+        {
+            Kind = kind;
+            Variant = variant;
+        }
+
+        /// <summary>버튼 이름과 테스트 식별에 쓰는 안정된 키.</summary>
+        public string Id => Kind switch
+        {
+            ShopGoodKind.Pickaxe => $"Pickaxe_{(PickaxeTier)Variant}",
+            ShopGoodKind.Extractor => $"Extractor_{(ExtractorTier)Variant}",
+            ShopGoodKind.Conveyor => $"Conveyor_{(ConveyorKind)Variant}",
+            ShopGoodKind.Rail => $"Rail_{(RailKind)Variant}",
+            ShopGoodKind.Dock => $"Dock_{(DockMode)Variant}",
+            _ => Kind.ToString(),
+        };
+
+        public string DisplayName => Kind switch
+        {
+            ShopGoodKind.Pickaxe => PriceTable.DisplayName((PickaxeTier)Variant),
+            ShopGoodKind.Extractor => ExtractorSpec.DisplayName((ExtractorTier)Variant),
+            ShopGoodKind.Minecart => "광산수레",
+            ShopGoodKind.StorageBox => "상자",
+            ShopGoodKind.Conveyor => ConveyorSpec.DisplayName((ConveyorKind)Variant),
+            ShopGoodKind.Rail => (RailKind)Variant == RailKind.Ramp ? "경사 레일" : "레일",
+            ShopGoodKind.Lever => "레버",
+            ShopGoodKind.Dock => (DockMode)Variant == DockMode.Load ? "적재장" : "하역장",
+            _ => Kind.ToString(),
+        };
+
+        public int Price => Kind switch
+        {
+            ShopGoodKind.Pickaxe => PriceTable.PickaxePrice((PickaxeTier)Variant),
+            ShopGoodKind.Extractor => PriceTable.ExtractorPrice((ExtractorTier)Variant),
+            ShopGoodKind.Minecart => PriceTable.MinecartPrice,
+            ShopGoodKind.StorageBox => PriceTable.StorageBoxPrice,
+            ShopGoodKind.Conveyor => PriceTable.ConveyorPrice((ConveyorKind)Variant),
+            ShopGoodKind.Rail => PriceTable.RailPrice((RailKind)Variant),
+            ShopGoodKind.Lever => PriceTable.LeverPrice,
+            ShopGoodKind.Dock => PriceTable.DockPrice,
+            _ => 0,
+        };
+
+        /// <summary>SPEC 7장: 장비 판매가 = 구매가의 70%.</summary>
+        public int Resale => UnityEngine.Mathf.FloorToInt(Price * PriceTable.EquipmentResaleRate);
+
+        /// <summary>
+        /// 여러 개 살 수 있는가.
+        /// 곡괭이와 수레는 한 개뿐이고(보유/미보유), 추출기와 상자는 개수로 쌓인다.
+        /// </summary>
+        public bool Stackable => Kind == ShopGoodKind.Extractor
+                                 || Kind == ShopGoodKind.StorageBox
+                                 || Kind == ShopGoodKind.Conveyor
+                                 || Kind == ShopGoodKind.Rail
+                                 || Kind == ShopGoodKind.Lever
+                                 || Kind == ShopGoodKind.Dock;
+
+        /// <summary>
+        /// 한 번에 여러 개 사는 버튼을 붙일 것인가.
+        /// 컨베이어는 라인 하나에 수십 개가 들어간다. 클릭당 1개면 상점에서 100번을 눌러야 한다.
+        /// </summary>
+        public bool BulkBuy => Kind == ShopGoodKind.Conveyor || Kind == ShopGoodKind.Rail;
+
+        /// <summary>한 번에 사는 개수.</summary>
+        public const int BulkAmount = 10;
+
+        /// <summary>목록에서 이 물건이 속한 구획 제목.</summary>
+        public string SectionTitle => Kind switch
+        {
+            ShopGoodKind.Pickaxe => "곡괭이",
+            ShopGoodKind.Minecart => "광산수레",
+            ShopGoodKind.Extractor => "추출기",
+            ShopGoodKind.StorageBox => "상자",
+            ShopGoodKind.Conveyor => "컨베이어",
+            ShopGoodKind.Rail => "레일",
+            ShopGoodKind.Lever => "레일",
+            ShopGoodKind.Dock => "레일",
+            _ => Kind.ToString(),
+        };
+
+        public override string ToString() => $"{DisplayName}({Price:N0})";
+    }
+
+    /// <summary>
+    /// **상점에서 파는 물건 목록. 여기 한 곳에서만 정의한다.**
+    ///
+    /// 상점 UI 도 이 목록을 돌며 행을 만들고, 테스트도 이 목록을 돌며 버튼이 실제로
+    /// 그려졌는지 검사한다. 새 상품을 여기 한 줄 추가하면 UI 와 검사가 함께 따라온다.
+    ///
+    /// 이렇게 만든 이유: 2a 에서 추출기 3종과 상자를 만들어 놓고 **상점에 넣는 것을 빠뜨렸다.**
+    /// 구매 경로를 코드로 직접 부르는 테스트만 있어서 213개가 전부 통과했는데도
+    /// 플레이로는 살 방법이 없었다. 목록이 한 곳에 없으면 또 같은 일이 생긴다.
+    /// </summary>
+    public static class ShopCatalog
+    {
+        public static readonly ShopGood[] All =
+        {
+            new ShopGood(ShopGoodKind.Pickaxe, (int)PickaxeTier.Wood),
+            new ShopGood(ShopGoodKind.Pickaxe, (int)PickaxeTier.Iron),
+            new ShopGood(ShopGoodKind.Pickaxe, (int)PickaxeTier.Steel),
+
+            new ShopGood(ShopGoodKind.Minecart),
+
+            new ShopGood(ShopGoodKind.Extractor, (int)ExtractorTier.Portable),
+            new ShopGood(ShopGoodKind.Extractor, (int)ExtractorTier.Fixed),
+            new ShopGood(ShopGoodKind.Extractor, (int)ExtractorTier.Large),
+
+            new ShopGood(ShopGoodKind.StorageBox),
+
+            new ShopGood(ShopGoodKind.Conveyor, (int)ConveyorKind.Straight),
+            new ShopGood(ShopGoodKind.Conveyor, (int)ConveyorKind.TurnLeft),
+            new ShopGood(ShopGoodKind.Conveyor, (int)ConveyorKind.TurnRight),
+            new ShopGood(ShopGoodKind.Conveyor, (int)ConveyorKind.Vertical),
+            new ShopGood(ShopGoodKind.Conveyor, (int)ConveyorKind.Merge),
+            new ShopGood(ShopGoodKind.Conveyor, (int)ConveyorKind.Split),
+
+            new ShopGood(ShopGoodKind.Rail, (int)RailKind.Flat),
+            new ShopGood(ShopGoodKind.Rail, (int)RailKind.Ramp),
+            new ShopGood(ShopGoodKind.Lever),
+            new ShopGood(ShopGoodKind.Dock, (int)DockMode.Unload),
+            new ShopGood(ShopGoodKind.Dock, (int)DockMode.Load),
+        };
+
+        /// <summary>표시 순서대로의 구획 목록. UI 가 이 순서로 묶어 그린다.</summary>
+        public static readonly ShopGoodKind[] Sections =
+        {
+            ShopGoodKind.Pickaxe,
+            ShopGoodKind.Minecart,
+            ShopGoodKind.Extractor,
+            ShopGoodKind.StorageBox,
+            ShopGoodKind.Conveyor,
+            ShopGoodKind.Rail,   // 레버·하역장도 이 구획에 함께 (SectionTitle 이 같다)
+        };
+
+        /// <summary>구획에 속한 상품. 구획은 SectionTitle 이 같은 것끼리 — 레일 구획엔 레버·하역장도 든다.</summary>
+        public static System.Collections.Generic.IEnumerable<ShopGood> Of(ShopGoodKind kind)
+        {
+            string title = new ShopGood(kind).SectionTitle;
+            foreach (var g in All)
+                if (g.SectionTitle == title) yield return g;
+        }
+    }
+}

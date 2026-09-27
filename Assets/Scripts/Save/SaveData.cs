@@ -1,0 +1,252 @@
+using System;
+
+namespace ProjectMine.Save
+{
+    /// <summary>
+    /// 저장 파일의 최상위 구조. Unity JsonUtility 로 직렬화하므로
+    /// 전부 [Serializable] 이고 public 필드만 쓴다 (프로퍼티는 직렬화되지 않는다).
+    /// </summary>
+    [Serializable]
+    public class SaveFile
+    {
+        /// <summary>
+        /// 저장 파일 형식 버전. **필드 순서상 맨 앞에 둔다** — 사람이 파일을 열었을 때
+        /// 첫 줄에 보이는 게 버전이어야 한다.
+        ///
+        /// 앞으로 저장 대상이 늘어난다(광산수레, 추출기, 컨베이어). 버전이 없으면
+        /// 옛 파일을 새 코드로 읽다 조용히 깨진다. 다르면 불러오기를 거부한다.
+        /// 마이그레이션은 지금 만들지 않는다.
+        /// </summary>
+        public int version = SaveFormat.CurrentVersion;
+
+        /// <summary>
+        /// 월드 생성 시드. 델타는 "생성 결과와의 차이" 라서 시드가 다르면 의미가 없어진다.
+        /// 그래서 시드도 저장하고, 불러올 때 이 시드로 다시 생성한 위에 델타를 얹는다.
+        /// </summary>
+        public int seed;
+
+        public PlayerSave player = new PlayerSave();
+        public EconomySave economy = new EconomySave();
+        public InventorySave inventory = new InventorySave();
+        public PickaxeSave pickaxes = new PickaxeSave();
+        public MinecartSave minecart = new MinecartSave();
+
+        /// <summary>
+        /// 2a. 광맥 자체는 결정론적이라 저장하지 않는다. 플레이어가 놓은 것만 남긴다.
+        /// </summary>
+        public MachineSave machines = new MachineSave();
+
+        /// <summary>2b-UI 핫바. 어떤 칸에 무엇을 담아 뒀는지와 고른 칸.</summary>
+        public HotbarSave hotbar = new HotbarSave();
+
+        /// <summary>GZip 으로 줄인 복셀 델타를 base64 로 담는다. 자세한 배치는 VoxelDelta 참고.</summary>
+        public string voxelDelta = "";
+
+        // --- 아래는 사람이 파일을 열어봤을 때 상황을 알 수 있게 남기는 값이다.
+        //     불러오기는 이 값들을 쓰지 않는다.
+        public int statChangedBlocks;
+        public int statChangedChunks;
+        public string statSavedAt = "";
+    }
+
+    [Serializable]
+    public class PlayerSave
+    {
+        public float posX, posY, posZ;
+        public float yaw, pitch;
+    }
+
+    [Serializable]
+    public class EconomySave
+    {
+        public int money;
+        public int debt;
+        public bool bankrupt;
+
+        /// <summary>GameClock.ElapsedGameSeconds. 남은 기한과 현재 날짜가 전부 여기서 나온다.</summary>
+        public float elapsedGameSeconds;
+    }
+
+    /// <summary>
+    /// 인벤은 칸 순서가 의미를 가지므로 (칸별 종류, 개수) 두 배열로 그대로 뜬다.
+    /// JsonUtility 는 Dictionary 를 직렬화하지 못해서 배열 두 개로 나눴다.
+    ///
+    /// 버전 6 부터 플레이어 인벤 27칸 전부다: 칸 0~8 이 핫바이고, 광석·곡괭이·설치물이 한 배열에 든다.
+    /// 핫바 칸은 개수 0 이어도 종류가 남는다("회색 0") — 복원할 때 그 종류를 살린다.
+    /// </summary>
+    [Serializable]
+    public class InventorySave
+    {
+        public int[] slotTypes = Array.Empty<int>();
+        public int[] slotCounts = Array.Empty<int>();
+    }
+
+    /// <summary>
+    /// 곡괭이는 인벤 아이템이라 보유 목록은 인벤 배열이 말한다. 여기는 **장착**만 남는다.
+    /// </summary>
+    [Serializable]
+    public class PickaxeSave
+    {
+        /// <summary>장착 중인 티어. 맨손이면 -1 이다.</summary>
+        public int equipped = -1;
+    }
+
+    /// <summary>
+    /// SPEC 4-1 광산수레. **레일 위에 설치돼 있을 때만** 뜻이 있다 — 설치 칸과 인벤. 한 대뿐이라 배열이 아니다.
+    /// 인벤에 든 수레는 InventorySave 에 ItemType.Minecart(60) 한 개로 실리므로 여기 따로 없다.
+    /// 위치·회전은 저장하지 않는다 — 복원이 그 칸의 레일 조각에서 덱 중심과 축을 다시 뽑는다(즉시 정렬).
+    /// </summary>
+    [Serializable]
+    public class MinecartSave
+    {
+        /// <summary>레일 위에 설치돼 있는가. 아니면 아래 값들은 의미가 없다.</summary>
+        public bool placed;
+
+        /// <summary>설치된 레일 칸(입구 경사로면 표면 칸 키). 달리던 중이면 저장 시점 발 위치의 칸.</summary>
+        public int cellX, cellY, cellZ;
+
+        public int[] slotTypes = Array.Empty<int>();
+        public int[] slotCounts = Array.Empty<int>();
+    }
+
+    /// <summary>
+    /// 2a 설치물. 광맥은 결정론적 생성이라 저장하지 않고, 플레이어가 놓은 것만 남긴다.
+    /// JsonUtility 가 중첩 리스트를 잘 다루지 못해 항목마다 [Serializable] 클래스로 나눴다.
+    /// </summary>
+    [Serializable]
+    public class MachineSave
+    {
+        // 미설치 재고(boxStock / extractorStock / conveyorStock)는 버전 6 에서 빠졌다.
+        // 설치물이 인벤 아이템이 되어 InventorySave 가 그것까지 담는다.
+
+        public ExtractorSave[] extractors = Array.Empty<ExtractorSave>();
+        public BoxSave[] boxes = Array.Empty<BoxSave>();
+        public ConveyorSave[] conveyors = Array.Empty<ConveyorSave>();
+
+        // 2c (버전 7). 복원 순서: 레일 → 레버 → 하역장 (레버·하역장이 붙을 레일이 먼저 있어야 한다).
+        public RailSave[] rails = Array.Empty<RailSave>();
+        public LeverSave[] levers = Array.Empty<LeverSave>();
+        public DockSave[] docks = Array.Empty<DockSave>();
+    }
+
+    /// <summary>2c 레일 한 칸. 표면 추종(kind 2)도 그대로 저장한다 — 복원은 판정 없이 놓으므로 종류를 다시 계산하지 않는다.</summary>
+    [Serializable]
+    public class RailSave
+    {
+        public int cellX, cellY, cellZ;
+
+        /// <summary>RailKind (0 평 / 1 경사 / 2 입구 경사로 표면 추종).</summary>
+        public int kind;
+
+        /// <summary>Facing. 경사는 오르는 쪽, 평은 이웃이 없을 때 그리는 축.</summary>
+        public int facing;
+    }
+
+    /// <summary>2c 레버. 상태가 없다 — 자리와 붙은 레일 쪽 방향뿐.</summary>
+    [Serializable]
+    public class LeverSave
+    {
+        public int cellX, cellY, cellZ;
+        public int facing;
+    }
+
+    /// <summary>2c 하역장·적재장. mode 가 방향이다 (DockMode 0 내리기 / 1 싣기).</summary>
+    [Serializable]
+    public class DockSave
+    {
+        public int cellX, cellY, cellZ;
+        public int facing;
+        public int mode;
+    }
+
+    [Serializable]
+    public class ExtractorSave
+    {
+        public int tier;
+
+        /// <summary>붙어 있는 광맥의 원점 블록 좌표. 이게 광맥 식별자다.</summary>
+        public int veinX, veinY, veinZ;
+
+        /// <summary>광맥 종류 (BlockType). 광종을 좌표에서 다시 뽑지 않고 그대로 남긴다.</summary>
+        public int veinType;
+
+        public float posX, posY, posZ;
+
+        /// <summary>추출기 인벤은 1칸이라 종류와 개수만 있으면 된다.</summary>
+        public int itemType;
+        public int itemCount;
+    }
+
+    [Serializable]
+    public class BoxSave
+    {
+        /// <summary>
+        /// 놓인 **칸**. 2b 부터 상자는 칸에 정렬된다 — 컨베이어가 "출력 칸에 상자가 있는가" 를
+        /// 판정하려면 임의 좌표로는 안 된다. 구버전은 어차피 로드를 거부하므로 승격 코드는 없다.
+        /// </summary>
+        public int cellX, cellY, cellZ;
+        public float yaw;
+
+        public int[] slotTypes = Array.Empty<int>();
+        public int[] slotCounts = Array.Empty<int>();
+    }
+
+    /// <summary>
+    /// 2b 설치된 컨베이어 한 칸. 위에 실린 아이템과 진행도까지 남긴다 —
+    /// 라인 하나에 수십 개가 흘러가는 중에 저장하면 그게 전부 사라지는 게 눈에 보인다.
+    /// </summary>
+    [Serializable]
+    public class ConveyorSave
+    {
+        public int cellX, cellY, cellZ;
+
+        /// <summary>ConveyorKind.</summary>
+        public int kind;
+
+        /// <summary>Facing. 아이템이 나가는 방향이다.</summary>
+        public int facing;
+
+        /// <summary>수직 전용. 올림이면 true.</summary>
+        public bool liftUp;
+
+        /// <summary>실려 있는 아이템 (ItemType). 없으면 0.</summary>
+        public int itemType;
+
+        /// <summary>칸 안에서의 진행도 0~1.</summary>
+        public float progress;
+    }
+
+    /// <summary>
+    /// 핫바. 칸 내용은 인벤 배열(칸 0~8)이 담으므로 여기는 **고른 칸** 하나뿐이다.
+    /// </summary>
+    [Serializable]
+    public class HotbarSave
+    {
+        /// <summary>고른 칸 번호 (0~8). -1 이면 맨손(고른 칸 없음) — 형식은 그대로, 값만 하나 늘었다.</summary>
+        public int selected;
+    }
+
+    public static class SaveFormat
+    {
+        /// <summary>
+        /// 형식이 바뀔 때마다 올린다. 저장 대상이 추가되면 반드시 함께 올려야 한다.
+        ///
+        /// 8 — 수레가 레일 전용 설치물이 됐다. MinecartSave 의 owned·pos·yaw → placed·cell (복원이 레일 조각에서 정렬한다).
+        ///     인벤에 든 수레는 InventorySave 의 ItemType.Minecart(60) 한 개. 밀기 삭제.
+        /// 7 — 2c. 레일(칸·종류·방향) / 레버(칸·방향) / 하역장·적재장(칸·방향·모드) 추가. 수레는 그대로 —
+        ///     주행 중 저장하면 그 자리에서 멈춘 채 복원됐다(당시 규칙).
+        /// 6 — 인벤 단일화. 인벤 18칸(핫바 0~8 포함)에 광석·곡괭이·설치물이 함께 든다.
+        ///     MachineSave 의 미설치 재고 셋과 HotbarSave 의 kinds/valuesA/valuesB, PickaxeSave.owned 삭제.
+        /// 5 — 2b-UI. 핫바 9칸 구성과 고른 칸 추가.
+        /// 4 — 2b. 설치된 컨베이어(칸·종류·방향·실린 아이템)와 미설치 컨베이어 재고 추가.
+        ///     상자 위치를 임의 좌표에서 **칸**으로 바꿨다 (컨베이어가 칸으로 판정하므로).
+        /// 3 — 2a. 설치된 추출기 / 상자 / 미설치 재고 추가. 광맥은 결정론적이라 저장 안 함.
+        /// 2 — 광산수레(위치 + 인벤 20칸 + 보유 여부) 추가.
+        /// 1 — 첫 형식. 플레이어 / 경제 / 인벤 / 곡괭이 / 복셀 델타.
+        /// </summary>
+        public const int CurrentVersion = 8;
+
+        /// <summary>슬롯은 하나면 충분하다 (SPEC 10장).</summary>
+        public const string FileName = "save01.json";
+    }
+}

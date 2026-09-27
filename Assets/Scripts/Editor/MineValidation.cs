@@ -1,0 +1,1180 @@
+using System;
+using System.IO;
+using ProjectMine.Items;
+using ProjectMine.Economy;
+using ProjectMine.Player;
+using ProjectMine.UI;
+using ProjectMine.Game;
+using ProjectMine.Voxel;
+using ProjectMine.World;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.Rendering;
+
+namespace ProjectMine.EditorTools
+{
+    /// <summary>
+    /// 배치모드에서 돌리는 검증 도구.
+    ///  - 셰이더가 실제로 컴파일되는지 (헤드리스 테스트로는 확인 불가)
+    ///  - 복셀 메쉬가 화면에 제대로 그려지는지 (면 감기 / 정점 색 / 지층 색 구분)
+    /// 게임 기능이 아니라 개발 검증용이다.
+    /// </summary>
+    public static class MineValidation
+    {
+        const int Width = 1280;
+        const int Height = 720;
+
+        [MenuItem("ProjectMine/검증 스크린샷 캡처")]
+        public static void CaptureFromMenu() => Capture(GetOutputDir());
+
+        /// <summary>-executeMethod 진입점.</summary>
+        public static void RunValidation()
+        {
+            int exitCode = 0;
+            try
+            {
+                if (!ValidateAllShaders()) exitCode = 1;
+                Capture(GetOutputDir());
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[검증] 예외: {e}");
+                exitCode = 1;
+            }
+            EditorApplication.Exit(exitCode);
+        }
+
+        static string GetOutputDir()
+        {
+            string[] args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length - 1; i++)
+                if (args[i] == "-outputDir") return args[i + 1];
+            return Path.Combine(Directory.GetCurrentDirectory(), "Temp", "Validation");
+        }
+
+        public static bool ValidateAllShaders()
+        {
+            bool ok = ValidateShader(VoxelMaterial.ShaderName);
+            ok &= ValidateShader("ProjectMine/BlockHighlight");
+            return ok;
+        }
+
+        public static bool ValidateShader(string shaderName)
+        {
+            var shader = Shader.Find(shaderName);
+            if (shader == null)
+            {
+                Debug.LogError($"[검증] 셰이더 '{shaderName}' 를 찾을 수 없다");
+                return false;
+            }
+
+            int messages = ShaderUtil.GetShaderMessageCount(shader);
+            if (messages == 0)
+            {
+                Debug.Log($"[검증] 셰이더 '{shaderName}' 컴파일 메시지 0건, 지원됨={!ShaderUtil.ShaderHasError(shader)}");
+                return !ShaderUtil.ShaderHasError(shader);
+            }
+
+            bool ok = true;
+            foreach (var m in ShaderUtil.GetShaderMessages(shader))
+            {
+                Debug.Log($"[검증] 셰이더 '{shaderName}' 메시지 [{m.severity}] {m.message} ({m.file}:{m.line})");
+                if (m.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error) ok = false;
+            }
+            return ok;
+        }
+
+        public static void Capture(string outputDir)
+        {
+            Directory.CreateDirectory(outputDir);
+
+            var root = new GameObject("ValidationWorld");
+            try
+            {
+                var world = root.AddComponent<VoxelWorld>();
+                world.logStatsOnGenerate = false;
+                world.Generate();
+
+                // 모든 지층이 한 화면에 보이도록 단면을 낸다. 바닥 암반(깊이 38~39)은 남겨둔다.
+                int carved = VoxelEdit.CarveBox(world,
+                    new Vector3Int(24, WorldSettings.YOfDepth(37), 24),
+                    new Vector3Int(16, 38, 16));
+                world.FlushDirtyChunks();
+                Debug.Log($"[검증] 스크린샷용 단면 굴착 {carved:N0}블록 (x 24~39, z 24~39, 깊이 0~37)");
+
+                var camGo = new GameObject("ValidationCamera");
+                var cam = camGo.AddComponent<Camera>();
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = new Color(0.02f, 0.02f, 0.03f, 1f);
+                cam.nearClipPlane = 0.05f;
+                cam.farClipPlane = 300f;
+                cam.fieldOfView = 60f;
+
+                Shoot(cam, outputDir, "01_overview.png",
+                      new Vector3(6f, 26f, 6f), new Vector3(34f, -22f, 34f),
+                      "맵 전체 + 단면. 지표면과 지층 색 구분 확인용");
+
+                Shoot(cam, outputDir, "02_strata_wall.png",
+                      new Vector3(32.5f, -8f, 32.5f), new Vector3(40f, -14f, 32.5f),
+                      "단면 벽 근접. 암반층 A(깊이 10~11) 색 대비 확인용");
+
+                Shoot(cam, outputDir, "03_deep_wall.png",
+                      new Vector3(32.5f, -24f, 32.5f), new Vector3(40f, -29f, 32.5f),
+                      "심층 벽. 암반층 B(깊이 25~26)와 바닥 암반 확인용");
+
+                Shoot(cam, outputDir, "04_player_eye.png",
+                      new Vector3(31.5f, -0.35f, 31.5f), new Vector3(36f, -6f, 36f),
+                      "플레이어 눈높이(깊이 0 지점, 눈 y=-0.35)에서 갱도 내려다보기");
+
+                CaptureBlockerContrast(cam, outputDir, root.transform);
+
+                PlaceHighlights(root.transform);
+
+                Shoot(cam, outputDir, "05_highlight_states.png",
+                      new Vector3(34f, -7.5f, 32.5f), new Vector3(40f, -9.5f, 32.5f),
+                      "하이라이트 3상태 비교 — 위부터 조준(흰색) / 진행 60%(노랑) / 파괴 불가(빨강)");
+
+                Shoot(cam, outputDir, "06_highlight_closeup.png",
+                      new Vector3(37.6f, -7.2f, 32.5f), new Vector3(40f, -8.2f, 32.5f),
+                      "하이라이트 근접. 선 두께 확인용");
+
+                CaptureVeins(cam, outputDir, world);
+                CaptureEyeHeightComparison(cam, outputDir);
+                CaptureOreAndInventory(cam, outputDir, world, root.transform);
+                CaptureSurfaceAndShop(cam, outputDir, world, root.transform);
+                CaptureTestVeins(cam, outputDir, root);
+                CaptureConveyors(cam, outputDir, root);
+                CaptureExtractorLine(cam, outputDir, root);
+                CaptureRails(cam, outputDir, root);
+                CaptureDemolitionMode(cam, outputDir, root);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// 조준 안내 문구가 지층 위에서 읽히는지. 흙 / 약한 돌 / 심층암 세 배경에서 찍는다.
+        ///
+        /// 이전에는 배경 없이 빨간 글자 22px 이라 밝은 흙 위에서 묻혔다.
+        /// 반투명 검정 박스를 깔았으므로 대비가 지형과 무관해야 한다 — 그걸 눈으로 확인하는 것이다.
+        /// Capture 가 이미 x 24~39 / z 24~39 를 깊이 37까지 파 두었으므로,
+        /// 그 수직 갱도 안에서 x=40 벽(안 판 자리)을 바라보면 지층이 화면을 가득 채운다.
+        /// </summary>
+        static void CaptureBlockerContrast(Camera cam, string outputDir, Transform parent)
+        {
+            var finances = new Finances();
+            finances.Earn(2400);
+
+            var hudGo = new GameObject("BlockerHudUI");
+            hudGo.transform.SetParent(parent, false);
+            var hud = hudGo.AddComponent<HudView>();
+            hud.Bind(finances, null);
+            hud.UseCameraSpace(cam);
+
+            var shots = new (string file, int depth, string message, string caption)[]
+            {
+                ("22_notice_on_dirt.png", 2,
+                 ProjectMine.Player.MiningBlockerText.Of(
+                     ProjectMine.Player.MiningBlocker.InventoryFull, BlockType.Dirt),
+                 "안내 문구 — 흙(밝은 갈색) 위. 예전 빨간 글자가 가장 심하게 묻히던 배경"),
+                ("23_notice_on_stone.png", 6,
+                 ProjectMine.Player.MiningBlockerText.Of(
+                     ProjectMine.Player.MiningBlocker.TierTooLow, BlockType.BedrockA),
+                 "안내 문구 — 약한 돌(회색) 위"),
+                ("24_notice_on_deepstone.png", 32,
+                 "휴대용 추출기 설치 (Q)   R = 변경",
+                 "안내 문구 — 심층암(어두운 회보라) 위. 가장 긴 문구라 박스 폭도 함께 본다"),
+            };
+
+            foreach (var (file, depth, message, caption) in shots)
+            {
+                hud.ShowBlocker(message);
+                float y = WorldSettings.YOfDepth(depth) + 0.5f;
+                Shoot(cam, outputDir, file,
+                      new Vector3(36f, y, 32f), new Vector3(42f, y, 32f), caption);
+            }
+
+            hud.HideBlocker();
+            hudGo.SetActive(false);
+        }
+
+        /// <summary>
+        /// 2b 컨베이어 라인이 실제로 화면에 그려지는지, 위에 실린 아이템이 보이는지.
+        ///
+        /// 광산 상단면(깊이 0 블록의 윗면 = y 0)에 깐다. 여기는 파낸 자리가 아니라
+        /// 처음부터 지면이라 지지 블록이 그대로 있고, 위에서 내려다보면 라인 모양이 한눈에 들어온다.
+        /// 렌더는 GameObject 가 아니라 Graphics.RenderMeshInstanced 라 Shoot 직전에 한 번 불러야 한다.
+        /// </summary>
+        static void CaptureConveyors(Camera cam, string outputDir, GameObject previousRoot)
+        {
+            previousRoot.SetActive(false);
+
+            var root = new GameObject("ConveyorDemoWorld");
+            try
+            {
+                var world = root.AddComponent<VoxelWorld>();
+                world.logStatsOnGenerate = false;
+                world.Generate();
+
+                var surfaceGo = new GameObject("SurfaceWorld");
+                surfaceGo.transform.SetParent(root.transform, false);
+                var surface = surfaceGo.AddComponent<SurfaceWorld>();
+                surface.Build(world);
+
+                var net = new ConveyorNetwork { World = world };
+                var renderer = new ConveyorRenderer();
+                renderer.Build(surface);
+
+                // ── L 자 라인: 동쪽으로 6칸 → 좌회전 → 북쪽으로 5칸 → 분산 ──
+                var start = new Vector3Int(44, 0, 28);
+                for (int i = 0; i < 6; i++)
+                    net.Place(start + new Vector3Int(i, 0, 0), ConveyorKind.Straight, Facing.East, true);
+
+                var corner = start + new Vector3Int(6, 0, 0);
+                net.Place(corner, ConveyorKind.TurnLeft, Facing.North, true);
+
+                for (int i = 1; i <= 4; i++)
+                    net.Place(corner + new Vector3Int(0, 0, i), ConveyorKind.Straight, Facing.North, true);
+
+                var split = corner + new Vector3Int(0, 0, 5);
+                net.Place(split, ConveyorKind.Split, Facing.North, true);
+                net.Place(split + new Vector3Int(0, 0, 1), ConveyorKind.Straight, Facing.North, true);
+                net.Place(split + new Vector3Int(-1, 0, 0), ConveyorKind.Straight, Facing.West, true);
+                net.Place(split + new Vector3Int(1, 0, 0), ConveyorKind.Straight, Facing.East, true);
+
+                // ── 옆에 병합과 수직 스택 ──
+                var merge = start + new Vector3Int(2, 0, 6);
+                net.Place(merge, ConveyorKind.Merge, Facing.North, true);
+                net.Place(merge + new Vector3Int(-1, 0, 0), ConveyorKind.Straight, Facing.East, true);
+                net.Place(merge + new Vector3Int(1, 0, 0), ConveyorKind.Straight, Facing.West, true);
+                net.Place(merge + new Vector3Int(0, 0, -1), ConveyorKind.Straight, Facing.North, true);
+
+                var lift = start + new Vector3Int(-2, 0, 2);
+                for (int i = 0; i < 3; i++)
+                    net.Place(lift + new Vector3Int(0, i, 0), ConveyorKind.Vertical, Facing.North, true);
+
+                // ── 아이템을 몇 칸에 실어 둔다. 색은 광석 색과 같다 ──
+                var ores = new[] { ItemType.CopperOre, ItemType.IronOre, ItemType.GoldOre };
+                int n = 0;
+                foreach (int i in net.AliveIndices())
+                {
+                    if (i % 2 != 0) continue;
+                    net.PlaceItemForDisplay(i, ores[n % ores.Length], (n % 4) * 0.25f + 0.1f);
+                    n++;
+                }
+
+                Debug.Log($"[검증] 컨베이어 데모 — 벨트 {net.Count}개, 실린 아이템 {net.ItemCount}개 " +
+                          $"(GameObject 0개, 인스턴스 드로우로 그린다)");
+
+                var center = new Vector3(start.x + 3.5f, 0f, start.z + 4.5f);
+
+                renderer.Render(net);
+                Shoot(cam, outputDir, "25_conveyor_line.png",
+                      center + new Vector3(-9f, 11f, -9f), center,
+                      "컨베이어 라인 — 직진/좌회전/분산/병합/수직. 위 작은 큐브가 실려 가는 광석이다");
+
+                renderer.Render(net);
+                Shoot(cam, outputDir, "26_conveyor_closeup.png",
+                      new Vector3(start.x - 1f, 1.4f, start.z - 2.5f),
+                      new Vector3(start.x + 4f, 0.3f, start.z + 1f),
+                      "눈높이에서 본 라인. 판의 긴 축이 진행 방향이고 색이 종류다");
+
+                Debug.Log($"[검증] 인스턴스 드로우 {renderer.DrawCalls}회, 렌더 건너뜀={renderer.RenderSkipped}");
+
+                // ── 설치 고스트 ──
+                // 같은 월드에서 찍는다. 월드를 새로 만들면 앞에서 낸 인스턴스 드로우가
+                // 같은 프레임에 남아 지워진 벨트가 화면에 겹쳐 나온다.
+                var ghost = new PlacementGhost();
+                ghost.Build(surface);
+
+                var okCell = split + new Vector3Int(0, 0, 2);      // 분산 위쪽 라인의 다음 칸
+                var badCell = corner;                               // 이미 좌회전 벨트가 있는 칸
+
+                bool okAllowed = net.CanPlace(okCell, out string okWhy);
+                bool badAllowed = net.CanPlace(badCell, out string badWhy);
+                Debug.Log($"[검증] 고스트 — {okCell} 가능={okAllowed} / {badCell} 가능={badAllowed} ({badWhy})");
+
+                renderer.Render(net);
+                ghost.ShowConveyor(okCell, ConveyorKind.Straight, Facing.North, true, okAllowed, okWhy);
+                Shoot(cam, outputDir, "28_ghost_ok.png",
+                      new Vector3(okCell.x - 1.4f, 1.6f, okCell.z - 2.0f),
+                      new Vector3(okCell.x + 0.5f, 0.1f, okCell.z + 0.5f),
+                      "설치 고스트(초록) — 라인 끝 다음 칸. 실물과 같은 판·줄무늬·화살촉");
+
+                renderer.Render(net);
+                ghost.ShowConveyor(badCell, ConveyorKind.Straight, Facing.North, true, badAllowed, badWhy);
+                Shoot(cam, outputDir, "29_ghost_blocked.png",
+                      new Vector3(badCell.x - 1.4f, 1.6f, badCell.z - 2.0f),
+                      new Vector3(badCell.x + 0.5f, 0.1f, badCell.z + 0.5f),
+                      "설치 불가 고스트(빨강) — 이미 컨베이어가 있는 칸");
+
+                // R 로 돌린 좌측 고스트 — ㄱ자와 화살촉이 지금 방향을 말한다
+                renderer.Render(net);
+                ghost.ShowConveyor(okCell, ConveyorKind.TurnLeft, Facing.West, true, okAllowed, okWhy);
+                Shoot(cam, outputDir, "30_ghost_turn.png",
+                      new Vector3(okCell.x - 1.4f, 1.6f, okCell.z - 2.0f),
+                      new Vector3(okCell.x + 0.5f, 0.1f, okCell.z + 0.5f),
+                      "좌측 컨베이어 고스트 (출구 서) — 북쪽을 본 채 놓은 기본 방향. 남쪽에서 들어와 서쪽으로 꺾인다. R 한 번이면 90도 돈다");
+
+                Debug.Log($"[검증] 고스트 드로우 {ghost.DrawCalls}회, 건너뜀={ghost.RenderSkipped}");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                previousRoot.SetActive(true);
+            }
+        }
+
+        /// <summary>
+        /// 추출기 → 직진 2 → 좌측 → 직진 2 → 상자. 추출기가 자기 칸 안에 앉고 배출구가 벨트 위에 걸치는지,
+        /// 꺾이는 자리가 틈 없이 이어지는지 눈으로 본다. 실제 MachineYard 로 놓는다 — 렌더러에 직접 그리면
+        /// 게임이 놓는 자리와 다를 수 있다.
+        /// </summary>
+        static void CaptureExtractorLine(Camera cam, string outputDir, GameObject previousRoot)
+        {
+            previousRoot.SetActive(false);
+
+            var root = new GameObject("ExtractorLineWorld");
+            try
+            {
+                var world = root.AddComponent<VoxelWorld>();
+                world.logStatsOnGenerate = false;
+                world.Generate();
+
+                var surfaceGo = new GameObject("SurfaceWorld");
+                surfaceGo.transform.SetParent(root.transform, false);
+                var surface = surfaceGo.AddComponent<SurfaceWorld>();
+                surface.Build(world);
+
+                var yardGo = new GameObject("MachineYard");
+                yardGo.transform.SetParent(root.transform, false);
+                var yard = yardGo.AddComponent<MachineYard>();
+                yard.world = world;
+                yard.extractorMaterial = surface.CreateUnlitMaterial(new Color(0.22f, 0.55f, 0.62f));
+                yard.boxMaterial = surface.CreateUnlitMaterial(new Color(0.52f, 0.40f, 0.24f));
+                yard.BindConveyors(surface);
+
+                // 광맥: 윗면이 지표(y=-1)에 오도록 깊이 VeinSize-1 에 원점. 추출기 칸은 윗면 정중앙 위 y=0.
+                // 3x3x3 자연 광맥이 깊이 1 까지 올라오므로 겹치는 자리가 있다. 비켜 가며 놓는다.
+                var origin = new Vector3Int(30, WorldSettings.YOfDepth(VeinDistribution.VeinSize - 1), 44);
+                bool veinOk = false;
+                foreach (int dx in new[] { 0, 4, -4, 8, -8, 12 })
+                {
+                    var candidate = origin + new Vector3Int(dx, 0, 0);
+                    if (!world.PlaceVein(candidate, BlockType.CopperVein)) continue;
+                    origin = candidate; veinOk = true;
+                    break;
+                }
+                world.FlushDirtyChunks();
+
+                // 이 리그에는 플레이어 인벤이 없다(PlayerInventory null) — 재고 검사 없이 놓인다.
+                var extractor = yard.InstallExtractor(origin, BlockType.CopperVein, ExtractorTier.Fixed);
+                var eCell = Extractor.CellOf(origin);
+
+                var net = yard.Conveyors;
+                net.Place(eCell + new Vector3Int(1, 0, 0), ConveyorKind.Straight, Facing.East, true);
+                net.Place(eCell + new Vector3Int(2, 0, 0), ConveyorKind.Straight, Facing.East, true);
+                var corner = eCell + new Vector3Int(3, 0, 0);
+                net.Place(corner, ConveyorKind.TurnLeft, Facing.North, true);
+                net.Place(corner + new Vector3Int(0, 0, 1), ConveyorKind.Straight, Facing.North, true);
+                net.Place(corner + new Vector3Int(0, 0, 2), ConveyorKind.Straight, Facing.North, true);
+                var boxCell = corner + new Vector3Int(0, 0, 3);
+                var box = yard.InstallBox(boxCell);
+
+                // 몇 개 흘려 보낸다 — 아이템이 꺾이는 자리를 도는지도 같이 보인다
+                extractor.Inventory.Add(extractor.Produced, 6);
+                yard.Step(0.05f);
+                for (int k = 0; k < 40; k++) yard.Step(0.05f);
+
+                Debug.Log($"[검증] 추출기 라인 — 광맥 배치={veinOk}, 추출기 칸 {eCell}, 발 {extractor.transform.position}, " +
+                          $"배출구 {extractor.Outlet}, 벨트 {net.Count}개, 상자 {(box != null ? box.Inventory.TotalCount() : -1)}개");
+
+                var chute = extractor.transform.Find("Chute");
+                if (chute != null)
+                {
+                    float bottom = chute.position.y - chute.lossyScale.y * 0.5f;
+                    Debug.Log($"[검증] 배출구 바닥 y={bottom:0.###} / 벨트 덱 윗면 y={eCell.y + ConveyorShape.DeckHeight:0.###} " +
+                              $"/ 홈통 끝 x={chute.position.x + chute.lossyScale.z * 0.5f:0.###} (칸 경계 x={eCell.x + 1})");
+                }
+
+                var renderer = yard.ConveyorRenderer;
+                var mid = new Vector3(corner.x + 0.5f, 0f, corner.z + 0.5f);
+
+                renderer.Render(net);
+                Shoot(cam, outputDir, "31_extractor_line.png",
+                      mid + new Vector3(-4.5f, 3.2f, -4.5f), mid + new Vector3(-0.5f, 0.2f, 0.5f),
+                      "추출기(고정형) → 직진 2 → 좌측 → 직진 2 → 상자. 홈통이 벨트 위에 걸치고 꺾이는 자리가 ㄱ자로 이어진다");
+
+                renderer.Render(net);
+                Shoot(cam, outputDir, "32_extractor_closeup.png",
+                      new Vector3(eCell.x + 2.4f, 1.1f, eCell.z - 1.4f),
+                      new Vector3(eCell.x + 0.9f, 0.15f, eCell.z + 0.5f),
+                      "추출기 발치 (동남쪽에서). 몸통은 자기 칸 안, 어두운 홈통이 첫 벨트 위에 걸친다");
+
+                renderer.Render(net);
+                Shoot(cam, outputDir, "33_corner_closeup.png",
+                      new Vector3(corner.x - 1.6f, 1.4f, corner.z - 1.6f),
+                      new Vector3(corner.x + 0.5f, 0.1f, corner.z + 0.5f),
+                      "꺾이는 자리. 판끼리 맞닿고 줄무늬가 ㄱ자로 이어진다. 화살촉이 출구 쪽");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                previousRoot.SetActive(true);
+            }
+        }
+
+        /// <summary>
+        /// 2c 레일 — 입구 경사로(29°) 위 표면 추종 레일과 수레, 지하 45° 경사 레일 계단, 레버·하역장·적재장이 붙은
+        /// 지상 정거장, 레일·레버 고스트. 레일은 GameObject 가 아니라 인스턴스 드로우라 Shoot 직전에 Render 를 부른다.
+        /// </summary>
+        static void CaptureRails(Camera cam, string outputDir, GameObject previousRoot)
+        {
+            previousRoot.SetActive(false);
+
+            var root = new GameObject("RailDemoWorld");
+            try
+            {
+                var world = root.AddComponent<VoxelWorld>();
+                world.logStatsOnGenerate = false;
+                world.Generate();
+
+                var surfaceGo = new GameObject("SurfaceWorld");
+                surfaceGo.transform.SetParent(root.transform, false);
+                var surface = surfaceGo.AddComponent<SurfaceWorld>();
+                surface.Build(world);
+
+                var yardGo = new GameObject("MachineYard");
+                yardGo.transform.SetParent(root.transform, false);
+                var yard = yardGo.AddComponent<MachineYard>();
+                yard.world = world;
+                yard.extractorMaterial = surface.CreateUnlitMaterial(new Color(0.22f, 0.55f, 0.62f));
+                yard.boxMaterial = surface.CreateUnlitMaterial(new Color(0.52f, 0.40f, 0.24f));
+                yard.leverMaterial = surface.CreateUnlitMaterial(new Color(0.70f, 0.20f, 0.18f));
+                yard.dockMaterial = surface.CreateUnlitMaterial(new Color(0.30f, 0.34f, 0.40f));
+                yard.BindConveyors(surface);
+
+                var cartGo = new GameObject("Minecart");
+                cartGo.transform.SetParent(root.transform, false);
+                var cart = cartGo.AddComponent<Minecart>();
+                cartGo.GetComponent<CharacterController>().enabled = false;   // 에디터에선 물리가 안 돈다 — 위치 대입이 먹게 끈다
+                cart.BuildBody(surface.CreateUnlitMaterial(new Color(0.35f, 0.30f, 0.26f)));
+                yard.Cart = cart;
+                cartGo.SetActive(false);   // 설치 전엔 꺼져 있어야 InstallCart 의 "한 대뿐" 검사를 지난다 (GameBootstrap.BuildCart 와 같다)
+
+                var rails = yard.Rails;
+                var renderer = yard.RailRenderer;
+                int z = (int)SurfaceWorld.LaneZ;
+
+                // ── 1) 입구 경사로: 지상 평 레일 3 → 표면 추종 9 → 착지 3. 수레는 경사면 중간 ──
+                for (int x = SurfaceWorld.TrenchStartX - 3; x < SurfaceWorld.TrenchStartX; x++)
+                    rails.Place(new Vector3Int(x, 0, z), RailKind.Flat, Facing.East);
+                for (int x = SurfaceWorld.TrenchStartX; x < SurfaceWorld.TrenchEndX; x++)
+                    rails.Place(RailNetwork.SurfaceRampCell(x, z), RailKind.Flat, Facing.East);
+                for (int i = 0; i < SurfaceWorld.LandingRun; i++)
+                    rails.Place(new Vector3Int(SurfaceWorld.TrenchEndX + i, -SurfaceWorld.TrenchDepth, z), RailKind.Flat, Facing.East);
+                float cx = SurfaceWorld.TrenchStartX + 4.5f;
+                // 리그엔 플레이어 인벤이 없어(PlayerInventory null) 재고 검사 없이 놓인다. 게임과 같은 설치 경로 — 표면 칸의 덱 중심에 정렬.
+                bool seated = yard.InstallCart(RailNetwork.SurfaceRampCell(SurfaceWorld.TrenchStartX + 4, z));
+                Debug.Log($"[검증] 레일 데모 1 — 입구 경사로 레일 {rails.Count}개, 수레 설치={seated} {cart.transform.position} (표면 y {RailNetwork.SurfaceRampTop(cx):0.00})");
+
+                renderer.Render(rails);
+                Shoot(cam, outputDir, "36_rail_entrance_ramp.png",
+                      new Vector3(SurfaceWorld.TrenchStartX + 8f, 8f, z - 3.5f),
+                      new Vector3(SurfaceWorld.TrenchStartX + 4f, -2.5f, z + 0.5f),
+                      "입구 경사로(29°) 위 표면 추종 레일 — 지상 평 레일에서 이어져 착지면까지 한 사슬. 수레가 경사면 중간에 얹혀 있다 (동남쪽 위에서)");
+                Debug.Log($"[검증] 레일 데모 1 — 인스턴스 {renderer.InstanceCount}개 (드로우 {renderer.DrawCalls}회), 표면 레일 x=5 덱 중심 y {RailNetwork.SurfaceRampTop(5.5f) + RailSettings.DeckHeight:0.000}");
+
+                renderer.Render(rails);
+                Shoot(cam, outputDir, "37_rail_entrance_from_top.png",
+                      new Vector3(SurfaceWorld.TrenchStartX - 2.5f, 1.5f, z + 0.5f),
+                      new Vector3(SurfaceWorld.TrenchStartX + 6f, -3.5f, z + 0.5f),
+                      "지상에서 경사로를 내려다본 눈높이. 레일 두 줄과 침목이 경사면에 붙어 내려간다");
+
+                // ── 2) 지하 45° 경사 레일 계단: 보이도록 큰 공동을 파고 디딤 블록만 남긴다 ──
+                var pocketOrigin = new Vector3Int(28, WorldSettings.YOfDepth(14), 40);
+                VoxelEdit.CarveBox(world, pocketOrigin, new Vector3Int(16, 13, 10));   // x 28~43, 깊이 2~14, z 40~49
+                var stairs = new System.Collections.Generic.List<Vector3Int>();
+                int baseY = WorldSettings.YOfDepth(13);
+                for (int i = 0; i <= 8; i++) world.SetBlock(30 + i, baseY - 1 + i, 44, BlockType.WeakStone);   // 지지 + 디딤
+                world.FlushDirtyChunks();
+                rails.Place(new Vector3Int(29, baseY, 44), RailKind.Flat, Facing.East);
+                for (int i = 0; i < 8; i++)
+                {
+                    var c = new Vector3Int(30 + i, baseY + i, 44);
+                    bool ok = rails.Place(c, RailKind.Ramp, Facing.East);
+                    if (!ok) { rails.CanPlace(c, RailKind.Ramp, Facing.East, out var why); Debug.LogWarning($"[검증] 경사 레일 {c} 실패: {why}"); }
+                    stairs.Add(c);
+                }
+                rails.Place(new Vector3Int(38, baseY + 8, 44), RailKind.Flat, Facing.East);
+                Debug.Log($"[검증] 레일 데모 2 — 45° 경사 계단 {stairs.Count}칸 (y {baseY} → {baseY + 8}), 레일 총 {rails.Count}개");
+
+                renderer.Render(rails);
+                Shoot(cam, outputDir, "38_rail_ramp_stairs.png",
+                      new Vector3(34f, baseY + 6f, 40.5f), new Vector3(34f, baseY + 3.5f, 44.5f),
+                      "지하 45° 경사 레일 8칸 — 한 칸에 한 블록씩 오른다. 경사 판(갈색) 위에 레일 두 줄, 각 칸 앞의 디딤 블록이 다음 칸 바닥");
+
+                renderer.Render(rails);
+                Shoot(cam, outputDir, "39_rail_ramp_closeup.png",
+                      new Vector3(31.2f, baseY + 1.9f, 42.6f), new Vector3(32.5f, baseY + 2.4f, 44.5f),
+                      "경사 레일 근접 — 평 레일에서 경사로 넘어가는 자리. 덱이 끊기지 않고 이어진다");
+
+                // ── 3) 지상 정거장: 서쪽 평지에 평 레일 7칸, 서쪽 끝에 레버(북)·적재장(남)+상자, 동쪽 끝에 하역장(북)→벨트 3→상자 ──
+                int sx = -14;
+                for (int i = 0; i < 7; i++) rails.Place(new Vector3Int(sx + i, 0, z), RailKind.Flat, Facing.East);
+                var lever = yard.InstallLever(new Vector3Int(sx, 0, z + 1), Facing.South);
+                var loader = yard.InstallDock(new Vector3Int(sx, 0, z - 1), Facing.North, DockMode.Load);
+                var loaderBox = yard.InstallBox(new Vector3Int(sx - 1, 0, z - 1));
+                if (loaderBox != null) loaderBox.Inventory.Add(ItemType.CopperOre, 40);
+                var dock = yard.InstallDock(new Vector3Int(sx + 6, 0, z + 1), Facing.South, DockMode.Unload);
+                var net = yard.Conveyors;
+                for (int i = 1; i <= 3; i++) net.Place(new Vector3Int(sx + 6, 0, z + 1 + i), ConveyorKind.Straight, Facing.North, true);
+                var dockBox = yard.InstallBox(new Vector3Int(sx + 6, 0, z + 5));
+                yard.RemoveCart();
+                yard.InstallCart(new Vector3Int(sx + 6, 0, z));   // 하역장 끝 칸
+                cart.Inventory.Add(ItemType.IronOre, 30);
+                for (int k = 0; k < 60; k++) yard.Step(1f / 60f);   // 1초: 하역장이 벨트로 흘려 보낸다
+                Debug.Log($"[검증] 레일 데모 3 — 정거장: 레버={lever != null} 적재장={loader != null} 하역장={dock != null}, " +
+                          $"1초 뒤 수레 {cart.Inventory.TotalCount()}개 / 벨트 위 {net.ItemCount}개 / 상자 {(dockBox != null ? dockBox.Inventory.TotalCount() : -1)}개, " +
+                          $"레버 상태 \"{yard.LeverStatus(lever)}\" / 하역장 \"{yard.DockStatus(dock)}\"");
+
+                renderer.Render(rails);
+                yard.ConveyorRenderer.Render(net);
+                Shoot(cam, outputDir, "40_rail_stations.png",
+                      new Vector3(sx - 2f, 5.5f, z - 7f), new Vector3(sx + 3f, 0f, z + 1.5f),
+                      "지상 정거장 — 서쪽 끝: 빨간 레버(북) + 적재장(남, 상자에서 싣는다). 동쪽 끝: 하역장(북) → 벨트 3 → 상자. 수레는 하역장 끝에 서서 내리는 중");
+
+                renderer.Render(rails);
+                yard.ConveyorRenderer.Render(net);
+                Shoot(cam, outputDir, "41_rail_dock_closeup.png",
+                      new Vector3(sx + 8.2f, 1.5f, z - 1.6f), new Vector3(sx + 6.3f, 0.3f, z + 1.2f),
+                      "하역장 근접 — 회색 받침대에서 레일 쪽으로 팔이 뻗는다. 수레 옆 칸, 벨트가 북쪽으로 이어진다");
+
+                renderer.Render(rails);
+                Shoot(cam, outputDir, "42_rail_lever_closeup.png",
+                      new Vector3(sx - 1.6f, 1.4f, z + 2.8f), new Vector3(sx + 0.5f, 0.4f, z + 1.3f),
+                      "레버 근접 — 빨간 손잡이가 레일 옆 칸에 선다. 당기면 수레가 반대편 끝으로 간다");
+
+                // ── 4) 고스트: 레일(가능) / 레버(가능·불가) ──
+                var ghost = new PlacementGhost();
+                ghost.Build(surface);
+                var railCell = new Vector3Int(sx - 1, 0, z);
+                var piece = new RailPiece { Cell = railCell, Kind = RailKind.Flat, Facing = Facing.East };
+                bool railOk = rails.CanPlace(railCell, RailKind.Flat, Facing.East, out string railWhy);
+                renderer.Render(rails);
+                ghost.ShowRail(piece, rails.ConnectionMask(piece), railOk, railWhy);
+                Shoot(cam, outputDir, "43_rail_ghost.png",
+                      new Vector3(sx - 2.6f, 1.6f, z - 2.0f), new Vector3(sx - 0.5f, 0.1f, z + 0.5f),
+                      "레일 고스트(초록) — 사슬 끝 다음 칸. 실물과 같은 두 줄·침목이 이어질 방향으로 그려진다");
+
+                var leverBad = new Vector3Int(sx + 3, 0, z + 2);   // 레일에서 두 칸 — 옆이 아니다
+                bool leverOk = yard.CanInstallLever(leverBad, Facing.South, out string leverWhy);
+                renderer.Render(rails);
+                ghost.ShowLever(leverBad, leverOk, leverWhy);
+                Shoot(cam, outputDir, "44_lever_ghost_blocked.png",
+                      new Vector3(sx + 3.5f, 1.8f, z + 4.6f), new Vector3(sx + 3.5f, 0.2f, z + 2.5f),
+                      $"레버 고스트(빨강) — 레일에서 두 칸 떨어진 자리. 안내: {leverWhy}");
+                Debug.Log($"[검증] 레일 데모 4 — 고스트: 레일 {railCell} 가능={railOk} / 레버 {leverBad} 가능={leverOk} ({leverWhy}); 드로우 {ghost.DrawCalls}회");
+                Debug.Log($"[검증] 레일 인스턴스 드로우 {renderer.DrawCalls}회 ({renderer.InstanceCount}개), 건너뜀={renderer.RenderSkipped}");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                previousRoot.SetActive(true);
+            }
+        }
+
+        /// <summary>
+        /// 상호작용 안내([E] 힌트)와 철거 모드(빨간 하이라이트 + 선택 개수 안내)가 실제로 화면에 뜨는지.
+        /// 실제 SurfaceInteractor/PlayerController 는 굴리지 않는다 — 같은 배너 경로(HudView.ShowBlocker)와
+        /// 같은 하이라이트 경로(PlacementGhost.Show* allowed:false, 철거 모드가 재사용하는 바로 그 경로)를
+        /// 직접 불러 찍는다. 안내 문구가 실제 E 동작과 같은 대상을 가리키는지는 PlayMode 테스트가 본다 —
+        /// 여기는 그 결과가 화면에서 읽히는지만 눈으로 본다.
+        /// </summary>
+        static void CaptureDemolitionMode(Camera cam, string outputDir, GameObject previousRoot)
+        {
+            previousRoot.SetActive(false);
+
+            var root = new GameObject("DemolitionDemoWorld");
+            try
+            {
+                var world = root.AddComponent<VoxelWorld>();
+                world.logStatsOnGenerate = false;
+                world.Generate();
+
+                var surfaceGo = new GameObject("SurfaceWorld");
+                surfaceGo.transform.SetParent(root.transform, false);
+                var surface = surfaceGo.AddComponent<SurfaceWorld>();
+                surface.Build(world);
+
+                var yardGo = new GameObject("MachineYard");
+                yardGo.transform.SetParent(root.transform, false);
+                var yard = yardGo.AddComponent<MachineYard>();
+                yard.world = world;
+                yard.boxMaterial = surface.CreateUnlitMaterial(new Color(0.52f, 0.40f, 0.24f));
+                yard.leverMaterial = surface.CreateUnlitMaterial(new Color(0.70f, 0.20f, 0.18f));
+                yard.BindConveyors(surface);
+
+                int sx = 20, z = 30;
+                var rails = yard.Rails;
+                var renderer = yard.RailRenderer;
+                for (int i = 0; i < 4; i++) rails.Place(new Vector3Int(sx + i, 0, z), RailKind.Flat, Facing.East);
+                var lever = yard.InstallLever(new Vector3Int(sx, 0, z + 1), Facing.South);
+                var box = yard.InstallBox(new Vector3Int(sx + 3, 0, z + 1));
+                Debug.Log($"[검증] 철거 데모 — 레일 {rails.Count}개, 레버={lever != null}, 상자={box != null}");
+
+                var finances = new Finances();
+                var hudGo = new GameObject("DemolitionHudUI");
+                hudGo.transform.SetParent(root.transform, false);
+                var hud = hudGo.AddComponent<HudView>();
+                hud.Bind(finances, null);
+                hud.UseCameraSpace(cam);
+
+                var ghost = new PlacementGhost();
+                ghost.Build(surface);
+
+                // ── 상호작용 안내 — 레버 옆에서 [E] 배너 (기존 조준 안내와 같은 검은 박스 + 흰 글씨) ──
+                hud.ShowBlocker("[E] 레버");
+                renderer.Render(rails);
+                Shoot(cam, outputDir, "45_interact_hint.png",
+                      new Vector3(sx - 1.6f, 1.4f, z + 2.8f), new Vector3(sx + 0.5f, 0.4f, z + 1.3f),
+                      "상호작용 안내 — 레버 옆에 서면 뜬다. 실제 E 동작(레버 UI 열기)과 같은 대상을 가리킨다");
+
+                // ── 철거 모드 — 단일 선택(조준만, 좌클릭 전) — 조준한 레일 한 칸이 빨갛게 ──
+                var target = new Vector3Int(sx + 2, 0, z);
+                var piece = new RailPiece { Cell = target, Kind = RailKind.Flat, Facing = Facing.East };
+                hud.ShowBlocker("철거 모드 — 레일");
+                renderer.Render(rails);
+                ghost.ShowRail(piece, rails.ConnectionMask(piece), false, "철거 대상");
+                Shoot(cam, outputDir, "46_demolition_single.png",
+                      new Vector3(sx + 1.5f, 1.8f, z - 3.5f), new Vector3(sx + 1.5f, 0.2f, z + 0.5f),
+                      "철거 모드 — 조준한 레일 한 칸이 빨갛게 표시된다. 안내가 무엇이 걷힐지 이름을 말한다 (좌클릭 전)");
+
+                // ── 철거 모드 — Shift 로 레일 한 칸 + 레버를 함께 선택 (선택 개수 안내) ──
+                var leverCell = new Vector3Int(sx, 0, z + 1);
+                hud.ShowBlocker("철거 모드 — 2개 선택됨");
+                renderer.Render(rails);
+                ghost.ShowRail(piece, rails.ConnectionMask(piece), false, "철거 대상");
+                ghost.ShowLever(leverCell, false, "철거 대상");
+                Shoot(cam, outputDir, "47_demolition_multi.png",
+                      new Vector3(sx - 3f, 4.5f, z - 5f), new Vector3(sx + 1.5f, 0f, z + 0.5f),
+                      "철거 모드 — Shift 로 쓸어 레일과 레버를 함께 선택. 선택 개수가 뜨고 좌클릭 한 번에 묶어 철거된다");
+
+                // ── 탑승 중 조작 안내 — [W/S] 운전 (2026-09-22) ──
+                hud.ShowBlocker("[W/S] 운전");
+                renderer.Render(rails);
+                Shoot(cam, outputDir, "48_ride_controls.png",
+                      new Vector3(sx - 1.6f, 1.4f, z + 2.8f), new Vector3(sx + 0.5f, 0.4f, z + 1.3f),
+                      "탑승 중 조작 안내 — 레버로 타고 출발한 뒤에도 W/S 로 직접 몰 수 있다는 것을 알려준다");
+
+                // ── 철거 연출 — 좌클릭 뒤 1초 흔드는 동안(46 과 같은 대상, 자리만 살짝 어긋나 있다) ──
+                var shakeOffset = new Vector3(0.05f, 0f, -0.03f);
+                hud.ShowBlocker("철거 모드 — 1개 철거 중 (우클릭 취소)");
+                renderer.Render(rails);
+                ghost.ShowRail(piece, rails.ConnectionMask(piece), false, "철거 대상", shakeOffset);
+                Shoot(cam, outputDir, "49_demolition_shaking.png",
+                      new Vector3(sx + 1.5f, 1.8f, z - 3.5f), new Vector3(sx + 1.5f, 0.2f, z + 0.5f),
+                      "철거 연출 — 좌클릭 뒤 1초 동안 흔들리다 없어진다(46 과 같은 자리에서 살짝 어긋나 보이면 흔드는 오프셋이 실제로 적용된 것). 그 사이 우클릭하면 취소된다");
+
+                Debug.Log($"[검증] 철거 하이라이트 드로우 {ghost.DrawCalls}회, 건너뜀={ghost.RenderSkipped}");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                previousRoot.SetActive(true);
+            }
+        }
+
+        /// <summary>
+        /// F9 치트가 놓는 테스트 광맥이 지표면에 실제로 드러나는지.
+        ///
+        /// 앞 단계에서 단면을 파낸 월드에 놓으면 구덩이 위에 뜨므로 깨끗한 월드를 따로 만든다.
+        /// 좌표는 DebugCheats 가 유일한 출처다 — 여기서 다시 적지 않는다.
+        /// </summary>
+        static void CaptureTestVeins(Camera cam, string outputDir, GameObject previousRoot)
+        {
+            // 같은 좌표에 복셸 월드가 둘이면 면이 격롬한다. 앞 월드를 잠재운다.
+            previousRoot.SetActive(false);
+
+            var root = new GameObject("TestVeinWorld");
+            try
+            {
+                var world = root.AddComponent<VoxelWorld>();
+                world.logStatsOnGenerate = false;
+                world.Generate();
+
+                var cheats = root.AddComponent<DebugCheats>();
+                cheats.World = world;
+                cheats.PlaceTestVeins();
+
+                Shoot(cam, outputDir, "21_test_veins.png",
+                      new Vector3(-4f, 20f, 31f), new Vector3(28f, -1f, 31f),
+                      "F9 테스트 광맥 6개. 광산 입구 동쪽 지표면, 14~16m 간격");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                previousRoot.SetActive(true);
+            }
+        }
+
+        /// <summary>
+        /// 2a 광맥이 실제로 지형에 보이는지. 확률로 흩어져 있으므로 우연에 기대지 않고
+        /// 단면 근처에서 실제로 생성된 광맥을 찾아 그 앞으로 카메라를 보낸다.
+        /// </summary>
+        static void CaptureVeins(Camera cam, string outputDir, VoxelWorld world)
+        {
+            // 광맥을 먼저 찾고, 그 앞을 파내서 보이게 만든다.
+            // 단면(x 24~39) 안을 뒤지면 이미 파낸 자리라 광맥이 남아 있을 리 없다.
+            for (int depth = 6; depth < 36; depth++)
+            {
+                int y = WorldSettings.YOfDepth(depth);
+                for (int z = 8; z < WorldSettings.SizeZ - 8; z++)
+                for (int x = 8; x < WorldSettings.SizeX - 8; x++)
+                {
+                    if (!VeinDistribution.IsVein(world.GetBlock(x, y, z))) continue;
+                    if (!VeinDistribution.TryGetVeinOrigin(x, y, z, world.seed, out var origin, out var type))
+                        continue;
+
+                    // 덩어리 앞(-z 쪽)을 파서 관람용 공간을 만든다.
+                    int carved = VoxelEdit.CarveBox(world,
+                        new Vector3Int(origin.x - 3, origin.y - 1, origin.z - 7),
+                        new Vector3Int(8, 5, 7));
+                    world.FlushDirtyChunks();
+
+                    var center = new Vector3(origin.x + 1f, origin.y + 1f, origin.z);
+                    Debug.Log($"[검증] 광맥 캡처 — {type} @ 원점 {origin} " +
+                              $"(깊이 {WorldSettings.DepthOf(origin.y)}), 관람용 굴착 {carved}블록");
+
+                    Shoot(cam, outputDir, "11b_ore_vein.png",
+                          center + new Vector3(0f, 1.2f, -4.2f), center,
+                          $"광맥 ({type}) 3x3x3 덩어리. 곡괭이로 못 캐고 추출기를 설치한다");
+
+                    // "1칸 통로에서 압도적인가" — 1칸 폭·2칸 높이 통로를 광맥 정면(가운데 열)까지 파고
+                    // 눈높이에서 본다. 통로 폭이 1 이라 2x2x2 든 3x3x3 이든 시야는 광맥 면으로 꽉 찬다.
+                    int tx = origin.x + 1;                      // 가운데 열
+                    int ty = origin.y;                          // 광맥 바닥 줄 = 통로 바닥
+                    int carvedTunnel = VoxelEdit.CarveBox(world,
+                        new Vector3Int(tx, ty, origin.z - 10),
+                        new Vector3Int(1, 2, 10));
+                    // 앞서 판 관람 공간(origin.z-7 ~ origin.z-1)이 통로 옆면을 뚫어 놓았으므로
+                    // 벽을 다시 세운다 — 관람 공간 양옆 열을 돌로 되돌린다.
+                    for (int zz = origin.z - 7; zz < origin.z; zz++)
+                    for (int yy = origin.y - 1; yy < origin.y + 4; yy++)
+                    for (int xx = origin.x - 3; xx < origin.x + 5; xx++)
+                        if (xx != tx || yy < ty || yy >= ty + 2)
+                            world.SetBlock(xx, yy, zz, WorldSettings.BlockAtDepth(WorldSettings.DepthOf(yy)));
+                    world.FlushDirtyChunks();
+
+                    Debug.Log($"[검증] 1칸 통로 캡처 — 통로 ({tx}, {ty}~{ty + 1}, {origin.z - 10}~{origin.z - 1}) 굴착 {carvedTunnel}블록, " +
+                              $"통로 폭 1 / 광맥 폭 3: 정면 우회는 옆으로 1~2칸 + 앞으로 3칸");
+                    Shoot(cam, outputDir, "35_vein_from_tunnel.png",
+                          new Vector3(tx + 0.5f, ty + 1.56f, origin.z - 3.5f),
+                          new Vector3(tx + 0.5f, ty + 1.0f, origin.z + 0.5f),
+                          $"1칸 통로 안에서 3.5m 앞의 3x3x3 광맥 정면. 통로 폭이 1 이라 면이 시야를 채운다 — 2x2x2 도 같았다");
+                    return;
+                }
+            }
+            Debug.LogWarning("[검증] 광맥을 못 찾아 스크린샷을 건너뛴다");
+        }
+
+        /// <summary>
+        /// SPEC 2장 지상 구역과 상점/상태바 UI 가 실제로 화면에 나오는지 확인한다.
+        /// </summary>
+        static void CaptureSurfaceAndShop(Camera cam, string outputDir, VoxelWorld world, Transform parent)
+        {
+            // 앞 단계(CaptureOreAndInventory)에서 만든 인벤 UI 가 남아 있으면 겹쳐 보인다.
+            foreach (var name in new[] { "InventoryUI", "HotbarUI" })
+            {
+                var previous = parent.Find(name);
+                if (previous != null) previous.gameObject.SetActive(false);
+            }
+
+            var surfaceGo = new GameObject("SurfaceWorld");
+            surfaceGo.transform.SetParent(parent, false);
+            var surface = surfaceGo.AddComponent<SurfaceWorld>();
+            surface.Build(world);
+
+            Shoot(cam, outputDir, "12_surface_overview.png",
+                  new Vector3(-40f, 34f, -18f), new Vector3(-24f, 0f, 31f),
+                  "지상 4개 구역 — 왼쪽 상점(주황) / 가운데 계곡 웅덩이(파랑) / 오른쪽 광산 입구 트렌치");
+
+            Shoot(cam, outputDir, "13_valley_pond.png",
+                  new Vector3(SurfaceWorld.ValleyX - 12f, 6f, SurfaceWorld.LaneZ - 10f),
+                  new Vector3(SurfaceWorld.ValleyX, 0f, SurfaceWorld.LaneZ),
+                  "계곡 웅덩이. E 홀드 3초로 사금을 캔다");
+
+            Shoot(cam, outputDir, "14_mine_entrance.png",
+                  new Vector3(SurfaceWorld.TrenchStartX - 10f, 7f, SurfaceWorld.LaneZ - 9f),
+                  new Vector3(SurfaceWorld.TrenchEndX, -4f, SurfaceWorld.LaneZ + 1.5f),
+                  "광산 입구 경사로 (기울기 29도). 지상에서 걸어 내려갔다 올라올 수 있다");
+
+            // --- UI ---
+            var finances = new Finances();
+            var clockGo = new GameObject("GameClock");
+            clockGo.transform.SetParent(parent, false);
+            var clock = clockGo.AddComponent<GameClock>();
+            clock.SkipToDay(40);            // 남은 기한 2년 4개월 (SPEC 7장 예시 표기)
+            finances.Earn(2400);
+            finances.Repay(1600);
+
+            var hudGo = new GameObject("HudUI");
+            hudGo.transform.SetParent(parent, false);
+            var hud = hudGo.AddComponent<HudView>();
+            hud.Bind(finances, clock);
+            hud.UseCameraSpace(cam);
+            hud.ShowHold("사금 채취 62%", 0.62f);
+            hud.ShowBlocker(ProjectMine.Player.MiningBlockerText.Of(
+                ProjectMine.Player.MiningBlocker.TierTooLow, BlockType.BedrockA));
+            hud.SetCrosshairAimed(true);
+
+            // 플레이어 인벤(핫바 9 + 본 격자). 곡괭이·상자·벨트가 광석과 한 인벤에 든다.
+            var inventory = Inventory.CreatePlayer();
+            var rack = new PickaxeRack(inventory);
+            rack.Add(PickaxeTier.Wood);                      // 칸 1
+            inventory.Add(ItemType.CopperOre, 46);           // 칸 2
+            inventory.Add(ItemType.IronOre, 18);             // 칸 3
+            inventory.Add(ItemType.GoldOre, 3);              // 칸 4
+            inventory.Add(ItemType.GoldDust, 27);            // 칸 5
+            inventory.Add(ItemType.StorageBox, 3);           // 칸 6
+            inventory.Add(ItemType.ConveyorStraight, 64);    // 칸 7
+            var shop = new Shop(inventory, finances, rack);
+
+            var hotbar = new Hotbar(inventory);
+
+            var invGo = new GameObject("HotbarUI2");
+            invGo.transform.SetParent(parent, false);
+            var invView = invGo.AddComponent<HotbarView>();
+            invView.Bind(hotbar, inventory, rack);
+            invView.UseCameraSpace(cam);
+
+            Shoot(cam, outputDir, "15_hud.png",
+                  new Vector3(SurfaceWorld.ValleyX - 8f, 1.6f, SurfaceWorld.LaneZ - 6f),
+                  new Vector3(SurfaceWorld.ValleyX, 0.5f, SurfaceWorld.LaneZ),
+                  "상단 상태바(소지금/부채/남은 기한/날짜) + 홀드 진행 바 + 하단 핫바 + 중앙 크로스헤어");
+            CheckCrosshairPixels(Path.Combine(outputDir, "15_hud.png"));
+
+            // 크로스헤어만 따로 — 조준 대상 있음(진함) / 없음(옅음)
+            hud.HideBlocker();
+            hud.HideHold();
+            hud.SetCrosshairAimed(false);
+            Shoot(cam, outputDir, "34_crosshair_idle.png",
+                  new Vector3(SurfaceWorld.ValleyX - 8f, 1.6f, SurfaceWorld.LaneZ - 6f),
+                  new Vector3(SurfaceWorld.ValleyX, 0.5f, SurfaceWorld.LaneZ),
+                  "크로스헤어 — 조준 대상 없음(옅음). 화면 정중앙");
+            hud.SetCrosshairAimed(true);
+            hud.ShowBlocker(ProjectMine.Player.MiningBlockerText.Of(
+                ProjectMine.Player.MiningBlocker.TierTooLow, BlockType.BedrockA));
+            hud.ShowHold("사금 채취 62%", 0.62f);
+
+            var shopGo = new GameObject("ShopUI");
+            shopGo.transform.SetParent(parent, false);
+            var shopView = shopGo.AddComponent<ShopView>();
+            shopView.Bind(shop, inventory, finances, rack);
+            shopView.UseCameraSpace(cam);
+            shopView.Open();
+
+            Debug.Log($"[검증] 상점 UI 캡처 내용: {finances}, {rack}, 인벤 {inventory}");
+
+            Shoot(cam, outputDir, "16_shop_ui.png",
+                  new Vector3(SurfaceWorld.ShopX + 10f, 1.6f, SurfaceWorld.LaneZ - 6f),
+                  new Vector3(SurfaceWorld.ShopX, 2f, SurfaceWorld.LaneZ),
+                  "상점/은행 패널 — 판매 / 곡괭이 구매·판매 / 대출 상환");
+
+            // 광산수레 인벤 UI. 상점 위에 겹치지 않게 상점을 먼저 닫는다.
+            shopView.Close();
+
+            var cartInventory = new Inventory(Inventory.MinecartSlotCount);
+            cartInventory.Add(ItemType.CopperOre, 830);
+            cartInventory.Add(ItemType.IronOre, 240);
+            cartInventory.Add(ItemType.GoldOre, 36);
+
+            var cartUiGo = new GameObject("MinecartUI");
+            cartUiGo.transform.SetParent(parent, false);
+            var cartUi = cartUiGo.AddComponent<StorageView>();
+            cartUi.Bind(inventory, cartInventory, "광산수레");
+            cartUi.UseCameraSpace(cam);
+            cartUi.Open();
+
+            Shoot(cam, outputDir, "18_minecart_ui.png",
+                  new Vector3(SurfaceWorld.ValleyX - 8f, 1.6f, SurfaceWorld.LaneZ - 6f),
+                  new Vector3(SurfaceWorld.ValleyX, 0.5f, SurfaceWorld.LaneZ),
+                  "광산수레 인벤 — 종류별로 \"1개 넣기 / 전부 넣기 / 1개 꺼내기 / 전부 꺼내기\"");
+
+            cartUi.Close();
+
+            // 2a 추출기 인벤 (꺼내기 전용)
+            var extractorInventory = new Inventory(ExtractorSpec.SlotCount);
+            extractorInventory.Add(ItemType.GoldOre, 73);
+
+            var machineUiGo = new GameObject("MachineUI");
+            machineUiGo.transform.SetParent(parent, false);
+            var machineUi = machineUiGo.AddComponent<StorageView>();
+            machineUi.Bind(inventory, extractorInventory,
+                           ExtractorSpec.DisplayName(ExtractorTier.Large), allowPut: false,
+                           visibleItems: new[] { ItemType.GoldOre },
+                           statusText: () =>
+                               $"{ExtractorSpec.RateText(ExtractorTier.Large)}   " +
+                               $"{ExtractorSpec.FillText(ExtractorTier.Large, extractorInventory.TotalCount())}");
+            machineUi.UseCameraSpace(cam);
+            machineUi.Open();
+
+            Shoot(cam, outputDir, "19_extractor_ui.png",
+                  new Vector3(SurfaceWorld.ValleyX - 8f, 1.6f, SurfaceWorld.LaneZ - 6f),
+                  new Vector3(SurfaceWorld.ValleyX, 0.5f, SurfaceWorld.LaneZ),
+                  "추출기 인벤 — 산출 광종 1행만. 헤더에 시간당 산출과 가득 차기까지 남은 시간");
+
+            machineUi.Close();
+
+            // TAB 인벤 패널. 핫바 9칸을 곡괭이 + 상자 + 벨트 6종 + 추출기로 꽉 채우고 본 격자엔 광석·여분.
+            // 앞 단계에서 만든 핫바가 살아 있으면 여러 줄이 같은 자리에 겹쳐 그려진다.
+            foreach (var name in new[] { "HotbarUI", "HotbarUI2" })
+            {
+                var old = parent.Find(name);
+                if (old != null) old.gameObject.SetActive(false);
+            }
+
+            var panelInv = Inventory.CreatePlayer();
+            var panelRack = new PickaxeRack(panelInv);
+            panelRack.Add(PickaxeTier.Wood);                                 // 칸 1
+            panelInv.Add(ItemType.StorageBox, 7);                            // 칸 2
+            foreach (var kind in ConveyorSpec.AllKinds)                      // 칸 3~8
+                panelInv.Add(ItemDatabase.ItemOf(kind), 24);
+            panelInv.Add(ItemType.ExtractorLarge, 2);                        // 칸 9
+            panelInv.Add(ItemType.CopperOre, 137);                           // 본 격자
+            panelInv.Add(ItemType.GoldDust, 12);
+            panelInv.Add(ItemType.ExtractorPortable, 4);
+            panelInv.TakeFromSlot(4, 24);                                    // 5번(우측)을 다 써서 회색 0
+            var panelHotbar = new Hotbar(panelInv);
+            panelHotbar.Select(4);
+
+            var hotbarUiGo = new GameObject("HotbarUI3");
+            hotbarUiGo.transform.SetParent(parent, false);
+            var hotbarUi = hotbarUiGo.AddComponent<HotbarView>();
+            hotbarUi.Bind(panelHotbar, panelInv, panelRack);
+            hotbarUi.UseCameraSpace(cam);
+
+            Shoot(cam, outputDir, "27_hotbar_full.png",
+                  new Vector3(SurfaceWorld.ValleyX - 8f, 1.6f, SurfaceWorld.LaneZ - 6f),
+                  new Vector3(SurfaceWorld.ValleyX, 0.5f, SurfaceWorld.LaneZ),
+                  "핫바 9칸에 곡괭이·상자·컨베이어 6종·추출기. 5번(우측)이 골라져 있고 다 써서 회색 0");
+
+            // 패널은 본 격자 9칸만 그린다. 하단 핫바(HotbarUI3)를 넘겨 열리는 동안 드롭 대상으로 켠다 —
+            // 실제 게임 배선(GameBootstrap)과 같다. 핫바 캔버스가 차단판 위(16)로 올라와 어둡게 깔리지 않는다.
+            var stockUiGo = new GameObject("InventoryPanelUI");
+            stockUiGo.transform.SetParent(parent, false);
+            var stockUi = stockUiGo.AddComponent<InventoryPanelView>();
+            stockUi.Bind(panelHotbar, panelInv, panelRack, hotbarUi);
+            stockUi.UseCameraSpace(cam);
+            stockUi.Open();
+            // 게임에서는 SetInventoryOpen 이 조준 안내·홀드 안내를 감춘다 (패널이 그 자리를 덮는다). 캡처도 같게.
+            hud.HideBlocker();
+            hud.HideHold();
+
+            Debug.Log($"[검증] TAB 인벤 캡처 내용 — {panelInv} / {panelHotbar}\n" +
+                      $"        패널 칸 {stockUi.CellCount}개 (본 격자만), 하단 핫바 클릭 받음={hotbarUi.Interactive}, " +
+                      $"핫바 정렬 {hotbarUi.Canvas.sortingOrder} (패널 {InventoryPanelView.SortingOrder})");
+
+            Shoot(cam, outputDir, "20_inventory_panel.png",
+                  new Vector3(SurfaceWorld.ValleyX - 8f, 1.6f, SurfaceWorld.LaneZ - 6f),
+                  new Vector3(SurfaceWorld.ValleyX, 0.5f, SurfaceWorld.LaneZ),
+                  "TAB 인벤 — 본 격자 9칸만. 바로 아래 하단 핫바가 차단판 위로 올라와 드롭 대상. 5번 칸(우측)이 다 써서 회색 0");
+
+            // 끌고 있는 장면. 본 격자 10번(구리 100)을 집어 하단 핫바 4번 칸 위에 올린 채 찍는다 —
+            // 라벨이 올라온 핫바 뒤로 숨지 않는지(정렬 17 > 16), 출발 칸이 다르게 칠해지는지 본다.
+            var overSlot = hotbarUi.CellObject(3).transform.position;
+            var dragData = new PointerEventData(EventSystem.current)
+            {
+                position = RectTransformUtility.WorldToScreenPoint(cam, overSlot),
+            };
+            stockUi.BeginDrag(Inventory.HotbarSlotCount, dragData);
+            Shoot(cam, outputDir, "20b_inventory_drag.png",
+                  new Vector3(SurfaceWorld.ValleyX - 8f, 1.6f, SurfaceWorld.LaneZ - 6f),
+                  new Vector3(SurfaceWorld.ValleyX, 0.5f, SurfaceWorld.LaneZ),
+                  "TAB 인벤 — 본 격자 10번(구리 100)을 끌어 하단 핫바 4번 위에 올린 장면. 라벨이 핫바 위에 그려진다");
+            stockUi.EndDrag();
+
+            stockUi.Close();
+            hotbarUiGo.SetActive(false);
+
+            var pauseGo = new GameObject("PauseMenuUI");
+            pauseGo.transform.SetParent(parent, false);
+            var pauseView = pauseGo.AddComponent<PauseMenuView>();
+            pauseView.UseCameraSpace(cam);
+            pauseView.Open();
+            pauseView.ShowStatus("저장했다 — 바뀐 칸 1,284개, 6.1 KB");
+
+            Shoot(cam, outputDir, "17_pause_menu.png",
+                  new Vector3(SurfaceWorld.ValleyX - 8f, 1.6f, SurfaceWorld.LaneZ - 6f),
+                  new Vector3(SurfaceWorld.ValleyX, 0.5f, SurfaceWorld.LaneZ),
+                  "ESC 메뉴 — 저장 / 불러오기 / 계속하기 / 종료");
+        }
+
+        /// <summary>
+        /// 광석 색 구분과 인벤 UI 가 실제로 화면에 나오는지 확인한다.
+        /// 광석은 확률로 흩어져 있어 우연에 기대면 안 되므로, 벽면에 직접 심어 나란히 세운다.
+        /// </summary>
+        static void CaptureOreAndInventory(Camera cam, string outputDir, VoxelWorld world, Transform parent)
+        {
+            // 단면 벽(x=40)에 광석 3종을 세로로 심는다. 위부터 구리/철/금.
+            int z = 30;
+            world.SetBlock(40, WorldSettings.YOfDepth(14), z, BlockType.CopperOre);
+            world.SetBlock(40, WorldSettings.YOfDepth(16), z, BlockType.IronOre);
+            world.SetBlock(40, WorldSettings.YOfDepth(18), z, BlockType.GoldOre);
+            // 모암 대비를 보려고 심층암 구간에도 하나씩
+            world.SetBlock(40, WorldSettings.YOfDepth(30), z, BlockType.CopperOre);
+            world.SetBlock(40, WorldSettings.YOfDepth(32), z, BlockType.IronOre);
+            world.SetBlock(40, WorldSettings.YOfDepth(34), z, BlockType.GoldOre);
+            world.FlushDirtyChunks();
+            Debug.Log("[검증] 광석 색 비교용으로 x=40 벽면에 구리/철/금을 심었다 (깊이 14/16/18, 30/32/34)");
+
+            Shoot(cam, outputDir, "09_ore_colors.png",
+                  new Vector3(34f, -16f, z + 0.5f), new Vector3(40f, -18f, z + 0.5f),
+                  "광석 색 구분 — 위부터 구리(주황)/철(은백)/금(노랑), 모암은 단단한 돌(청회색)");
+
+            Shoot(cam, outputDir, "10_ore_colors_deep.png",
+                  new Vector3(34f, -32f, z + 0.5f), new Vector3(40f, -34f, z + 0.5f),
+                  "심층암(어두운 회보라) 위에서의 광석 색 대비");
+
+            // 인벤 UI. ScreenSpaceOverlay 는 RenderTexture 캡처에 안 나오므로 카메라 공간으로 붙인다.
+            // 캐면서 찬 인벤. 빈 칸에 순서대로 들어가므로 핫바 1~4 번에 광석이 온다.
+            var inventory = Inventory.CreatePlayer();
+            inventory.Add(ItemType.CopperOre, 100);
+            inventory.Add(ItemType.CopperOre, 37);
+            inventory.Add(ItemType.IronOre, 8);
+            inventory.Add(ItemType.GoldOre, 2);
+
+            var uiGo = new GameObject("HotbarUI");
+            uiGo.transform.SetParent(parent, false);
+            var view = uiGo.AddComponent<HotbarView>();
+            var oreHotbar = new Hotbar(inventory);
+            view.Bind(oreHotbar, inventory, new PickaxeRack(inventory));
+            view.UseCameraSpace(cam);
+            Debug.Log($"[검증] 핫바 캡처용 내용: {inventory} / {oreHotbar}");
+
+            Shoot(cam, outputDir, "11_hotbar.png",
+                  new Vector3(34f, -16f, z + 0.5f), new Vector3(40f, -18f, z + 0.5f),
+                  "화면 하단 핫바 9칸. 빈 칸으로 시작해 캔 광석이 앞 칸부터 찬다. 약자 + 개수 + 숫자키 번호");
+        }
+
+        /// <summary>
+        /// 버그 A(시야가 땅에 묻힘) 확인용. 같은 장면을 카메라 높이만 바꿔 두 번 찍는다.
+        /// 발 위치(y = 0.02)는 플레이어가 지표면에 착지한 실제 값이고,
+        /// 눈높이는 standHeight(1.7) - eyeOffset(0.14) = 1.56m 를 더한 값이다.
+        /// </summary>
+        static void CaptureEyeHeightComparison(Camera cam, string outputDir)
+        {
+            const float feetY = 0.02f;      // PlayMode 테스트에서 측정된 실제 착지 높이
+            const float standHeight = 1.7f;  // FirstPersonController 기본값과 일치시킨다
+            const float eyeOffset = 0.14f;
+            float eyeY = feetY + standHeight - eyeOffset;
+
+            Shoot(cam, outputDir, "07_eye_height_bug.png",
+                  new Vector3(18f, feetY, 32.5f), new Vector3(40f, feetY, 32.5f),
+                  $"[수정 전 재현] 카메라가 발밑(y={feetY:0.00})에 있을 때. 시야가 지표면에 묻힌다");
+
+            Shoot(cam, outputDir, "08_eye_height_fixed.png",
+                  new Vector3(18f, eyeY, 32.5f), new Vector3(40f, eyeY, 32.5f),
+                  $"[수정 후] 카메라가 눈높이(y={eyeY:0.00})에 있을 때. 지평선이 화면 중앙에 온다");
+        }
+
+        /// <summary>
+        /// 하이라이트 3상태를 단면 벽(x=40)에 세로로 나란히 배치한다.
+        /// miner 를 비워 두면 수동 모드라 PlayerMiner 없이도 색을 직접 지정할 수 있다.
+        /// </summary>
+        static void PlaceHighlights(Transform parent)
+        {
+            // 깊이 6 = 약한 돌(조준), 깊이 8 = 약한 돌(진행 중), 깊이 10 = 암반층 A(나무 곡괭이로 불가)
+            var idle = Add(parent, "Highlight_Idle");
+            idle.SetTarget(new Vector3Int(40, WorldSettings.YOfDepth(6), 32), idle.idleColor);
+
+            var breaking = Add(parent, "Highlight_Breaking");
+            breaking.SetTarget(new Vector3Int(40, WorldSettings.YOfDepth(8), 32),
+                               Color.Lerp(breaking.idleColor, breaking.breakingColor, 0.6f));
+
+            var blocked = Add(parent, "Highlight_Blocked");
+            blocked.SetTarget(new Vector3Int(40, WorldSettings.YOfDepth(10), 32), blocked.blockedColor);
+
+            Debug.Log($"[검증] 하이라이트 3개 배치 (선 두께 {idle.lineThickness}m): " +
+                      "깊이 6(조준) / 깊이 8(진행 60%) / 깊이 10(파괴 불가)");
+        }
+
+        /// <summary>miner 를 비워 두면 수동 모드라 PlayerMiner 없이도 색을 직접 지정할 수 있다.</summary>
+        static BlockHighlight Add(Transform parent, string name)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            var highlight = go.AddComponent<BlockHighlight>();
+            highlight.miner = null;
+            return highlight;
+        }
+
+        /// <summary>
+        /// 저장된 스크린샷의 정중앙 픽셀이 주변보다 밝은지 본다 — 크로스헤어가 실제로 화면 가운데 그려졌는지.
+        /// 십자 팔이 7px 이므로 중앙에서 12px 떨어진 대각선 픽셀은 십자 밖이다.
+        /// </summary>
+        static void CheckCrosshairPixels(string path)
+        {
+            var tex = new Texture2D(2, 2, TextureFormat.RGB24, false);
+            try
+            {
+                tex.LoadImage(File.ReadAllBytes(path));
+                int cx = tex.width / 2, cy = tex.height / 2;
+                Color center = tex.GetPixel(cx, cy);
+                Color arm = tex.GetPixel(cx + 5, cy);
+                Color outside = tex.GetPixel(cx + 12, cy + 12);
+                float Lum(Color c) => 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
+                Debug.Log($"[검증] 크로스헤어 픽셀 ({tex.width}x{tex.height}) — 중앙 ({cx},{cy}) 밝기 {Lum(center):0.00}, " +
+                          $"팔 (+5,0) {Lum(arm):0.00}, 십자 밖 (+12,+12) {Lum(outside):0.00} " +
+                          $"→ 중앙이 밖보다 밝음={Lum(center) > Lum(outside) + 0.15f}");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
+
+        static void Shoot(Camera cam, string dir, string fileName, Vector3 position, Vector3 lookAt, string caption)
+        {
+            cam.transform.position = position;
+            cam.transform.rotation = Quaternion.LookRotation((lookAt - position).normalized, Vector3.up);
+
+            var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
+            var tex = new Texture2D(Width, Height, TextureFormat.RGB24, false);
+            var previousActive = RenderTexture.active;
+
+            try
+            {
+                var request = new RenderPipeline.StandardRequest { destination = rt };
+                if (RenderPipeline.SupportsRenderRequest(cam, request))
+                {
+                    RenderPipeline.SubmitRenderRequest(cam, request);
+                }
+                else
+                {
+                    cam.targetTexture = rt;
+                    cam.Render();
+                    cam.targetTexture = null;
+                }
+
+                RenderTexture.active = rt;
+                tex.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
+                tex.Apply();
+
+                string path = Path.Combine(dir, fileName);
+                File.WriteAllBytes(path, tex.EncodeToPNG());
+                Debug.Log($"[검증] 스크린샷 저장: {path} — {caption}");
+            }
+            finally
+            {
+                RenderTexture.active = previousActive;
+                UnityEngine.Object.DestroyImmediate(tex);
+                rt.Release();
+                UnityEngine.Object.DestroyImmediate(rt);
+            }
+        }
+    }
+}

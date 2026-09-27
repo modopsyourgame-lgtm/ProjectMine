@@ -1,0 +1,48 @@
+# Unity 표준 .gitignore — https://github.com/github/gitignore/blob/main/Unity.gitignore 기반.
+# Assets, Packages, ProjectSettings, *.meta 는 전부 추적한다 — 여기서 지우지 않는다.
+
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+
+# 용량이 커지기 쉽고 민감한 데이터가 섞일 수 있다.
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+
+# 에디터가 비정상 종료했을 때 만드는 씬 복구 스냅샷 — 프로젝트 내용이 아니라 낡은 자동 백업이다.
+/[Aa]ssets/_Recovery/
+/[Aa]ssets/_Recovery.meta
+
+# Unity 가 씬·프로젝트를 열 때마다 다시 만드는 IDE 프로젝트 파일 — 원본이 아니라 파생물이다.
+.vs/
+ExportedObj/
+*.csproj
+*.unityproj
+*.sln
+*.slnx
+*.suo
+*.tmp
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+*.pidb.meta
+*.pdb.meta
+*.mdb.meta
+
+# 크래시 덤프 / 빌드 산출물.
+sysinfo.txt
+*.apk
+*.aab
+*.unitypackage
+*.app
+crashlytics-build.properties

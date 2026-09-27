@@ -1,0 +1,1839 @@
+using ProjectMine.Economy;
+using ProjectMine.Items;
+using ProjectMine.UI;
+using ProjectMine.Voxel;
+using ProjectMine.World;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace ProjectMine.Player
+{
+    /// <summary>
+    /// 지상 상호작용 묶음: 상점 열기(E), 사금 홀드 진행 표시, 기한 만료 판정.
+    ///
+    /// 상점이 열려 있는 동안에는 커서를 풀고 굴착/시점 조작을 막는다.
+    /// 안 그러면 버튼을 누를 수 없다.
+    /// </summary>
+    public class SurfaceInteractor : MonoBehaviour
+    {
+        [Tooltip("이 거리 안에서 E 를 누르면 상점이 열린다.")]
+        public float shopRange = 6f;
+
+        public Vector3 ShopDoor { get; set; }
+
+        public FirstPersonController controller;
+        public PlayerMiner miner;
+        public GoldPanning panning;
+        public ShopView shopView;
+        public HudView hud;
+        public GameClock clock;
+        public Finances finances;
+
+        [Header("광산수레")]
+        public Minecart cart;
+        public StorageView cartView;
+
+        [Header("2a 설치물")]
+        public MachineYard yard;
+        public StorageView machineView;
+        public VoxelWorld world;
+
+        [Header("2c 레일")]
+        /// <summary>입구 경사로 조준(콜라이더 하나에만 레이캐스트)에 쓴다. GameBootstrap 이 넣어준다.</summary>
+        public SurfaceWorld surface;
+        public LeverView leverView;
+        public DockView dockView;
+
+        /// <summary>진단용 누계. 레일 홀드가 실제로 반복됐는지 테스트가 센다.</summary>
+        public int placedRails;
+        public int removedRails;
+
+        Lever openLever;
+        Dock openDock;
+
+        /// <summary>설치물 UI 가 열릴 때 플레이어 쪽 인벤으로 쓴다.</summary>
+        public Inventory playerInventory;
+
+        [Tooltip("이 거리 안의 설치물을 열거나 철거한다.")]
+        public float placeableRange = 3f;
+
+        [Header("인벤토리 (TAB)")]
+        public InventoryPanelView inventoryPanel;
+
+        /// <summary>지금 무엇을 설치할지. 화면 하단 핫바가 유일한 원천이다.</summary>
+        public Hotbar hotbar;
+
+        /// <summary>설치 미리보기. MachineYard 가 그린다.</summary>
+        public PlacementGhost ghost;
+
+        /// <summary>커서·조작 소유권. 모달이 열리고 닫힐 때마다 Refresh 를 부른다.</summary>
+        public UiGate gate;
+
+        bool termNotified;
+
+        /// <summary>상점 문 앞에 있는가.</summary>
+        public bool NearShop
+        {
+            get
+            {
+                Vector3 flat = transform.position - ShopDoor;
+                flat.y = 0f;
+                return flat.sqrMagnitude <= shopRange * shopRange;
+            }
+        }
+
+        void Update()
+        {
+            CheckLoanTerm();
+
+            var keyboard = Keyboard.current;
+            bool ePressed = keyboard != null && keyboard.eKey.wasPressedThisFrame;
+            bool fPressed = keyboard != null && keyboard.fKey.wasPressedThisFrame;
+
+            // ESC 는 PauseMenuController 가 전부 처리한다 (상점이 열려 있으면 그쪽에서 SetShopOpen(false) 를 부른다).
+            // 여기서도 ESC 를 보면 스크립트 실행 순서에 따라 상점이 닫히고 같은 프레임에 메뉴가 열린다.
+            if (ePressed) HandleInteract();
+            // F 는 레버를 거치지 않는 수레 탑승·하차 전용이다 — 타고 있든 아니든, 리딩 분기보다 먼저 처리해서
+            // 같은 프레임에 탄 뒤 바로 W/S 가 먹게 한다(아래 riding 분기가 이어서 돈다).
+            if (fPressed) HandleRideToggle();
+            if (keyboard != null && keyboard.tabKey.wasPressedThisFrame) ToggleInventory();
+
+            // 패널이 열려 있으면 게임 쪽 입력은 전부 죽는다.
+            // 안 그러면 인벤을 보면서 Q 로 벨트를 깔고 숫자키가 칸을 바꾼다.
+            // (E 와 TAB 은 닫기용이라 위에서 먼저 처리했다)
+            if (ModalOpen)
+            {
+                // 모달이 열리면 철거 모드도 같이 풀린다(주의 항목) — 레버 UI 등에서 좌클릭이 철거로 새면 안 된다.
+                SetDemolitionMode(false);
+                if (ghost != null) ghost.Hide();
+                // 미너가 꺼져 조준이 갱신되지 않으므로 열기 직전 안내("철 곡괭이 필요")가 그대로 남고,
+                // 홀드 안내("E 를 눌러 상점 열기")는 지금 E 가 닫기 키라 거짓말이다. TAB 인벤 패널이
+                // 화면 아래쪽(핫바 위)에 붙어 둘 다 패널 뒤로 비쳐 보이므로 모달이 열린 동안은 감춘다.
+                HideWorldPrompts();
+                // 쥔 채로 패널을 열었다 닫으면 그 사이 시선이 어디로 갔는지 모른다 — 홀드 사슬을 끊는다.
+                ReleasePlaceHold();
+                return;
+            }
+
+            // Q/X 는 눌린 순간과 누르고 있는 동안이 하는 일이 다르다.
+            // **홀드는 컨베이어에만 먹는다.** 추출기·상자까지 홀드로 열어 두면
+            // Q 를 1초만 누르면 상자 60개가 발 앞에 쏟아지고, X 는 옆에 있던 추출기를 순식간에 걷어 간다
+            // (내용물은 이제 인벤으로 돌아오지만 되돌리기 번거롭다). 한 번에 하나씩만.
+
+            // 타는 동안은 설치·철거를 하지 않는다 (SPEC 14장). 시선·E·TAB 은 살아 있다.
+            // W/S 는 산다 — 레일 위에서 직접 몬다(수동 조향). Minecart.TickTravel 이 매 프레임 이 값을 읽는다.
+            bool riding = controller != null && controller.IsRiding;
+            if (riding)
+            {
+                // 고스트·"설치 (Q)" 안내가 그대로 따라다니면 Q 가 죽은 것과 어긋난다 — 모달이 열린 때와 같이 감춘다.
+                ReleasePlaceHold();
+                SetDemolitionMode(false);
+                if (ghost != null) ghost.Hide();
+                if (hud != null) hud.HideHold();
+                explicitNoticeUntil = -1f;
+
+                if (cart != null)
+                {
+                    float steer = 0f;
+                    if (keyboard != null)
+                    {
+                        if (keyboard.wKey.isPressed) steer += 1f;
+                        if (keyboard.sKey.isPressed) steer -= 1f;
+                    }
+                    cart.ManualSteer = steer;
+                }
+                if (hud != null) hud.ShowBlocker("[W/S] 운전");
+
+                HandleHotbarWheel();
+                UpdateCrosshair();
+                return;
+            }
+
+            if (keyboard != null)
+            {
+                if (keyboard.xKey.wasPressedThisFrame) ToggleDemolitionMode();
+
+                // Q 는 철거 모드 중에도 누른 순간엔 살아 있다 — HandlePlace 가 모드를 끄고 이어서 놓는다(주의 항목).
+                // 모드 중엔 홀드(누르고 있기)로는 안 놓인다 — 누른 "순간" 만 넘어간다.
+                if (keyboard.qKey.wasPressedThisFrame) HandlePlace();
+                else if (!DemolitionMode && keyboard.qKey.isPressed) HandleContinuousPlace();
+                else if (!keyboard.qKey.isPressed) ReleasePlaceHold();
+
+                if (!DemolitionMode && keyboard.rKey.wasPressedThisFrame) HandleRotate();
+
+                HandleHotbarKeys(keyboard);
+            }
+
+            if (DemolitionMode)
+            {
+                var mouse = Mouse.current;
+                if (mouse != null)
+                {
+                    bool shiftHeld = keyboard != null && (keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed);
+                    if (shiftHeld) HandleDemolitionSweep();
+                    if (mouse.leftButton.wasPressedThisFrame) HandleDemolitionClick();   // 대상이 없으면 모드를 끄고 굴착으로 넘긴다
+                    if (mouse.rightButton.wasPressedThisFrame) HandleDemolitionCancel();
+                }
+            }
+
+            HandleHotbarWheel();
+
+            UpdateHoldBar();
+            UpdateBlockerNotice();
+            UpdateCrosshair();
+            if (DemolitionMode) { TickPendingRemovals(); UpdateDemolitionHighlight(); } else UpdateGhost();
+        }
+
+        /// <summary>
+        /// 조준 대상(굴착 블록이든 설치 칸이든)이 있는가. 크로스헤어 농도와 설치 안내가 같은 정의를 쓴다 —
+        /// 굴착·설치가 같은 레이를 쓰므로 판정도 하나다: TryGetAimCell 이 참이면 무언가를 보고 있다.
+        /// </summary>
+        public bool HasAimTarget => (miner != null && miner.HasTarget) || TryGetAimCell(out _);
+
+        /// <summary>크로스헤어 농도. 조준 대상이 있으면 진하고, 없으면 옅다.</summary>
+        public void UpdateCrosshair()
+        {
+            if (hud == null) return;
+            hud.SetCrosshairAimed(HasAimTarget);
+        }
+
+        /// <summary>
+        /// 조준한 블록이 파괴 불가면 이유를 화면에 띄운다. 조준을 풀면 사라진다.
+        ///
+        /// 모달이 열려 있으면(상점/수레/설치물/인벤/일시정지) 조준 자체가 갱신되지 않으므로 남아 있던 안내를
+        /// 지운다. 안 그러면 상점 화면 위에 "철 곡괭이 필요" 가 떠 있는다. 미너가 꺼진 것만으로는 지우지 않는다 —
+        /// 게임에선 모달과 같은 뜻이지만 테스트 리그는 미너를 끄고 조준을 직접 돌리므로, 그때도 누른 사유는 남아야 한다.
+        /// </summary>
+        public void UpdateBlockerNotice()
+        {
+            if (hud == null) return;
+            // Q/X 를 누른 프레임의 사유("바닥을 조준해야 한다", "인벤이 가득 차서 회수할 수 없다")는 이 프레임만은
+            // 상시 안내가 덮어쓰지 않는다 — 같은 프레임에 덮이면 테스트도 사람도 그 사유를 읽을 수 없다.
+            if (explicitNoticeFrame == Time.frameCount) return;
+
+            // 철거 모드는 무엇보다 먼저다 — Q 도 굴착도 죽어 있으니 설치 안내·파괴 불가 사유를 보여줘 봐야 거짓말이다.
+            // 방금 좌클릭한 결과("3개 철거") 는 explicitNoticeUntil 동안 그대로 남는다 — 다른 안내와 같은 규칙이다.
+            if (DemolitionMode)
+            {
+                if (Time.unscaledTime < explicitNoticeUntil) return;
+                ShowStanding(DemolitionStatus());
+                return;
+            }
+
+            // 설치물을 들고 있으면 "지금 여기 놓을 수 있는가" 가 조준 안내보다 급하다.
+            // 설치는 조준 칸에 하므로 암반을 조준하고 있어도 그 위에 놓는 안내가 맞다.
+            string hint = PlacementHint();
+            if (hint != null) { ShowStanding(hint); return; }
+
+            if (ModalOpen) { hud.HideBlocker(); explicitNoticeUntil = -1f; return; }   // 모달 위에는 아무 안내도, 붙잡아 둔 사유도 없다
+
+            // E 상호작용 힌트("[E] 추출기")가 굴착 차단 사유보다 먼저다. 추출기·상자 등이 서 있는 칸의 밑·옆 블록은
+            // 거의 항상 굴착 불가(광맥이거나 티어 부족)인데, HandleInteract 는 그 블록 상태를 전혀 안 본다 — 그런데
+            // 여기서 굴착 사유를 먼저 보여주면 눌러서 실제로 열리는 E 는 영영 화면에 안 뜬다. "곡괭이 필요" 앞에서
+            // 정작 E 를 누르면 추출기가 열리는 모순이 그래서 생겼다.
+            string interact = InteractHint();
+            if (interact != null) { ShowStanding(interact); return; }
+
+            if (miner == null || !miner.enabled || !miner.HasTarget || miner.TargetBreakable)
+            {
+                // 누른 사유는 noticeHoldSeconds 동안 남는다 — 상시 안내가 할 말이 없을 때만. 1프레임(16ms) 뒤에 지우면
+                // 하늘을 보고 Q, 빈 칸으로 Q, 가득 찬 인벤으로 상자에 X 를 눌렀을 때의 이유를 아무도 못 읽는다.
+                if (Time.unscaledTime < explicitNoticeUntil) return;
+                hud.HideBlocker();
+                return;
+            }
+
+            // 광맥은 MiningBlockerText 가 이미 "[Q] 추출기" 를 낸다(파괴 불가 사유 중 하나) — 여기서 따로 안 만든다.
+            ShowStanding(MiningBlockerText.Of(miner.Blocker, miner.TargetType));
+        }
+
+        /// <summary>
+        /// 화면에 늘 뜨는 "[E] 무엇" 안내 — 지금 E 를 누르면 실제로 열릴 것과 **정확히 같은 우선순위**로 고른다
+        /// (HandleInteract 를 그대로 따라간다. 거짓 힌트를 보이면 안 된다). 아무것도 못 열면(예: 수레가 달리는 중)
+        /// 안내도 없다 — 눌러도 거절만 당할 힌트보다는 없는 쪽이 낫다.
+        /// </summary>
+        public string InteractHint()
+        {
+            if (yard == null) return null;
+
+            // 2c: 조준선이 지나는 레버·하역장이 가장 먼저다 (HandleInteract 와 같은 순서).
+            if (TryGetAimStation(out var aimLever, out var aimDock))
+                return aimLever != null ? "[E] 레버" : $"[E] {DockDisplayName(aimDock)}";
+
+            if (NearShop) return "[E] 상점";
+
+            // F(탑승)는 3m 안이거나 조준 중이면 뜬다 — E(수레 인벤)보다 범위가 넓다(조준은 사거리까지).
+            // 둘 다 뜨는 자리(3m 안)에선 같이 보여준다 — F 를 누르면 실제로 탈 수 있어야 하는 힌트다.
+            bool cartPlaced = yard.CartPlaced && cart != null;
+            bool cartNear = cartPlaced && cart.InRange(transform.position);
+            if (cartPlaced && (cartNear || AimHitsCart()))
+                return cart.IsTraveling ? null : cartNear ? "[E] 수레   [F] 탑승" : "[F] 탑승";
+
+            var nearest = yard.NearestPlaceable(transform.position, placeableRange);
+            if (nearest is Extractor) return "[E] 추출기";
+            if (nearest is StorageBox) return "[E] 상자";
+            if (nearest is Lever) return "[E] 레버";
+            if (nearest is Dock nearDock) return $"[E] {DockDisplayName(nearDock)}";
+
+            // 사금은 E 로 여는 패널이 아니라 홀드다 — "누르면 무엇" 은 같은 자리에서 알려주고,
+            // 진행률(홀드 바)은 따로다(UpdateHoldBar). 이미 진행 중이면 여기서 또 말하지 않는다.
+            if (panning != null && panning.InRange && !panning.Blocked && panning.Progress01 <= 0f)
+                return "[E] 사금 (홀드)";
+
+            return null;
+        }
+
+        static string DockDisplayName(Dock d) => ItemDatabase.DisplayName(ItemDatabase.ItemOf(d.Mode));
+
+        /// <summary>상시 안내가 할 말이 생기면 그것이 누른 사유를 대신한다 — 붙잡아 둘 이유가 없어진다.</summary>
+        void ShowStanding(string text)
+        {
+            hud.ShowBlocker(text);
+            explicitNoticeUntil = -1f;
+        }
+
+        /// <summary>
+        /// 어떤 모달이든 열려 있는가. 게임 쪽 입력(Q/X/R/숫자키/휠·E 로 열기·TAB)을 죽이는 판정.
+        /// UiGate 에 등록된 모달 전부 — **ESC 메뉴 포함** — 를 본다. 예전엔 여기 네 개를 따로 나열해
+        /// 메뉴가 열린 채 Q 로 설치가 되고 TAB 으로 인벤이 메뉴 아래에 열렸다. 2c 에서 새 모달을 만들면
+        /// Gate.Register 한 줄로 여기까지 같이 막힌다. 게이트가 없는 리그에서만 예전 목록을 쓴다.
+        /// </summary>
+        public bool ModalOpen =>
+            gate != null ? gate.AnyOpen
+            : (shopView != null && shopView.IsOpen)
+              || (cartView != null && cartView.IsOpen)
+              || (machineView != null && machineView.IsOpen)
+              || (inventoryPanel != null && inventoryPanel.IsOpen);
+
+        static readonly UnityEngine.InputSystem.Key[] HotbarKeys =
+        {
+            UnityEngine.InputSystem.Key.Digit1, UnityEngine.InputSystem.Key.Digit2,
+            UnityEngine.InputSystem.Key.Digit3, UnityEngine.InputSystem.Key.Digit4,
+            UnityEngine.InputSystem.Key.Digit5, UnityEngine.InputSystem.Key.Digit6,
+            UnityEngine.InputSystem.Key.Digit7, UnityEngine.InputSystem.Key.Digit8,
+            UnityEngine.InputSystem.Key.Digit9,
+        };
+
+        /// <summary>숫자키 1~9. R 순환을 대체한다 — 무엇이 골라졌는지 화면에 늘 보이고 바로 고를 수 있다.</summary>
+        void HandleHotbarKeys(UnityEngine.InputSystem.Keyboard keyboard)
+        {
+            for (int i = 0; i < HotbarKeys.Length; i++)
+                if (keyboard[HotbarKeys[i]].wasPressedThisFrame) { SelectHotbar(i); return; }
+        }
+
+        /// <summary>마우스 휠. 손을 숫자열로 옮기지 않고 옆 칸으로 넘어갈 수 있다.</summary>
+        void HandleHotbarWheel()
+        {
+            var mouse = UnityEngine.InputSystem.Mouse.current;
+            if (mouse == null || hotbar == null) return;
+
+            float scroll = mouse.scroll.ReadValue().y;
+            if (Mathf.Abs(scroll) < 0.01f) return;
+            StepHotbar(scroll > 0f ? -1 : 1);   // 위로 굴리면 왼쪽 칸
+        }
+
+        /// <summary>
+        /// 옆 칸으로 한 칸 이동(휠). 테스트가 입력 없이 부를 수 있게 분리해 뒀다.
+        /// 핫바에서 무엇을 고르는 것은 철거 모드를 자동으로 끈다(주의 항목).
+        /// </summary>
+        public void StepHotbar(int direction)
+        {
+            if (hotbar == null) return;
+            SetDemolitionMode(false);
+            hotbar.Step(direction);
+        }
+
+        /// <summary>
+        /// 숫자키. 테스트가 키보드 없이 부를 수 있게 입력에서 분리해 뒀다.
+        /// **이미 고른 칸의 키를 다시 누르면 해제**돼 맨손이 된다(SPEC 13장) — 휠(<see cref="StepHotbar"/>)은 해제하지 않는다.
+        /// 핫바에서 무엇을 고르는 것은 철거 모드를 자동으로 끈다(주의 항목) — 다른 행동을 시작한 것이다.
+        /// </summary>
+        public bool SelectHotbar(int index)
+        {
+            if (hotbar == null) return false;
+            SetDemolitionMode(false);
+            return hotbar.Toggle(index);
+        }
+
+        /// <summary>
+        /// Q/X 가 띄우는 사유. 같은 프레임의 UpdateBlockerNotice 가 덮어쓰지 않도록 프레임을 기억하고,
+        /// 상시 안내가 할 말이 없는 동안은 <see cref="noticeHoldSeconds"/> 만큼 남겨 둔다 (다른 안내가 생기면 그것이 대신한다).
+        /// </summary>
+        void Notice(string message)
+        {
+            if (hud == null) return;
+            hud.ShowBlocker(message);
+            explicitNoticeFrame = Time.frameCount;
+            explicitNoticeUntil = Time.unscaledTime + noticeHoldSeconds;
+        }
+
+        [Tooltip("Q/X 를 눌렀을 때의 거부 사유를 상시 안내가 지우지 않고 남겨 두는 시간(초). 다른 안내가 생기면 그것이 대신한다.")]
+        public float noticeHoldSeconds = 1.5f;
+
+        int explicitNoticeFrame = -1;
+        float explicitNoticeUntil = -1f;
+
+        /// <summary>
+        /// 설치물을 들고 있을 때 조준 칸이 쓸 수 있는 자리인지, 어느 방향으로 놓이는지 알려준다.
+        /// </summary>
+        public string PlacementHint()
+        {
+            if (!TryGetPlan(out var plan)) return null;
+            // 놓일 칸이 없고 조준 대상도 없으면(하늘·사거리 밖) 안내도 없다 — 고스트·크로스헤어와 같은 판정.
+            // 예전엔 "바닥을 조준해야 한다 (5m 안)" 가 하늘을 보는 내내 떠 있었다. Q 를 눌렀을 때의 이유(HandlePlace)는 그대로다.
+            if (!plan.HasCell && !HasAimTarget) return null;
+
+            string what = plan.Pick.DisplayName;
+            if (plan.Pick.Kind == PlaceableKind.Conveyor)
+            {
+                what += $" ({plan.Facing.DisplayName()}";
+                what += (ConveyorKind)plan.Pick.Variant == ConveyorKind.Vertical
+                        ? plan.LiftUp ? " 올림)" : " 내림)"
+                        : ")";
+            }
+            else if (plan.Pick.Kind == PlaceableKind.Rail && (RailKind)plan.Pick.Variant == RailKind.Ramp)
+            {
+                what += $" ({plan.Facing.DisplayName()} 오름)";
+            }
+
+            if (plan.Stock <= 0) return $"{what} {OutOfStockHint(plan.Pick)}";
+            if (!plan.Allowed) return $"{what} — {plan.Reason}";
+            return $"[Q] {what}";
+        }
+
+        /// <summary>
+        /// 핫바 칸이 0 일 때의 사유. 본 격자에 같은 것이 남아 있으면 "핫바 칸이 0개"(TAB 에서 채우면 된다),
+        /// 아예 없으면 "재고 없음"(상점에서 사야 한다) — 방법은 화면에 안 적는다(9절, 안내는 사유만).
+        /// </summary>
+        string OutOfStockHint(in Placeable pick)
+        {
+            // 수레는 한 대뿐이라 설치돼 있으면 "상점에서 사라" 가 거짓말이다 (상점은 "보유 중" 으로 거부한다) — 걷으라고 안내한다
+            if (pick.Kind == PlaceableKind.Minecart && yard != null && yard.CartPlaced) return MachineYard.CartOnlyOneReason;
+            var item = ItemDatabase.ItemOf(pick);
+            bool elsewhere = playerInventory != null && playerInventory.TotalCount(item) > 0;
+            return elsewhere ? "핫바 칸이 0개" : "재고 없음";
+        }
+
+        /// <summary>
+        /// 지금 Q 를 누르면 일어날 일. 고스트·안내 문구·실제 설치가 **모두 이걸 본다**.
+        ///
+        /// 문맥이 아니라 **손에 든 것**이 무엇을 놓을지 정한다. 예전에는 광맥을 조준 중이면
+        /// 무조건 추출기였고 핫바가 무엇을 가리키든 상관없었다 —
+        /// 그러면 "핫바에 든 것이 놓인다" 는 약속을 지킬 수 없다.
+        /// </summary>
+        public struct PlacePlan
+        {
+            public Placeable Pick;
+            public int Stock;
+            public bool Allowed;
+            public string Reason;
+
+            /// <summary>놓일 칸이 정해졌는가. 사거리 밖을 조준하면 false 고 고스트도 안 뜬다.</summary>
+            public bool HasCell;
+
+            /// <summary>컨베이어·상자가 놓일 칸 — 조준선이 가리키는 칸.</summary>
+            public Vector3Int Cell;
+
+            /// <summary>컨베이어가 아이템을 내보낼 방향. 바라보는 쪽 + R 회전.</summary>
+            public Facing Facing;
+            public bool LiftUp;
+
+            /// <summary>추출기가 붙을 광맥 원점.</summary>
+            public Vector3Int VeinOrigin;
+            public Voxel.BlockType VeinType;
+        }
+
+        public bool TryGetPlan(out PlacePlan plan)
+        {
+            plan = default;
+            if (yard == null || hotbar == null) return false;
+            if (!hotbar.TryGetPlaceable(out var pick)) return false;
+
+            SyncRotationTo(pick);
+
+            plan.Pick = pick;
+            plan.Stock = hotbar.Current.Count;   // 고른 핫바 칸의 개수. 본 격자의 같은 물건은 안 센다
+            plan.Facing = FacingNow();
+            plan.LiftUp = LiftUpNow();
+
+            switch (pick.Kind)
+            {
+                case PlaceableKind.Extractor:
+                {
+                    if (!AimingAtVein() || world == null)
+                    {
+                        plan.Allowed = false;
+                        plan.Reason = "광맥을 조준해야 한다";
+                        return true;
+                    }
+                    var b = miner.TargetBlock;
+                    if (!world.TryGetVeinOriginAt(b.x, b.y, b.z, out var origin, out var type))
+                    {
+                        plan.Allowed = false;
+                        plan.Reason = "광맥을 조준해야 한다";
+                        return true;
+                    }
+                    plan.HasCell = true;
+                    plan.VeinOrigin = origin;
+                    plan.VeinType = type;
+                    plan.Cell = Extractor.CellOf(origin);
+                    plan.Allowed = yard.CanInstallExtractor(origin, type, out string why) && plan.Stock > 0;
+                    plan.Reason = why;
+                    return true;
+                }
+
+                case PlaceableKind.Conveyor:
+                {
+                    var kind = (ConveyorKind)pick.Variant;
+                    plan.Facing = FacingFor(kind);
+
+                    if (!TryGetAimCell(out plan.Cell))
+                    {
+                        plan.Allowed = false;
+                        plan.Reason = AimReason;
+                        return true;
+                    }
+                    plan.HasCell = true;
+                    bool ok = yard.Conveyors != null && yard.Conveyors.CanPlace(plan.Cell, out string why);
+                    plan.Reason = ok ? null : (yard.Conveyors == null ? "컨베이어망이 없다" : ReasonOf(plan.Cell));
+                    plan.Allowed = ok && plan.Stock > 0;
+                    return true;
+                }
+
+                case PlaceableKind.Rail:
+                {
+                    plan.Facing = FacingForRail();
+                    if (!TryGetAimCell(out plan.Cell))
+                    {
+                        plan.Allowed = false;
+                        plan.Reason = AimReason;
+                        return true;
+                    }
+                    plan.HasCell = true;
+                    bool ok = yard.CanPlaceRail(plan.Cell, (RailKind)pick.Variant, plan.Facing, out string why);
+                    plan.Reason = ok ? null : why;
+                    plan.Allowed = ok && plan.Stock > 0;
+                    return true;
+                }
+
+                case PlaceableKind.Lever:
+                case PlaceableKind.Dock:
+                {
+                    if (!TryGetAimCell(out plan.Cell))
+                    {
+                        plan.Allowed = false;
+                        plan.Reason = AimReason;
+                        return true;
+                    }
+                    plan.HasCell = true;
+                    bool ok = pick.Kind == PlaceableKind.Lever
+                        ? yard.CanInstallLever(plan.Cell, plan.Facing, out string why)
+                        : yard.CanInstallDock(plan.Cell, plan.Facing, out why);
+                    plan.Reason = ok ? null : why;
+                    plan.Allowed = ok && plan.Stock > 0;
+                    return true;
+                }
+
+                case PlaceableKind.Minecart:
+                {
+                    // 레일 칸에만. 입구 경사로 위 조준은 TryGetAimCell 이 표면 칸 키를 주므로 그대로 판정한다.
+                    if (!TryGetAimCell(out plan.Cell))
+                    {
+                        plan.Allowed = false;
+                        plan.Reason = AimReason;
+                        return true;
+                    }
+                    plan.HasCell = true;
+                    bool ok = yard.CanInstallCart(plan.Cell, out string why);
+                    plan.Reason = ok ? null : why;
+                    plan.Allowed = ok && plan.Stock > 0;
+                    return true;
+                }
+
+                default:   // 상자
+                {
+                    if (!TryGetAimCell(out plan.Cell))
+                    {
+                        plan.Allowed = false;
+                        plan.Reason = AimReason;
+                        return true;
+                    }
+                    plan.HasCell = true;
+                    plan.Allowed = yard.CanInstallBox(plan.Cell, out string why) && plan.Stock > 0;
+                    plan.Reason = why;
+                    return true;
+                }
+            }
+        }
+
+        /// <summary>레일 방향: 바라보는 쪽 + R 회전. 경사 레일은 오르는 쪽, 평 레일은 이웃이 없을 때 그리는 축.</summary>
+        public Facing FacingForRail()
+        {
+            Facing f = FacingNow();
+            for (int i = 0; i < rotateSteps; i++) f = f.Right();
+            return f;
+        }
+
+        string ReasonOf(Vector3Int cell)
+        {
+            yard.Conveyors.CanPlace(cell, out string why);
+            return why;
+        }
+
+        const string AimReason = "바닥을 조준해야 한다 (5m 안)";
+
+        /// <summary>
+        /// 설치 미리보기를 갱신한다. 판정은 TryGetPlan 하나만 쓰므로
+        /// 고스트가 초록인데 Q 가 거부하는 일이 생길 수 없다.
+        /// </summary>
+        public void UpdateGhost()
+        {
+            if (ghost == null) return;
+            if (DemolitionMode) { ghost.Hide(); return; }   // 그 사이엔 UpdateDemolitionHighlight 가 같은 고스트를 빌려 쓴다
+
+            if (!TryGetPlan(out var plan) || !plan.HasCell) { ghost.Hide(); return; }
+
+            string reason = plan.Stock <= 0 ? $"{plan.Pick.DisplayName} 재고 없음" : plan.Reason;
+
+            switch (plan.Pick.Kind)
+            {
+                case PlaceableKind.Extractor:
+                    if (plan.VeinType == Voxel.BlockType.Air) { ghost.Hide(); return; }
+                    ghost.ShowExtractor(plan.VeinOrigin, (ExtractorTier)plan.Pick.Variant,
+                                        plan.Allowed, reason);
+                    break;
+                case PlaceableKind.Conveyor:
+                    ghost.ShowConveyor(plan.Cell, (ConveyorKind)plan.Pick.Variant,
+                                       plan.Facing, plan.LiftUp, plan.Allowed, reason);
+                    break;
+                case PlaceableKind.Rail:
+                {
+                    var kind = RailNetwork.EffectiveKind(plan.Cell, (RailKind)plan.Pick.Variant);
+                    var piece = new RailPiece { Cell = plan.Cell, Kind = kind, Facing = plan.Facing };
+                    int mask = yard.Rails != null ? yard.Rails.ConnectionMask(piece) : 0;
+                    ghost.ShowRail(piece, mask, plan.Allowed, reason);
+                    break;
+                }
+                case PlaceableKind.Lever:
+                    ghost.ShowLever(plan.Cell, plan.Allowed, reason);
+                    break;
+                case PlaceableKind.Dock:
+                    ghost.ShowDock(plan.Cell, plan.Allowed, reason);
+                    break;
+                case PlaceableKind.Minecart:
+                {
+                    // 레일 칸이면 그 덱 위에, 아니면 조준 칸 바닥에 (빨강)
+                    var key = RailNetwork.IsSurfaceRampZone(plan.Cell) ? RailNetwork.SurfaceRampCell(plan.Cell.x, plan.Cell.z) : plan.Cell;
+                    Vector3 foot = yard.Rails != null && yard.Rails.TryGet(key, out var under)
+                        ? RailNetwork.CenterPoint(under)
+                        : RailNetwork.FloorCenter(plan.Cell);
+                    ghost.ShowCart(key, foot, plan.Allowed, reason);
+                    break;
+                }
+                default:
+                    ghost.ShowBox(plan.Cell, plan.Allowed, reason);
+                    break;
+            }
+        }
+
+        // ── 조준 칸 ──────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// 설치 조준 칸 — 굴착과 같은 레이(화면 중앙, 5m)가 맞힌 블록의 **맞은 면 바깥 칸**.
+        /// 바닥을 보면 그 위 칸, 벽을 보면 벽 앞 칸이다. 발밑에 놓던 예전 방식은 카메라 바로 아래라
+        /// 어디에 놓이는지 보이지 않았다.
+        ///
+        /// 지상 평지(x&lt;0)는 복셀이 아니라 박스라 복셀 레이캐스트에 안 잡힌다. y=0 평면과 교차시켜 메우고,
+        /// 복셀 히트가 더 가까우면 그쪽을 쓴다 (지면 너머 광산 블록이 잡히는 일을 막는다).
+        /// 사거리는 미너의 reach 하나를 같이 쓴다 — 굴착 사거리와 설치 사거리가 따로 놀면 안 된다.
+        /// </summary>
+        public bool TryGetAimCell(out Vector3Int cell)
+        {
+            cell = default;
+            if (miner == null || miner.cam == null) return false;
+
+            var cam = miner.cam.transform;
+            Vector3 origin = cam.position;
+            Vector3 dir = cam.forward;
+            float reach = miner.reach;
+
+            float voxelDist = miner.HasTarget ? miner.TargetDistance : float.PositiveInfinity;
+
+            float planeDist = float.PositiveInfinity;
+            Vector3Int planeCell = default;
+            if (origin.y > 0f && dir.y < -1e-4f)
+            {
+                float t = -origin.y / dir.y;
+                if (t <= reach)
+                {
+                    Vector3 p = origin + dir * t;
+                    var c = new Vector3Int(Mathf.FloorToInt(p.x), 0, Mathf.FloorToInt(p.z));
+                    if (SurfaceWorld.IsGroundCell(c)) { planeDist = t; planeCell = c; }
+                }
+            }
+
+            // 2c: 입구 경사로(프리미티브 박스)는 복셀·평면 어느 쪽에도 안 잡힌다. 그 콜라이더 하나에만 레이를 쏜다 —
+            // 레이어 없이도 다른 콜라이더(지면·상점·수레)에 안 걸린다. 맞은 점의 컬럼이 표면 추종 레일 칸이 된다.
+            float rampDist = float.PositiveInfinity;
+            Vector3Int rampCell = default;
+            if (surface != null && surface.EntranceRamp != null
+                && surface.EntranceRamp.Raycast(new Ray(origin, dir), out var rampHit, reach)
+                && RailNetwork.TrySurfaceRampCellAt(rampHit.point, out var rc))
+            {
+                rampDist = rampHit.distance;
+                rampCell = rc;
+            }
+
+            if (float.IsPositiveInfinity(voxelDist) && float.IsPositiveInfinity(planeDist) && float.IsPositiveInfinity(rampDist)) return false;
+            if (rampDist <= planeDist && rampDist <= voxelDist) cell = rampCell;
+            else cell = planeDist < voxelDist ? planeCell : miner.PlacementCell;
+            return true;
+        }
+
+        /// <summary>조준 칸이 입구 경사로 위인가 (표면 추종 레일 칸).</summary>
+        public bool AimingAtEntranceRamp(out Vector3Int cell)
+        {
+            cell = default;
+            if (surface == null || surface.EntranceRamp == null || miner == null || miner.cam == null) return false;
+            var cam = miner.cam.transform;
+            return surface.EntranceRamp.Raycast(new Ray(cam.position, cam.forward), out var hit, miner.reach)
+                   && RailNetwork.TrySurfaceRampCellAt(hit.point, out cell);
+        }
+
+        // ── 방향 ────────────────────────────────────────────────────────────
+
+        /// <summary>지금 바라보는 수평 방향을 4방위로 스냅한 것. 회전의 기준이다.</summary>
+        public Facing FacingNow() => FacingExtensions.FromYaw(transform.eulerAngles.y);
+
+        /// <summary>
+        /// 이 종류를 지금 놓으면 아이템이 나갈 방향.
+        ///
+        /// 직진·병합·분산·수직은 바라보는 쪽. 좌측·우측은 **바라보는 쪽에서 들어와 꺾인 쪽**이다 —
+        /// 동쪽으로 깔던 라인 끝에서 동쪽을 본 채 좌측을 놓으면 북쪽으로 나간다. 라인을 따라
+        /// 걸어온 방향이 곧 들어오는 방향이라 R 없이 바로 꺾인다.
+        /// 거기에 R 로 돌린 만큼(90도 x n)이 더해진다.
+        /// </summary>
+        public Facing FacingFor(ConveyorKind kind)
+        {
+            Facing look = FacingNow();
+            Facing f = kind == ConveyorKind.TurnLeft ? look.Left()
+                     : kind == ConveyorKind.TurnRight ? look.Right()
+                     : look;
+            for (int i = 0; i < rotateSteps; i++) f = f.Right();
+            return f;
+        }
+
+        /// <summary>수직 컨베이어의 방향. 기본은 올림, R 로 내림과 오간다.</summary>
+        public bool LiftUpNow() => !liftDown;
+
+        /// <summary>R 로 돌린 횟수(0~3). 바라보는 방향에 더해진다. 든 것이 바뀌면 0 으로.</summary>
+        public int RotateSteps => rotateSteps;
+        int rotateSteps;
+        bool liftDown;
+        Placeable rotationOwner;
+
+        /// <summary>
+        /// 회전 상태는 **든 것**에 붙는다. 직진을 두 번 돌려 놓고 좌측 칸으로 바꾸면 좌측은 기본 방향부터다 —
+        /// 안 그러면 칸을 바꿀 때마다 고스트가 어디를 보는지 먼저 확인해야 한다.
+        /// </summary>
+        void SyncRotationTo(in Placeable pick)
+        {
+            if (pick.Kind == rotationOwner.Kind && pick.Variant == rotationOwner.Variant) return;
+            rotationOwner = pick;
+            rotateSteps = 0;
+            liftDown = false;
+        }
+
+        /// <summary>
+        /// R — 방향 회전. 컨베이어를 들고 있을 때만 먹는다.
+        /// 수평 종류는 90도씩 시계방향(북→동→남→서). 수직은 올림/내림을 뒤집는다 —
+        /// 수직의 수평 방향(어느 쪽에서 받는가)은 몸을 돌려 정한다. 8가지를 한 키로 돌리면 못 쓴다.
+        /// 예전의 "R = 종류 순환" 은 핫바가 대신한다. 되돌리지 않는다.
+        /// </summary>
+        public void HandleRotate()
+        {
+            if (hotbar == null || !hotbar.TryGetPlaceable(out var pick)) return;
+            if (pick.Kind != PlaceableKind.Conveyor && pick.Kind != PlaceableKind.Rail) return;   // 레일도 R 로 돈다 (2c)
+
+            SyncRotationTo(pick);
+            if (pick.Kind == PlaceableKind.Conveyor && (ConveyorKind)pick.Variant == ConveyorKind.Vertical) liftDown = !liftDown;
+            else rotateSteps = (rotateSteps + 1) & 3;
+        }
+
+        /// <summary>
+        /// E 키 하나로 상점 / 레버·하역장 / 수레 인벤 / 상자·추출기를 모두 다룬다. 우선순위를 한 곳에서 정한다.
+        ///
+        /// 1. 열려 있는 패널이 있으면 닫는다
+        /// 2. 상점 앞이면 상점을 연다
+        /// 3. 조준선이 지나는 레버·하역장이 있으면 그것을 연다
+        /// 4. 설치된 수레가 3m 안이면 수레 인벤을 연다 (달리는 중이면 거부)
+        /// 5. 가장 가까운 상자·추출기·레버·하역장
+        ///
+        /// 수레 밀기는 없다 — 수레는 레일 전용 설치물이다 (SPEC 4-1). 테스트에서 키보드 없이 부를 수 있게 입력에서 분리해 뒀다.
+        /// </summary>
+        public void HandleInteract()
+        {
+            if (DemolitionMode) SetDemolitionMode(false);   // E 로 상호작용을 시작한 것 — 모드를 끈다 (주의 항목)
+
+            if (shopView != null && shopView.IsOpen) { SetShopOpen(false); return; }
+            if (cartView != null && cartView.IsOpen) { SetCartOpen(false); return; }
+            if (machineView != null && machineView.IsOpen) { SetMachineOpen(false, null); return; }
+            if (leverView != null && leverView.IsOpen) { SetLeverOpen(null); return; }
+            if (dockView != null && dockView.IsOpen) { SetDockOpen(null); return; }
+
+            // 모달은 한 번에 하나다. 인벤(TAB)·ESC 메뉴가 열려 있으면 E 는 아무것도 열지 않는다 —
+            // 예전엔 인벤 위에서 E 를 누르면 상점이 인벤 차단판 아래에 열려 마우스가 닿지 않는 채 겹쳤다.
+            // 닫기는 TAB/ESC 가 한다.
+            if (ModalOpen) return;
+            // 타는 동안 E 는 수레 인벤만 연다 — 레버·하역장·상점·가장 가까운 설치물은 잡히지 않는다(F 로 내릴
+            // 때까지 다른 곳엔 손이 안 닿는다는 SPEC 14장 규칙 그대로). 위 IsOpen 검사가 이미 닫기는 처리했다.
+            if (controller != null && controller.IsRiding)
+            {
+                // 인벤을 보는 동안은 riding 분기(아래)가 안 돌아 W/S 를 안 읽는다 — 열기 직전 조향이 남아
+                // 인벤을 보는 사이에도 계속 움직이지 않게 0 으로 내린다(레버 자동 주행이면 자동이 이어받는다).
+                if (cart != null && cart.gameObject.activeSelf) { cart.ManualSteer = 0f; SetCartOpen(true); }
+                return;
+            }
+
+            // 2c: **조준선이 지나는** 레버·하역장이 수레보다 먼저다. 둘 다 수레 옆에 서는 물건이라 거리로 재면 늘 수레가 이긴다
+            // (수레 인벤 3m). 몸통에는 콜라이더가 없어 조준 칸만 보면 손잡이를 보고 눌러도 레이가 뒤 바닥에 맞으므로,
+            // 레이가 지나는 칸들을 차례로 본다 (TryGetAimStation).
+            if (TryGetAimStation(out var aimLever, out var aimDock))
+            {
+                if (aimLever != null) { SetLeverOpen(aimLever); return; }
+                SetDockOpen(aimDock); return;
+            }
+
+            if (NearShop) { SetShopOpen(true); return; }
+
+            // 달리는 수레는 열 수 없다 — 주행이 끝나면 다시. 설치돼 있고 손닿는 거리(3m)일 때만 — 멀리서 달리는 수레가
+            // 옆 상자·추출기 E 까지 막으면 안 되고, 철거돼 꺼진 수레가 마지막 자리에서 빈 인벤을 열어도 안 된다.
+            bool cartNear = yard != null && yard.CartPlaced && cart.InRange(transform.position);
+            if (cartNear && cart.IsTraveling) { Notice(MachineYard.CartTravelingReason); return; }
+            if (cartNear) { SetCartOpen(true); return; }
+
+            // 2a: 가까운 추출기나 상자를 연다 (2c: 레버·하역장도 — 가장 가까운 것이 레버인데 아무 일도 없으면 안 된다)
+            if (yard == null) return;
+            var nearest = yard.NearestPlaceable(transform.position, placeableRange);
+            if (nearest is Extractor extractor)
+                SetMachineOpen(true, extractor.Inventory, ExtractorSpec.DisplayName(extractor.Tier),
+                               allowPut: false,
+                               visibleItems: VisibleItemsOf(extractor),
+                               // 델리게이트라 Refresh 마다 다시 계산된다 — 차오르는 동안 남은 시간이 줄어든다.
+                               status: () => $"{ExtractorSpec.RateText(extractor.Tier)}   " +
+                                             $"{ExtractorSpec.FillText(extractor.Tier, extractor.Inventory.TotalCount())}");
+            else if (nearest is StorageBox box)
+                SetMachineOpen(true, box.Inventory, "상자");
+            else if (nearest is Lever nearLever)
+                SetLeverOpen(nearLever);
+            else if (nearest is Dock nearDock)
+                SetDockOpen(nearDock);
+        }
+
+        /// <summary>
+        /// 조준선(화면 중앙 레이, 굴착 사거리)이 지나는 칸에 있는 레버·하역장. 조준 칸 하나가 아니라 레이를 0.2m 씩 걸어
+        /// 지나는 칸을 전부 본다 — 몸통(손잡이 0.74, 받침 0.5)에 콜라이더가 없어 그냥 조준 칸만 보면 몸통을 보고 눌러도
+        /// 뒤 바닥 칸이 잡히기 때문이다. 굴착 레이가 블록에 맞았으면 거기까지만 본다(벽 너머는 안 잡힌다).
+        /// </summary>
+        public bool TryGetAimStation(out Lever lever, out Dock dock)
+        {
+            lever = null; dock = null;
+            if (yard == null || miner == null || miner.cam == null) return false;
+            var cam = miner.cam.transform;
+            float limit = miner.HasTarget ? Mathf.Min(miner.reach, miner.TargetDistance + 0.5f) : miner.reach;
+            Vector3 origin = cam.position, dir = cam.forward;
+            Vector3Int last = new Vector3Int(int.MinValue, 0, 0);
+            for (float t = 0f; t <= limit; t += 0.2f)
+            {
+                Vector3 p = origin + dir * t;
+                var c = new Vector3Int(Mathf.FloorToInt(p.x), Mathf.FloorToInt(p.y), Mathf.FloorToInt(p.z));
+                if (c == last) continue;
+                last = c;
+                lever = yard.LeverAtCell(c);
+                if (lever != null) return true;
+                dock = yard.DockAtCell(c);
+                if (dock != null) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 조준선(굴착 사거리, 블록에 맞았으면 거기까지)이 설치된 수레의 몸통을 지나는가. 몸통엔 콜라이더가 없어(주행이 CC 스윕이라
+        /// 프리미티브 콜라이더를 지운다) 굴착 레이는 그냥 통과하고, TryGetAimCell 은 몸통 **뒤** 바닥 칸을 준다 — 2m 에서 몸통 한가운데를
+        /// 보면 레이는 수레 칸 경계 밖(0.79m 뒤)에 닿는다. 그 칸의 레일이 수레 대신 뽑히면 안 되므로 X 는 이걸로 수레를 먼저 찾는다.
+        /// 몸통은 레일 축을 따라 도는데, 축과 무관한 정사각 AABB(긴 변)로 감싼다 — 몇 cm 너그러운 쪽이 낫다.
+        /// </summary>
+        public bool AimHitsCart()
+        {
+            if (yard == null || !yard.CartPlaced || miner == null || miner.cam == null) return false;
+            var cam = miner.cam.transform;
+            float limit = miner.HasTarget ? Mathf.Min(miner.reach, miner.TargetDistance + 0.5f) : miner.reach;
+            float side = Mathf.Max(Minecart.BodySize.x, Minecart.BodySize.z);
+            var box = new Bounds(yard.Cart.transform.position + Vector3.up * Minecart.BodyOffsetY,
+                                 new Vector3(side, Minecart.BodySize.y, side));
+            return box.IntersectRay(new Ray(cam.position, cam.forward), out float dist) && dist <= limit;
+        }
+
+        /// <summary>
+        /// Q — 설치. **핫바에 든 것을 놓는다.**
+        ///
+        /// 예전에는 조준 문맥이 정했다(광맥을 보면 추출기, 아니면 바닥 설치물).
+        /// 핫바가 생긴 뒤로는 그게 거짓말이 된다 — 화면 하단에 컨베이어가 하이라이트돼 있는데
+        /// 광맥을 보면 추출기가 나가기 때문이다. 손에 든 것이 무엇을 놓을지 정한다.
+        /// F 를 안 쓰는 이유는 SPEC 9장이 헤드램프 키로 예약해 뒀기 때문이다.
+        /// </summary>
+        public void HandlePlace()
+        {
+            if (yard == null) return;
+            if (controller != null && controller.IsRiding) return;
+            if (DemolitionMode) SetDemolitionMode(false);   // Q 를 누르면 설치로 넘어간 것 — 모드를 풀고 이어서 놓는다 (주의 항목)
+
+            if (!TryGetPlan(out var plan))
+            {
+                if (hotbar != null)
+                {
+                    var held = hotbar.Current;
+                    Notice(!hotbar.HasSelection
+                        ? "든 것이 없다"
+                        : held.IsEmpty
+                        ? "빈 칸이다"
+                        : $"{ItemDatabase.DisplayName(held.Type)} 은(는) 설치할 수 없다");
+                }
+                ReleasePlaceHold();
+                return;
+            }
+
+            // 누른 프레임의 칸을 홀드 사슬의 씨앗으로 심는다 — 거부된 칸(이미 벨트가 있는 라인 끝)이라도.
+            // 다음 프레임에 시선이 몇 칸 뛰어 있으면 그 사이를 채워야 하기 때문이다.
+            if ((plan.Pick.Kind == PlaceableKind.Conveyor || plan.Pick.Kind == PlaceableKind.Rail) && plan.HasCell) SeedPlaceHold(plan.Cell);
+            else ReleasePlaceHold();
+
+            if (plan.Stock <= 0)
+            {
+                Notice($"{plan.Pick.DisplayName} {OutOfStockHint(plan.Pick)}");
+                return;
+            }
+            if (!plan.Allowed)
+            {
+                Notice(plan.Reason ?? "여기엔 놓을 수 없다");
+                return;
+            }
+
+            // **고른 핫바 칸**에서 하나 뺀다. 종류로 빼면 본 격자의 같은 물건이 먼저 줄어
+            // 손에 든 칸의 숫자가 안 움직인다. 0 이 되면 칸은 회색 0 으로 남는다 (Inventory.TakeFromSlot).
+            int heldSlot = hotbar != null ? hotbar.SelectedIndex : -1;
+            switch (plan.Pick.Kind)
+            {
+                case PlaceableKind.Extractor:
+                    yard.InstallExtractor(plan.VeinOrigin, plan.VeinType, (ExtractorTier)plan.Pick.Variant, heldSlot);
+                    break;
+
+                case PlaceableKind.Conveyor:
+                    PlaceConveyor(plan);
+                    break;
+
+                case PlaceableKind.Rail:
+                    PlaceRail(plan);
+                    break;
+
+                case PlaceableKind.Lever:
+                    yard.InstallLever(plan.Cell, plan.Facing, heldSlot);
+                    break;
+
+                case PlaceableKind.Dock:
+                    yard.InstallDock(plan.Cell, plan.Facing, (DockMode)plan.Pick.Variant, heldSlot);
+                    break;
+
+                case PlaceableKind.Minecart:
+                    yard.InstallCart(plan.Cell, heldSlot);
+                    break;
+
+                default:
+                    yard.InstallBox(plan.Cell, transform.eulerAngles.y, heldSlot);
+                    break;
+            }
+        }
+
+        /// <summary>계획대로 레일 한 칸. MachineYard.PlaceRail 이 고른 핫바 칸에서 하나 뺀다.</summary>
+        void PlaceRail(in PlacePlan plan)
+        {
+            if (!plan.Allowed) return;
+            int heldSlot = hotbar != null ? hotbar.SelectedIndex : -1;
+            if (yard.PlaceRail(plan.Cell, (RailKind)plan.Pick.Variant, plan.Facing, heldSlot)) placedRails++;
+        }
+
+        /// <summary>고른 핫바 칸에서 한 개 뺀다 (컨베이어). 인벤이 없으면(테스트 리그) 조용히 넘어간다.</summary>
+        void ConsumeHeld()
+        {
+            if (playerInventory == null || hotbar == null) return;
+            playerInventory.TakeFromSlot(hotbar.SelectedIndex, 1);
+        }
+
+        // ── 2b 컨베이어 ──────────────────────────────────────────────────────
+
+        /// <summary>
+        /// Q 홀드 — 조준을 쓸면서 지나간 칸에 깐다. **컨베이어일 때만** 반복한다.
+        /// 이미 깔린 칸은 조용히 넘어간다 (한 칸 위에 조준이 여러 프레임 머문다).
+        ///
+        /// **프레임 사이를 보간한다.** 조준은 프레임마다 한 칸뿐이라 시선을 빠르게 쓸면 사이 칸을 건너뛴다.
+        /// 직전 프레임의 칸(씨앗)과 지금 칸이 같은 높이이고, 벨트가 흐르는 축으로 2 ≤ 거리 ≤ <see cref="sweepFillMaxCells"/>,
+        /// 축에 수직인 어긋남 ≤ 1 이면 사이 칸을 씨앗의 줄을 따라(행 고정) 순서대로 깐다 (<see cref="CollectBetween"/>).
+        /// 더 멀리 뛰었거나 높이가 다르거나 줄을 벗어났거나 조준을 잃었다가 돌아온 경우(다른 곳을 봤다 온 것)는
+        /// 사슬이 끊겨 채우지 않는다. 재고는 칸마다 다시 읽는다 — 사이를 채우다 떨어지면 조준 칸도 안 깔린다.
+        /// </summary>
+        public void HandleContinuousPlace()
+        {
+            if (yard == null || yard.Conveyors == null) return;
+            if (!TryGetPlan(out var plan)) { ReleasePlaceHold(); return; }
+            if (plan.Pick.Kind == PlaceableKind.Rail) { HandleContinuousRail(plan); return; }
+            if (plan.Pick.Kind != PlaceableKind.Conveyor) { ReleasePlaceHold(); return; }   // 상자·추출기·레버·하역장은 단발로만
+            if (!plan.HasCell) { ReleasePlaceHold(); return; }
+
+            // 직전 칸 → 지금 칸 사이. 사이 칸은 각각 자기 판정(자리·재고)을 거치고, 막힌 칸은 조용히 건너뛴다.
+            if (hasPlaceSeed && placeSeed != plan.Cell && CollectBetween(placeSeed, plan.Cell, plan.Facing, 1, betweenCells))
+            {
+                foreach (var c in betweenCells) TryPlaceConveyorAt(c, plan);
+                // 사이 칸이 재고를 썼다 — 계획의 Stock 은 그 전에 찍은 값이라 다시 읽는다. 안 그러면 0 인데 현재 칸이 공짜로 깔린다.
+                if (hotbar != null) plan.Stock = hotbar.Current.Count;
+            }
+            SeedPlaceHold(plan.Cell);
+
+            if (yard.Conveyors.Has(plan.Cell)) return;
+            if (plan.Stock <= 0)
+            {
+                if (hud != null) hud.ShowBlocker($"{plan.Pick.DisplayName} {OutOfStockHint(plan.Pick)}");
+                return;
+            }
+            if (!plan.Allowed)
+            {
+                if (hud != null) hud.ShowBlocker(plan.Reason);
+                return;
+            }
+            PlaceConveyor(plan);
+        }
+
+        /// <summary>계획대로 한 칸 깐다. 판정은 이미 TryGetPlan 이 끝냈다.</summary>
+        void PlaceConveyor(in PlacePlan plan)
+        {
+            var net = yard.Conveyors;
+            if (net == null || !plan.Allowed) return;
+
+            var kind = (ConveyorKind)plan.Pick.Variant;
+            if (net.Place(plan.Cell, kind, plan.Facing, plan.LiftUp) < 0) return;
+
+            ConsumeHeld();
+            placedConveyors++;
+        }
+
+        /// <summary>
+        /// 보간으로 지나간 칸 하나. 현재 프레임의 종류·방향을 쓴다 (SPEC 12장 "방향의 기본은 바라보는 쪽").
+        /// 재고는 칸마다 다시 읽는다 — 계획의 Stock 은 한 번 찍은 값이라 사이 칸을 채우며 줄어드는 것을 모른다.
+        /// 자리 판정은 조준 칸과 같은 CanPlace 하나다 (상자·추출기 칸은 MachineYard 가 점유로 알려 준다).
+        /// </summary>
+        void TryPlaceConveyorAt(Vector3Int cell, in PlacePlan plan)
+        {
+            var net = yard.Conveyors;
+            if (net.Has(cell)) return;
+            if (hotbar != null && hotbar.Current.Count <= 0) return;
+            if (!net.CanPlace(cell, out _)) return;
+
+            var kind = (ConveyorKind)plan.Pick.Variant;
+            if (net.Place(cell, kind, plan.Facing, plan.LiftUp) < 0) return;
+            ConsumeHeld();
+            placedConveyors++;
+        }
+
+        /// <summary>
+        /// 레일 Q 홀드. 컨베이어와 같은 보간이되 **높이는 비교하지 않는다** — 입구 경사로의 표면 추종 칸은 컬럼마다 y 가 달라
+        /// 같은 줄인데도 y 가 바뀌기 때문이다. 사이 칸의 높이는 칸마다 정한다(경사로 컬럼이면 표면 칸, 아니면 씨앗 높이).
+        /// 축은 시선 4방위(평 레일은 방향이 없다). 어긋남은 1칸까지.
+        /// </summary>
+        void HandleContinuousRail(PlacePlan plan)
+        {
+            if (yard.Rails == null || !plan.HasCell) { ReleasePlaceHold(); return; }
+            var kind = (RailKind)plan.Pick.Variant;
+
+            if (hasPlaceSeed && placeSeed != plan.Cell && CollectBetweenRail(placeSeed, plan.Cell, FacingNow(), 1, betweenCells))
+            {
+                foreach (var c in betweenCells) TryPlaceRailAt(c, kind, plan.Facing);
+                if (hotbar != null) plan.Stock = hotbar.Current.Count;
+            }
+            SeedPlaceHold(plan.Cell);
+
+            if (yard.Rails.Has(plan.Cell)) return;
+            if (plan.Stock <= 0)
+            {
+                if (hud != null) hud.ShowBlocker($"{plan.Pick.DisplayName} {OutOfStockHint(plan.Pick)}");
+                return;
+            }
+            if (!plan.Allowed)
+            {
+                if (hud != null) hud.ShowBlocker(plan.Reason);
+                return;
+            }
+            PlaceRail(plan);
+        }
+
+        void TryPlaceRailAt(Vector3Int cell, RailKind kind, Facing facing)
+        {
+            if (yard.Rails.Has(cell)) return;
+            if (hotbar != null && hotbar.Current.Count <= 0) return;
+            if (!yard.CanPlaceRail(cell, kind, facing, out _)) return;
+            int heldSlot = hotbar != null ? hotbar.SelectedIndex : -1;
+            if (yard.PlaceRail(cell, kind, facing, heldSlot)) placedRails++;
+        }
+
+        /// <summary>
+        /// CollectBetween 의 레일판 — y 를 비교하지 않고, 사이 칸의 y 를 칸마다 정한다
+        /// (입구 경사로 컬럼이면 그 컬럼의 표면 칸, 아니면 씨앗의 y).
+        /// </summary>
+        bool CollectBetweenRail(Vector3Int a, Vector3Int b, Facing axis, int maxDrift, System.Collections.Generic.List<Vector3Int> into)
+        {
+            into.Clear();
+            bool alongZ = axis == Facing.North || axis == Facing.South;
+            int along = alongZ ? b.z - a.z : b.x - a.x;
+            int drift = alongZ ? b.x - a.x : b.z - a.z;
+            int n = Mathf.Abs(along);
+            if (n < 2 || n > sweepFillMaxCells) return false;
+            if (Mathf.Abs(drift) > maxDrift) return false;
+
+            int step = along > 0 ? 1 : -1;
+            for (int i = 1; i < n; i++)
+            {
+                int x = alongZ ? a.x : a.x + step * i;
+                int z = alongZ ? a.z + step * i : a.z;
+                into.Add(RailNetwork.IsSurfaceRampZone(new Vector3Int(x, a.y, z)) ? RailNetwork.SurfaceRampCell(x, z) : new Vector3Int(x, a.y, z));
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 한 칸의 레일을 인벤으로. 없으면 false(refused=false). 수레가 위에 있거나 달리는 중이거나 자리가 없으면
+        /// false(refused=true) + 안내. notify=false 면 묶음 철거가 끝에 한 번만 안내하려고 개별 사유를 죽인다.
+        /// </summary>
+        bool TryRemoveRailAt(Vector3Int cell, out bool refused, bool notify = true)
+        {
+            refused = false;
+            if (yard.Rails == null || !yard.Rails.Has(cell)) return false;
+            if (!yard.CanRemoveRail(cell, out string why))
+            {
+                refused = true;
+                if (notify) Notice(why);
+                return false;
+            }
+            if (!yard.RemoveRail(cell, out bool full))
+            {
+                if (full) { refused = true; if (notify) Notice(FullInventoryReason); }
+                return false;
+            }
+            removedRails++;
+            return true;
+        }
+
+        /// <summary>
+        /// 한 칸의 벨트를 인벤으로 — 실려 있던 광석도 함께. 벨트가 없으면 false(refused=false), 둘이 들어갈 자리가
+        /// 없으면 false(refused=true). 실린 광석을 그냥 지우면 손실이라 같이 돌려준다. notify 는 TryRemoveRailAt 과 같다.
+        /// </summary>
+        bool TryRemoveConveyorAt(Vector3Int cell, out bool refused, bool notify = true)
+        {
+            refused = false;
+            var net = yard.Conveyors;
+            int i = net.IndexAt(cell);
+            if (i < 0) return false;
+
+            var kind = net.KindOf(i);
+            var item = ItemDatabase.ItemOf(kind);
+            var carried = net.ItemOn(i);
+            bool fits = playerInventory == null
+                || (carried == ItemType.None
+                    ? yard.CanTakeBack(item)
+                    : playerInventory.CanAcceptAll(new System.Collections.Generic.List<Inventory.Slot>
+                      {
+                          new Inventory.Slot { Type = item, Count = 1 },
+                          new Inventory.Slot { Type = carried, Count = 1 },
+                      }));
+            if (!fits)
+            {
+                refused = true;
+                if (notify) Notice(FullInventoryReason);
+                return false;
+            }
+            if (!net.Remove(cell)) return false;
+
+            playerInventory?.Add(item, 1);
+            if (carried != ItemType.None) playerInventory?.Add(carried, 1);
+            removedConveyors++;
+            return true;
+        }
+
+        // ── 철거 모드 ─────────────────────────────────────────────────────────
+        //
+        // 예전엔 X 를 누르는 즉시 조준한 것이 철거됐다 — 실수로 엉뚱한 것을 걷는 사고가 났다. 이제 X 는 **모드를
+        // 켜고 끄는 토글**이다. 조준만으로는 아무것도 바뀌지 않는다 — 빨갛게 보일 뿐이다. 실제로 없애는 것은
+        // 좌클릭(HandleDemolitionClick) 뿐이다. Shift 를 누른 채 둘러보면 지나간 것들이 선택에 쌓이고(HandleDemolitionSweep),
+        // 좌클릭 한 번으로 전부 철거된다. 우클릭은 선택 취소(HandleDemolitionCancel).
+        //
+        // 기존 X 홀드의 칸-사이 보간(CollectBetween)은 여기 들어오지 않는다 — 새 기능이고, 프레임마다 조준을
+        // 다시 보는 것으로 충분하다고 판단했다(9절 "안 만든 것"). Q 홀드의 보간은 그대로다(placeSeed 등, 아래).
+
+        /// <summary>철거 대상 종류. 하이라이트·안내·실제 철거가 모두 이 하나로 나뉜다.</summary>
+        public enum RemovalKind { Cart, Conveyor, Rail, Extractor, Box, Lever, Dock }
+
+        /// <summary>
+        /// 철거 대상 하나. Cell 은 늘 있다(칸이 곧 자리인 물건들의 정체성 — 수레는 서 있는 레일 칸). Object 는
+        /// GameObject 로 존재하는 종류(수레 제외 — 하나뿐이라 Cell 만으로 충분)에 한해 있다. 둘이 같은 대상인가는
+        /// SameAs 로 — Object 가 있으면 참조로, 없으면(컨베이어·레일·수레) 칸으로 비교한다.
+        /// </summary>
+        public readonly struct RemovalTarget
+        {
+            public readonly RemovalKind Kind;
+            public readonly Vector3Int Cell;
+            public readonly Component Object;
+            public readonly string DisplayName;
+
+            public RemovalTarget(RemovalKind kind, Vector3Int cell, Component obj, string displayName)
+            {
+                Kind = kind; Cell = cell; Object = obj; DisplayName = displayName;
+            }
+
+            public bool SameAs(in RemovalTarget other)
+            {
+                if (Kind != other.Kind) return false;
+                return Object != null || other.Object != null ? ReferenceEquals(Object, other.Object) : Cell == other.Cell;
+            }
+        }
+
+        /// <summary>철거 모드인가. **모달이 아니다** — 커서는 잠긴 채 이동은 된다(주의 항목). X 가 토글한다.</summary>
+        public bool DemolitionMode { get; private set; }
+
+        readonly System.Collections.Generic.List<RemovalTarget> demolitionSelection = new System.Collections.Generic.List<RemovalTarget>();
+
+        /// <summary>지금까지 Shift 로 쌓은 선택. 테스트·HUD 개수 표시가 본다.</summary>
+        public System.Collections.Generic.IReadOnlyList<RemovalTarget> DemolitionSelection => demolitionSelection;
+
+        /// <summary>좌클릭으로 예약됐지만 아직 흔들리는 중인 철거. 같은 좌클릭에서 나온 것들은 JobId 로 묶여 같이 없어진다.</summary>
+        public readonly struct PendingRemoval
+        {
+            public readonly RemovalTarget Target;
+            public readonly float StartTime;
+            public readonly int JobId;
+            public PendingRemoval(RemovalTarget target, float startTime, int jobId) { Target = target; StartTime = startTime; JobId = jobId; }
+        }
+
+        [Tooltip("철거 좌클릭 뒤 실제로 없어지기까지 흔드는 시간(초). 그 사이 우클릭하면 취소된다.")]
+        public float demolitionDelaySeconds = 1f;
+
+        readonly System.Collections.Generic.List<PendingRemoval> pendingRemovals = new System.Collections.Generic.List<PendingRemoval>();
+        int nextPendingJobId;
+
+        /// <summary>흔들리는 중인 예약 철거. 테스트가 개수·상태를 본다.</summary>
+        public System.Collections.Generic.IReadOnlyList<PendingRemoval> PendingRemovals => pendingRemovals;
+
+        /// <summary>X — 철거 모드 토글. 타는 중엔 안 켜진다(SPEC 14장, 설치·철거 금지와 같다).</summary>
+        public void ToggleDemolitionMode()
+        {
+            if (yard == null) return;
+            if (controller != null && controller.IsRiding) return;
+            SetDemolitionMode(!DemolitionMode);
+        }
+
+        /// <summary>
+        /// 철거 모드를 켜고 끈다. 켜질 때 진행 중이던 Q 홀드 사슬을 끊고(주의 항목), 꺼질 때는 선택을 비우고
+        /// 고스트를 감춘 뒤 화면에 "철거 모드 해제" 를 안내한다 — 다른 행동(Q/E/핫바 선택 등)이 모드를 대신
+        /// 끄는 경우 사용자가 모르는 채로 남으면 안 되기 때문이다(주의 항목).
+        /// </summary>
+        void SetDemolitionMode(bool on)
+        {
+            if (DemolitionMode == on) return;
+            DemolitionMode = on;
+            demolitionSelection.Clear();
+            pendingRemovals.Clear();   // 모드를 나가면 흔들리던 것도 취소된다 — 없던 일이 된다(주의 항목과 같은 원칙)
+            if (on)
+            {
+                ReleasePlaceHold();
+            }
+            else
+            {
+                if (ghost != null) ghost.Hide();
+                Notice("철거 모드 해제");
+            }
+        }
+
+        /// <summary>
+        /// 지금 조준(또는 조준선이 지나는 칸)이 가리키는, 철거 가능한 대상 — **HandleInteract 와 같은 원칙**으로
+        /// 실제 좌클릭이 건드릴 우선순위를 그대로 걷는다(수레 → 벨트 → 레일 → 레버·하역장 → 가장 가까운 것).
+        /// 하이라이트·안내가 실제 철거와 다른 것을 가리키면 안 된다. 자리가 있는가(인벤 가득 등)는 여기서 안 본다 —
+        /// 그건 좌클릭 시점에 실행 함수가 이미 하던 일이고, 묶음은 선택 전체를 합쳐 봐야 알 수 있다.
+        /// </summary>
+        public bool TryGetRemovalTarget(out RemovalTarget target)
+        {
+            target = default;
+            if (yard == null) return false;
+
+            if (yard.CartPlaced && yard.CartRailCell(out var underCart)
+                && ((TryGetAimCell(out var cartAim) && cartAim == underCart) || AimHitsCart()))
+            {
+                target = new RemovalTarget(RemovalKind.Cart, underCart, null, ItemDatabase.DisplayName(ItemType.Minecart));
+                return true;
+            }
+
+            if (yard.Conveyors != null && TryGetAimCell(out var beltCell))
+            {
+                int bi = yard.Conveyors.IndexAt(beltCell);
+                if (bi >= 0)
+                {
+                    target = new RemovalTarget(RemovalKind.Conveyor, beltCell, null, ConveyorSpec.DisplayName(yard.Conveyors.KindOf(bi)));
+                    return true;
+                }
+            }
+
+            if (yard.Rails != null && TryGetAimCell(out var railCell) && yard.Rails.TryGet(railCell, out var railPiece))
+            {
+                var railItem = ItemDatabase.ItemOf(railPiece.Kind == RailKind.Ramp ? RailKind.Ramp : RailKind.Flat);
+                target = new RemovalTarget(RemovalKind.Rail, railCell, null, ItemDatabase.DisplayName(railItem));
+                return true;
+            }
+
+            if (TryGetAimStation(out var aimLever, out var aimDock))
+            {
+                if (aimLever != null) { target = new RemovalTarget(RemovalKind.Lever, aimLever.Cell, aimLever, "레버"); return true; }
+                target = new RemovalTarget(RemovalKind.Dock, aimDock.Cell, aimDock, DockDisplayName(aimDock));
+                return true;
+            }
+
+            var nearest = yard.NearestPlaceable(transform.position, placeableRange);
+            if (nearest is Extractor extractor)
+            { target = new RemovalTarget(RemovalKind.Extractor, Extractor.CellOf(extractor.VeinOrigin), extractor, ExtractorSpec.DisplayName(extractor.Tier)); return true; }
+            if (nearest is StorageBox box)
+            { target = new RemovalTarget(RemovalKind.Box, box.Cell, box, "상자"); return true; }
+            if (nearest is Lever lever)
+            { target = new RemovalTarget(RemovalKind.Lever, lever.Cell, lever, "레버"); return true; }
+            if (nearest is Dock dock)
+            { target = new RemovalTarget(RemovalKind.Dock, dock.Cell, dock, DockDisplayName(dock)); return true; }
+
+            return false;
+        }
+
+        /// <summary>
+        /// 좌클릭 — 철거 예약. 선택(Shift 로 쌓은 것)이 있으면 그걸 한꺼번에, 없으면 지금 조준한 것 하나만.
+        /// **바로 없어지지 않는다** — demolitionDelaySeconds(1초) 동안 흔들리다가 TickPendingRemovals 가 실제로 걷는다.
+        /// 그 사이 우클릭(HandleDemolitionCancel)하면 취소된다 — 실수로 누른 걸 되돌릴 틈을 주는 것이 이 지연의
+        /// 존재 이유라, 취소가 안 되면 그냥 늦게 사라질 뿐인 연출이라 의미가 없다.
+        /// 묶음은 자리가 모자라면 들어가는 만큼만 철거하고 나머지는 그대로 둔다(기존 아이템 손실 방지 규칙과 같다) —
+        /// 개별 사유 대신 끝에 몇 개를 못 걷었는지 한 번만 안내한다(걷힐 때, 예약될 때가 아니다).
+        /// </summary>
+        public void HandleDemolitionClick()
+        {
+            if (!DemolitionMode || yard == null) return;
+
+            if (demolitionSelection.Count > 0)
+            {
+                int job = nextPendingJobId++;
+                float now = Time.time;
+                foreach (var target in demolitionSelection)
+                    if (!IsPending(target)) pendingRemovals.Add(new PendingRemoval(target, now, job));
+                demolitionSelection.Clear();
+                return;
+            }
+
+            if (TryGetRemovalTarget(out var single))
+            {
+                if (!IsPending(single)) pendingRemovals.Add(new PendingRemoval(single, Time.time, nextPendingJobId++));
+                return;
+            }
+
+            // 철거할 게 없다 — 굴착을 시작한 것으로 본다. 모드를 끈다(주의 항목); 좌클릭이 곧바로 굴착을 시작하진
+            // 않지만(굴착은 PlayerMiner 가 다음 프레임부터 스스로 본다), 잠금은 이미 풀렸다.
+            SetDemolitionMode(false);
+        }
+
+        /// <summary>이미 흔들리는 중인 대상인가 — 같은 것을 두 번 예약하면 먼저 것이 걷힌 뒤 나중 잡이 "이미 없다" 로 실패한다.</summary>
+        bool IsPending(in RemovalTarget target)
+        {
+            foreach (var p in pendingRemovals) if (p.Target.SameAs(target)) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// 예약된 철거를 매 프레임 본다(Update 가 부른다). 같은 좌클릭에서 나온 잡(JobId)이 전부 demolitionDelaySeconds
+        /// 를 채우면 그 잡만 실제로 걷는다 — 서로 다른 시점에 예약된 잡끼리는 섞이지 않는다(따로 눌렀으면 따로 없어진다).
+        /// public 이다 — Interactor.enabled=false 인 테스트 리그가 Update() 없이 직접 시간을 흘려보내며 부른다.
+        /// </summary>
+        public void TickPendingRemovals()
+        {
+            if (pendingRemovals.Count == 0) return;
+            float now = Time.time;
+            while (TryTakeReadyJob(now, out var job))
+            {
+                if (job.Count == 1) { RemoveTarget(job[0], notifyOnFail: true); continue; }
+                int removed = 0, skipped = 0;
+                foreach (var t in job) if (RemoveTarget(t, notifyOnFail: false)) removed++; else skipped++;
+                Notice(skipped > 0 ? $"{removed}개 철거, {skipped}개는 못 걷었다 (자리 없음 등)" : $"{removed}개 철거");
+            }
+        }
+
+        bool TryTakeReadyJob(float now, out System.Collections.Generic.List<RemovalTarget> job)
+        {
+            job = null;
+            int readyJobId = -1;
+            for (int i = 0; i < pendingRemovals.Count; i++)
+                if (now - pendingRemovals[i].StartTime >= demolitionDelaySeconds) { readyJobId = pendingRemovals[i].JobId; break; }
+            if (readyJobId < 0) return false;
+
+            job = new System.Collections.Generic.List<RemovalTarget>();
+            for (int i = pendingRemovals.Count - 1; i >= 0; i--)
+                if (pendingRemovals[i].JobId == readyJobId) { job.Add(pendingRemovals[i].Target); pendingRemovals.RemoveAt(i); }
+            return true;
+        }
+
+        /// <summary>
+        /// 흔드는 오프셋 — 시작 직후 짧게 키워서 뚝 끊기지 않게 하고, JobId 를 위상으로 써서 동시에 여럿이
+        /// 예약돼도 똑같이 흔들리지 않는다. x/z 만 흔든다(위아래로 뜨면 판정 크기와 안 맞아 보인다).
+        /// </summary>
+        static Vector3 ShakeOffsetFor(in PendingRemoval p, float now)
+        {
+            float t = now - p.StartTime;
+            float amp = 0.05f * Mathf.Clamp01(t / 0.15f);
+            float phase = p.JobId * 2.4f;
+            return new Vector3(Mathf.Sin(t * 40f + phase) * amp, 0f, Mathf.Cos(t * 53f + phase) * amp);
+        }
+
+        /// <summary>
+        /// 대상 하나를 실제로 철거한다. 종류별 규칙(자리 검사·거부 사유)은 기존 MachineYard·TryRemove* 함수 그대로
+        /// 재사용한다 — 여기서 새로 만들지 않는다. notifyOnFail 은 단일 철거일 때만 켠다(묶음은 끝에 한 번만).
+        /// </summary>
+        bool RemoveTarget(in RemovalTarget target, bool notifyOnFail)
+        {
+            switch (target.Kind)
+            {
+                case RemovalKind.Cart:
+                    if (!yard.CanRemoveCart(out string cartWhy)) { if (notifyOnFail) Notice(cartWhy ?? FullInventoryReason); return false; }
+                    if (!yard.RemoveCart()) { if (notifyOnFail) Notice(FullInventoryReason); return false; }
+                    if (cartView != null && cartView.IsOpen) SetCartOpen(false);
+                    return true;
+
+                case RemovalKind.Conveyor:
+                    return TryRemoveConveyorAt(target.Cell, out _, notifyOnFail);
+
+                case RemovalKind.Rail:
+                    return TryRemoveRailAt(target.Cell, out _, notifyOnFail);
+
+                case RemovalKind.Extractor:
+                    if (target.Object is Extractor extractor && yard.RemoveExtractor(extractor)) return true;
+                    if (notifyOnFail) Notice(FullInventoryReason);
+                    return false;
+
+                case RemovalKind.Box:
+                    if (target.Object is StorageBox box && yard.RemoveBox(box)) return true;
+                    if (notifyOnFail) Notice(FullInventoryReason);
+                    return false;
+
+                case RemovalKind.Lever:
+                    if (target.Object is Lever lever && yard.RemoveLever(lever)) return true;
+                    if (notifyOnFail) Notice(FullInventoryReason);
+                    return false;
+
+                case RemovalKind.Dock:
+                    if (target.Object is Dock dock && yard.RemoveDock(dock)) return true;
+                    if (notifyOnFail) Notice(FullInventoryReason);
+                    return false;
+
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>우클릭 — 선택과 흔드는 중인 예약 철거를 전부 취소. 모드·조준은 그대로다.</summary>
+        public void HandleDemolitionCancel()
+        {
+            if (!DemolitionMode) return;
+            demolitionSelection.Clear();
+            pendingRemovals.Clear();
+        }
+
+        /// <summary>
+        /// Shift 를 누른 채 시선을 옮기면 지나간 칸의 철거 대상이 선택에 쌓인다(같은 것을 두 번 넣지 않는다).
+        /// 매 프레임 지금 조준만 보므로 — 배치·(예전) 철거 홀드의 칸-사이 보간과 달리 — 아주 빠르게 휘두르면
+        /// 사이 칸을 놓칠 수 있다. 새 기능이라 기존 보간 장치를 끌어오지 않았다(9절).
+        /// </summary>
+        public void HandleDemolitionSweep()
+        {
+            if (!DemolitionMode) return;
+            if (!TryGetRemovalTarget(out var target)) return;
+            if (IsPending(target)) return;   // 이미 흔들리는 중 — 다시 선택해 봐야 없어질 것이다
+            foreach (var existing in demolitionSelection)
+                if (existing.SameAs(target)) return;
+            demolitionSelection.Add(target);
+        }
+
+        /// <summary>철거 모드의 화면 안내(조준 안내 자리). 선택 개수 → 지금 조준한 것의 이름 → 아무것도 없음, 순서.</summary>
+        string DemolitionStatus()
+        {
+            if (demolitionSelection.Count > 0)
+                return $"철거 모드 — {demolitionSelection.Count}개 선택됨";
+            if (pendingRemovals.Count > 0)
+                return $"철거 모드 — {pendingRemovals.Count}개 철거 중 (우클릭 취소)";
+            if (TryGetRemovalTarget(out var target))
+                return $"철거 모드 — {target.DisplayName}";
+            return "철거 모드 — 철거할 것을 조준하라";
+        }
+
+        /// <summary>
+        /// 철거 모드의 미리보기. 설치 고스트와 **같은 그리기**(PlacementGhost.Show*, GameObject 없음)를 빨강으로
+        /// 재사용한다 — allowed:false 를 주면 그 종류의 실물 크기 그대로 빨간 판이 된다. 선택 전부 + 지금 조준
+        /// (선택에 없으면)을 이번 프레임에 그린다. 매 프레임 Hide 부터 해서, 그릴 것이 없으면 지난 프레임이 안 남는다.
+        /// UpdateGhost 처럼 public 이다 — Interactor.enabled=false 인 테스트 리그가 프레임타임을 직접 잰다.
+        /// </summary>
+        public void UpdateDemolitionHighlight()
+        {
+            if (ghost == null || yard == null) return;
+            ghost.Hide();
+
+            foreach (var t in demolitionSelection) DrawRemovalHighlight(t);
+
+            float now = Time.time;
+            foreach (var p in pendingRemovals) DrawRemovalHighlight(p.Target, ShakeOffsetFor(p, now));
+
+            if (TryGetRemovalTarget(out var aim))
+            {
+                bool alreadyShown = IsPending(aim);
+                if (!alreadyShown) foreach (var t in demolitionSelection) if (t.SameAs(aim)) { alreadyShown = true; break; }
+                if (!alreadyShown) DrawRemovalHighlight(aim);
+            }
+        }
+
+        void DrawRemovalHighlight(in RemovalTarget target, Vector3 shake = default)
+        {
+            switch (target.Kind)
+            {
+                case RemovalKind.Cart:
+                    if (yard.Rails != null && yard.Rails.TryGet(target.Cell, out var cartPiece))
+                        ghost.ShowCart(target.Cell, RailNetwork.CenterPoint(cartPiece), false, target.DisplayName, shake);
+                    return;
+                case RemovalKind.Conveyor:
+                {
+                    int i = yard.Conveyors != null ? yard.Conveyors.IndexAt(target.Cell) : -1;
+                    if (i < 0) return;
+                    ghost.ShowConveyor(target.Cell, yard.Conveyors.KindOf(i), yard.Conveyors.FacingOf(i), yard.Conveyors.LiftsUp(i), false, target.DisplayName, shake);
+                    return;
+                }
+                case RemovalKind.Rail:
+                {
+                    if (yard.Rails == null || !yard.Rails.TryGet(target.Cell, out var piece)) return;
+                    int mask = yard.Rails.ConnectionMask(piece);
+                    ghost.ShowRail(piece, mask, false, target.DisplayName, shake);
+                    return;
+                }
+                case RemovalKind.Extractor:
+                    if (target.Object is Extractor extractor)
+                        ghost.ShowExtractor(extractor.VeinOrigin, extractor.Tier, false, target.DisplayName, shake);
+                    return;
+                case RemovalKind.Box:
+                    ghost.ShowBox(target.Cell, false, target.DisplayName, shake);
+                    return;
+                case RemovalKind.Lever:
+                    ghost.ShowLever(target.Cell, false, target.DisplayName, shake);
+                    return;
+                case RemovalKind.Dock:
+                    ghost.ShowDock(target.Cell, false, target.DisplayName, shake);
+                    return;
+            }
+        }
+
+        // ── Q 홀드 보간 (그대로) ──────────────────────────────────────────────
+
+        [Tooltip("Q 홀드가 한 프레임에 이 칸 수까지 뛰면 사이를 채운다. 더 멀면 '다른 곳을 봤다' 로 본다.")]
+        public int sweepFillMaxCells = 4;
+
+        Vector3Int placeSeed;
+        bool hasPlaceSeed;
+        readonly System.Collections.Generic.List<Vector3Int> betweenCells = new System.Collections.Generic.List<Vector3Int>();
+
+        void SeedPlaceHold(Vector3Int cell) { placeSeed = cell; hasPlaceSeed = true; }
+
+        /// <summary>Q 를 놓았다(또는 사슬이 끊겼다). 다음 홀드는 새로 시작한다. 테스트가 홀드 사이에 부른다.</summary>
+        public void ReleasePlaceHold() => hasPlaceSeed = false;
+
+        /// <summary>
+        /// a 와 b 사이의 칸(둘 다 제외) — **씨앗 a 의 줄을 따라**, 벨트가 흐르는 축(<paramref name="axis"/>)으로.
+        /// 같은 높이이고, 축 방향 거리가 2 이상 sweepFillMaxCells 이하이고, 축에 수직인 어긋남이 <paramref name="maxDrift"/>
+        /// 이하일 때만 true. 사이 칸은 a 의 수직 좌표를 유지한다(행 고정) — 두 조준 칸을 그냥 직선으로 이으면 yaw 가 축에서
+        /// 몇 도만 벗어나도 대각 계단이 생기고, 같은 방향 벨트끼리는 대각으로 이어지지 않아 "채워졌는데 안 흐르는" 줄이 된다.
+        /// 수직 어긋남이 maxDrift 를 넘으면 다른 줄을 본 것이다 — 채우지 않는다.
+        /// </summary>
+        bool CollectBetween(Vector3Int a, Vector3Int b, Facing axis, int maxDrift, System.Collections.Generic.List<Vector3Int> into)
+        {
+            into.Clear();
+            if (a.y != b.y) return false;
+            bool alongZ = axis == Facing.North || axis == Facing.South;
+            int along = alongZ ? b.z - a.z : b.x - a.x;
+            int drift = alongZ ? b.x - a.x : b.z - a.z;
+            int n = Mathf.Abs(along);
+            if (n < 2 || n > sweepFillMaxCells) return false;
+            if (Mathf.Abs(drift) > maxDrift) return false;
+
+            int step = along > 0 ? 1 : -1;
+            for (int i = 1; i < n; i++)
+                into.Add(alongZ ? new Vector3Int(a.x, a.y, a.z + step * i) : new Vector3Int(a.x + step * i, a.y, a.z));
+            return true;
+        }
+
+        public const string FullInventoryReason = "인벤이 가득 차서 회수할 수 없다";
+
+        /// <summary>진단용 누계. 연속 설치·철거가 실제로 반복됐는지 테스트가 센다.</summary>
+        public int placedConveyors;
+        public int removedConveyors;
+
+        /// <summary>광맥을 조준 중인가. 고스트와 설치가 같은 판정을 써야 한다.</summary>
+        public bool AimingAtVein() =>
+            miner != null && miner.HasTarget && VeinDistribution.IsVein(miner.TargetType);
+
+        /// <summary>
+        /// TAB — 인벤토리. **모달이다** — 커서를 풀고 이동·굴착을 막는다.
+        ///
+        /// 예전 재고 패널은 읽기 전용이라 멈추지 않았다. 이제는 클릭으로 핫바를 배치하므로
+        /// 커서가 풀려야 하고, 커서가 풀리면 조작은 반드시 막아야 한다
+        /// (안 그러면 좌클릭이 커서를 도로 잠그고 굴착이 시작된다).
+        ///
+        /// 다른 모달(상점·수레·설치물·ESC 메뉴)이 열려 있으면 열지 않는다. 둘이 겹치면 아래쪽 버튼으로 클릭이 샌다.
+        /// </summary>
+        public void ToggleInventory()
+        {
+            if (inventoryPanel == null) return;
+            if (!inventoryPanel.IsOpen && ModalOpen) return;
+            SetInventoryOpen(!inventoryPanel.IsOpen);
+        }
+
+        public void SetInventoryOpen(bool open)
+        {
+            if (inventoryPanel == null) return;
+            if (ShowModal(inventoryPanel, open) && open) HideWorldPrompts();
+        }
+
+        /// <summary>
+        /// 모달을 여닫는 **유일한 경로**. 게이트가 배타(한 번에 하나)·커서·조작·크로스헤어를 정한다.
+        /// 열기가 거부되면(다른 모달이 열려 있다) false. 게이트가 없는 리그에서는 뷰만 여닫는다.
+        /// 2c 의 레버·하역장 UI 도 IModalView 를 구현하고 Gate.Register 한 뒤 이걸로 여닫으면 된다.
+        /// </summary>
+        bool ShowModal(IModalView view, bool open)
+        {
+            if (view == null) return false;
+            if (gate != null) return open ? gate.TryOpen(view) : gate.Close(view);
+            if (open) view.Open(); else view.Close();
+            return true;
+        }
+
+        /// <summary>조준 안내와 홀드 안내를 감춘다. 모달이 열린 동안은 둘 다 갱신되지 않는 낡은 정보다.</summary>
+        void HideWorldPrompts()
+        {
+            if (hud == null) return;
+            hud.HideBlocker();
+            hud.HideHold();
+            explicitNoticeUntil = -1f;   // 모달 위에 누른 사유가 남지 않게
+        }
+
+        /// <summary>
+        /// 추출기 패널에 그릴 행. 그 추출기가 내는 광종 하나뿐이다 —
+        /// 나머지 세 행은 영원히 0이고 버튼을 눌러도 아무 일이 없다.
+        /// 산출물을 모르면(설치 전) 걸러내지 않는다.
+        /// </summary>
+        static ItemType[] VisibleItemsOf(Extractor extractor)
+        {
+            var produced = extractor.Produced;
+            return produced == ItemType.None ? null : new[] { produced };
+        }
+
+        /// <summary>추출기/상자 인벤을 연다. 상점·수레와 같은 방식으로 조작을 막는다.</summary>
+        public void SetMachineOpen(bool open, Inventory contents, string title = "상자", bool allowPut = true,
+                                  ItemType[] visibleItems = null, System.Func<string> status = null)
+        {
+            if (machineView == null) return;
+
+            if (open)
+            {
+                if (contents == null || playerInventory == null) return;
+                if (gate != null && gate.AnyOpen && !machineView.IsOpen) return;   // 다른 모달 위에는 열지 않는다 (Bind 전에 거른다)
+                machineView.Bind(playerInventory, contents, title, allowPut, visibleItems, status);   // Bind 가 Close 를 부르므로 Open 앞이어야 한다
+            }
+            ShowModal(machineView, open);
+        }
+
+        public void SetCartOpen(bool open)
+        {
+            if (cartView == null) return;
+            ShowModal(cartView, open);
+        }
+
+        // ── 2c 레버 / 하역장 ──
+
+        /// <summary>레버 UI 를 연다(lever != null) / 닫는다(null). 상점·수레와 같은 모달 규칙.</summary>
+        public void SetLeverOpen(Lever lever)
+        {
+            if (leverView == null) return;
+            if (lever != null)
+            {
+                if (gate != null && gate.AnyOpen && !leverView.IsOpen) return;
+                openLever = lever;
+                leverError = null;
+                // 거부 사유는 창 안에 — 모달이 열린 동안 HUD 안내(Notice)는 매 프레임 지워져 보이지 않는다.
+                leverView.Status = () => (yard != null ? yard.LeverStatus(openLever) : "") +
+                                         (leverError != null ? "\n" + leverError : "");
+                leverView.CanRide = () => CanRideCart();
+                leverView.RideReason = () => RideBlockedReason();
+                leverView.OnDepart = ride => DepartFromLever(ride);
+                leverView.OnClose = () => SetLeverOpen(null);
+                ShowModal(leverView, true);
+            }
+            else
+            {
+                ShowModal(leverView, false);
+                openLever = null;
+            }
+        }
+
+        /// <summary>하역장 UI. 상태를 읽는 창이라 Bind 로 제목·상태만 넣는다.</summary>
+        public void SetDockOpen(Dock dock)
+        {
+            if (dockView == null) return;
+            if (dock != null)
+            {
+                if (gate != null && gate.AnyOpen && !dockView.IsOpen) return;
+                openDock = dock;
+                dockView.Bind(dock.Mode == DockMode.Load ? "적재장" : "하역장", () => yard != null ? yard.DockStatus(openDock) : "");
+                dockView.OnClose = () => SetDockOpen(null);
+                ShowModal(dockView, true);
+            }
+            else
+            {
+                ShowModal(dockView, false);
+                openDock = null;
+            }
+        }
+
+        public Lever OpenLever => openLever;
+        public Dock OpenDock => openDock;
+
+        /// <summary>레버 UI 의 마지막 거부 사유 (창 안에 표시). 열 때·성공하면 지운다.</summary>
+        string leverError;
+        public string LeverError => leverError;
+
+        /// <summary>수레가 3m 안이면 탈 수 있다.</summary>
+        public bool CanRideCart() => RideBlockedReason() == null;
+
+        /// <summary>
+        /// [타고 출발] 이 지금 비활성인 이유. 탈 수 있으면 null. 레버 UI 안에 이 문구를 그대로 보여준다 —
+        /// 예전엔 수레가 3m 밖이면 버튼이 그냥 눌리지 않기만 했다.
+        /// </summary>
+        public string RideBlockedReason()
+        {
+            if (cart == null) return "수레가 없다";
+            if (!cart.gameObject.activeSelf) return "수레가 설치돼 있지 않다";
+            if (cart.IsTraveling) return "수레가 달리는 중이다";
+            if (controller == null || !cart.InRange(transform.position)) return "수레가 3m 밖이다";
+            return null;
+        }
+
+        // ── F 키 탑승·하차 (레버를 거치지 않는다) ──
+
+        /// <summary>
+        /// F — 타지 않았으면 타고, 탔으면 내린다. [타고 출발](레버)과 달리 **자동으로 출발하지 않는다** — 그 자리에
+        /// 선 채로 타서 W/S 로 직접 몰거나 탄 채로 레버를 쓴다. 다른 모달이 열려 있으면 아무 일도 하지 않는다.
+        /// </summary>
+        public void HandleRideToggle()
+        {
+            if (controller == null || cart == null || yard == null) return;
+            if (controller.IsRiding) { DismountCart(); return; }
+            if (ModalOpen) return;
+
+            string blocked = RideBlockedReason();
+            if (blocked != null)
+            {
+                // 조준하거나 3m 안일 때만 사유를 알린다 — 수레와 아무 상관 없는 곳에서 F 를 눌러도 조용하다.
+                if (AimHitsCart() || cart.InRange(transform.position)) Notice(blocked);
+                return;
+            }
+
+            if (!yard.BeginManualRide(controller, out string why)) { Notice(why ?? "탈 수 없다"); return; }
+            controller.BeginRide(cart.transform.position);
+        }
+
+        /// <summary>
+        /// F — 내린다. 달리는 중이어도(레버 자동 주행이든 W/S 수동이든) 즉시 멈추고 그 자리에서 내린다 — 목적지에
+        /// 닿을 때까지 기다리게 하지 않는다. 서는 자리는 레일 옆(사슬의 이웃 칸) 안전한 칸 — 벽 속·수레 위가 아니다.
+        /// </summary>
+        void DismountCart()
+        {
+            bool haveSpot = yard.TryFindDismountSpot(out var foot);
+            cart.ManualSteer = 0f;
+            cart.EndTravel();
+            if (haveSpot) controller.PlaceFoot(foot);
+        }
+
+        /// <summary>
+        /// 레버 UI 의 [출발]/[타고 출발]. 성공하면 UI 를 닫고 수레가 달린다. 타면 플레이어가 수레 위로 올라탄다.
+        /// 실패 사유("수레가 이 레일 위에 없다" 등)는 안내로 1.5초.
+        /// </summary>
+        public bool DepartFromLever(bool ride)
+        {
+            if (yard == null || openLever == null) return false;
+            if (ride && !CanRideCart()) { Notice(RideBlockedReason()); return false; }
+            var lever = openLever;
+            if (!yard.PullLever(lever, ride ? controller : null, out string why))
+            {
+                leverError = why;
+                leverView?.Refresh();
+                return false;
+            }
+            leverError = null;
+            SetLeverOpen(null);
+            if (ride) controller.BeginRide(cart.transform.position);
+            return true;
+        }
+
+        /// <summary>테스트·치트용: 레버 UI 없이 바로 당긴다.</summary>
+        public bool PullLever(Lever lever, bool ride, out string reason)
+        {
+            reason = null;
+            if (yard == null) { reason = "설치물 관리자가 없다"; return false; }
+            if (ride && !CanRideCart()) { reason = RideBlockedReason(); return false; }
+            if (!yard.PullLever(lever, ride ? controller : null, out reason)) return false;
+            if (ride) controller.BeginRide(cart.transform.position);
+            return true;
+        }
+
+        /// <summary>기한이 지났는데 부채가 남아 있으면 파산 처리한다 (SPEC 7장).</summary>
+        void CheckLoanTerm()
+        {
+            if (termNotified || clock == null || finances == null) return;
+            if (!clock.TermExpired) return;
+
+            termNotified = true;
+            finances.NotifyTermExpired();
+            if (finances.IsBankrupt)
+                Debug.Log($"[경제] 상환 기한({GameClock.LoanTermDays}일) 만료. 남은 부채 {finances.Debt:N0} — 파산.");
+        }
+
+        public void SetShopOpen(bool open)
+        {
+            if (shopView == null) return;
+            ShowModal(shopView, open);
+        }
+
+        /// <summary>
+        /// 사금 채취의 **진행 중** 표시만 남긴다. "누르면 무엇" 은 이제 InteractHint 가 조준 안내 자리에서 맡는다 —
+        /// 여기 남기면 화면 두 곳이 같은 말("E 를 눌러 ~")을 한다.
+        /// </summary>
+        void UpdateHoldBar()
+        {
+            if (hud == null) return;
+
+            if (panning != null && panning.InRange)
+            {
+                if (panning.Blocked) { hud.ShowHold("인벤이 가득 찼다", 0f); return; }
+                if (panning.Progress01 > 0f) { hud.ShowHold($"사금 채취 {panning.Progress01 * 100f:0}%", panning.Progress01); return; }
+            }
+
+            hud.HideHold();
+        }
+    }
+}

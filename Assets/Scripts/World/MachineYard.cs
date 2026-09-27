@@ -1,0 +1,1236 @@
+using System.Collections.Generic;
+using ProjectMine.Voxel;
+using UnityEngine;
+
+namespace ProjectMine.World
+{
+    /// <summary>
+    /// 설치된 추출기와 상자를 모아 관리한다. 설치·철거·저장이 전부 여기를 거친다.
+    ///
+    /// **광맥 하나당 추출기 1대** 규칙은 광맥 원점 좌표를 키로 쓴 사전으로 지킨다.
+    /// 광맥은 2x2x2 덩어리라 어느 칸을 조준하든 같은 원점이 나오므로
+    /// (VeinDistribution.TryGetVeinOrigin), 덩어리 옆칸을 짚어 두 대를 놓는 우회가 막힌다.
+    /// </summary>
+    public class MachineYard : MonoBehaviour
+    {
+        public VoxelWorld world;
+        /// <summary>
+        /// 설치물이 나오고 돌아가는 플레이어 인벤. GameBootstrap 이 넣어준다.
+        /// 설치물 재고는 더 이상 여기(옛 MachineStock)에 없다 — 인벤 아이템이다.
+        /// 설치는 여기서 한 개를 뺀다(고른 핫바 칸이 지정되면 그 칸, 아니면 같은 종류 아무 칸).
+        /// null 이면(에디터 스크린샷 리그) 재고 검사 없이 놓고, 철거한 것은 그냥 사라진다.
+        /// </summary>
+        public Items.Inventory PlayerInventory { get; set; }
+
+        /// <summary>
+        /// 인벤에서 설치물 한 개를 뺀다. fromSlot 이 지정되면 그 칸(핫바)에서, 아니면 종류로.
+        /// 인벤이 없으면(리그) 성공으로 친다.
+        /// </summary>
+        bool Consume(Items.ItemType item, int fromSlot)
+        {
+            if (PlayerInventory == null) return true;
+            if (fromSlot >= 0)
+            {
+                var slot = PlayerInventory.GetSlot(fromSlot);
+                if (slot.Type != item || slot.Count <= 0) return false;
+                return PlayerInventory.TakeFromSlot(fromSlot, 1) == 1;
+            }
+            return PlayerInventory.Remove(item, 1) == 1;
+        }
+
+        /// <summary>몸통에 쓸 머티리얼. GameBootstrap 이 지상과 같은 Unlit 을 넣어준다.</summary>
+        public Material extractorMaterial;
+        public Material boxMaterial;
+        public Material leverMaterial;
+        public Material dockMaterial;
+
+        /// <summary>2c 광산수레. 레일 주행·하역장 판정이 본다. GameBootstrap 이 넣어준다 (없는 리그면 null).</summary>
+        public Minecart Cart { get; set; }
+
+        /// <summary>수레가 레일 위에 설치돼 있는가 (= 실체가 켜져 있는가). 인벤에 든 수레는 꺼져 있다 (SPEC 4-1).</summary>
+        public bool CartPlaced => Cart != null && Cart.gameObject.activeSelf;
+
+        public const string CartRailOnlyReason = "레일 위에만 놓을 수 있다";
+        public const string CartOnlyOneReason = "수레는 한 대뿐이다";
+
+        /// <summary>
+        /// 수레를 이 칸에 놓을 수 있는가. 레일 칸이면 된다 — 지지·점유·경계는 레일이 놓일 때 이미 통과했다.
+        /// 한 대뿐이므로 설치돼 있으면 거부.
+        /// </summary>
+        public bool CanInstallCart(Vector3Int cell, out string reason)
+        {
+            if (Cart == null) { reason = "수레가 없다"; return false; }
+            if (CartPlaced) { reason = CartOnlyOneReason; return false; }
+            var key = RailNetwork.IsSurfaceRampZone(cell) ? RailNetwork.SurfaceRampCell(cell.x, cell.z) : cell;
+            if (Rails == null || !Rails.Has(key)) { reason = CartRailOnlyReason; return false; }
+            reason = null;
+            return true;
+        }
+
+        /// <summary>수레를 레일 칸에 설치한다. 인벤에서 한 개를 뺀다. 그 칸의 덱 중심에 정렬돼 켜진다. 못 놓으면 false.</summary>
+        public bool InstallCart(Vector3Int cell, int fromSlot = -1)
+        {
+            if (!CanInstallCart(cell, out _)) return false;
+            if (!Consume(Items.ItemType.Minecart, fromSlot)) return false;
+            SeatCart(cell);
+            Debug.Log($"[수레] 설치 @ {cell} → {Cart.transform.position}");
+            return true;
+        }
+
+        /// <summary>세이브 복원 전용 — 재고 검사 없이 놓는다. 그 칸에 레일이 없으면(손상된 파일) false.</summary>
+        public bool RestoreCart(Vector3Int cell)
+        {
+            if (Cart == null || Rails == null) return false;
+            var key = RailNetwork.IsSurfaceRampZone(cell) ? RailNetwork.SurfaceRampCell(cell.x, cell.z) : cell;
+            if (!Rails.Has(key)) return false;
+            SeatCart(key);
+            return true;
+        }
+
+        /// <summary>레일 조각의 중심(덱 높이)에 발을 두고 레일 축을 바라보게 한 뒤 켠다. 설치·복원이 같은 식을 쓴다.</summary>
+        void SeatCart(Vector3Int cell)
+        {
+            var key = RailNetwork.IsSurfaceRampZone(cell) ? RailNetwork.SurfaceRampCell(cell.x, cell.z) : cell;
+            Rails.TryGet(key, out var piece);
+            Vector3 foot = RailNetwork.CenterPoint(piece);
+            // 몸통 방향: 이어진 이웃이 있으면 그 축(북/남 이웃이면 z 축), 없으면 조각의 방향
+            int mask = Rails.ConnectionMask(piece);
+            bool ns = (mask & ((1 << (int)Facing.North) | (1 << (int)Facing.South))) != 0;
+            bool ew = (mask & ((1 << (int)Facing.East) | (1 << (int)Facing.West))) != 0;
+            Vector3 forward = ns && !ew ? Vector3.forward : ew && !ns ? Vector3.right : new Vector3(piece.Facing.Delta().x, 0f, piece.Facing.Delta().z);
+            Cart.EndTravel();
+            Cart.gameObject.SetActive(true);
+            Cart.Seat(foot, forward);
+        }
+
+        /// <summary>수레를 철거할 수 있는가 (설치돼 있고, 달리는 중이 아니고, 수레와 내용물이 인벤에 들어간다).</summary>
+        public bool CanRemoveCart(out string reason)
+        {
+            if (!CartPlaced) { reason = "설치된 수레가 없다"; return false; }
+            if (Cart.IsTraveling) { reason = CartTravelingReason; return false; }
+            if (!CanTakeBackWithContents(Items.ItemType.Minecart, Cart.Inventory)) { reason = null; return false; }   // 사유는 인터랙터의 인벤 가득 안내
+            reason = null;
+            return true;
+        }
+
+        /// <summary>
+        /// 철거. 수레 한 개와 **안에 든 것까지** 인벤으로 돌아온다. 전부 들어갈 자리가 없으면 철거하지 않는다 (상자와 같은 규칙).
+        /// 실체는 파괴하지 않고 끈다 — 하나뿐이라 다음 설치가 다시 켠다.
+        /// </summary>
+        public bool RemoveCart()
+        {
+            if (!CanRemoveCart(out _)) return false;
+            if (!MoveContentsToPlayer(Cart.Inventory, out int moved)) return false;
+            Cart.EndTravel();
+            Cart.gameObject.SetActive(false);
+            PlayerInventory?.Add(Items.ItemType.Minecart, 1);
+            Debug.Log($"[수레] 철거" + (moved > 0 ? $" — 안에 있던 {moved}개도 인벤으로" : ""));
+            return true;
+        }
+
+        /// <summary>컨베이어 몸통 색을 만들 때 쓴다. GameBootstrap 이 넣어준다.</summary>
+        public SurfaceWorld surface;
+
+        readonly Dictionary<Vector3Int, Extractor> byVein = new Dictionary<Vector3Int, Extractor>();
+        readonly List<StorageBox> boxes = new List<StorageBox>();
+
+        /// <summary>추출기가 서 있는 칸(Extractor.CellOf). 벨트·상자 설치 판정이 이 칸을 피한다.</summary>
+        readonly HashSet<Vector3Int> extractorCells = new HashSet<Vector3Int>();
+
+        /// <summary>칸 → 상자. 벨트 끝이 어느 상자로 넣을지 O(1)로 찾는다.</summary>
+        readonly Dictionary<Vector3Int, StorageBox> boxAt = new Dictionary<Vector3Int, StorageBox>();
+
+        // ── 2c 레일·레버·하역장 ──
+        /// <summary>레일망. 컨베이어망과 같이 여기가 소유한다.</summary>
+        public RailNetwork Rails { get; private set; }
+
+        readonly RailRenderer railRenderer = new RailRenderer();
+        public RailRenderer RailRenderer => railRenderer;
+
+        readonly List<Lever> levers = new List<Lever>();
+        readonly Dictionary<Vector3Int, Lever> leverAt = new Dictionary<Vector3Int, Lever>();
+        readonly List<Dock> docks = new List<Dock>();
+        readonly Dictionary<Vector3Int, Dock> dockAt = new Dictionary<Vector3Int, Dock>();
+
+        public IReadOnlyList<Lever> Levers => levers;
+        public IReadOnlyList<Dock> Docks => docks;
+        public int LeverCount => levers.Count;
+        public int DockCount => docks.Count;
+        public Lever LeverAtCell(Vector3Int cell) => leverAt.TryGetValue(cell, out var l) ? l : null;
+        public Dock DockAtCell(Vector3Int cell) => dockAt.TryGetValue(cell, out var d) ? d : null;
+
+        /// <summary>
+        /// 2b 컨베이어망. MonoBehaviour 가 아니라 여기가 소유하고 Update 에서 굴린다 —
+        /// 독립 Update 를 두면 추출기와의 순서가 프레임마다 달라진다(2a 의 2배 산출 사고와 같은 함정).
+        /// </summary>
+        public ConveyorNetwork Conveyors { get; private set; }
+
+        readonly ConveyorRenderer conveyorRenderer = new ConveyorRenderer();
+
+        /// <summary>설치 미리보기. 벨트 렌더러와 같은 자리에서 그린다.</summary>
+        public PlacementGhost Ghost { get; } = new PlacementGhost();
+
+        /// <summary>테스트가 렌더 상태를 들여다볼 수 있게 열어 둔다.</summary>
+        public ConveyorRenderer ConveyorRenderer => conveyorRenderer;
+
+        [Tooltip("지지 블록이 사라진 벨트를 걷어내는 주기(초).")]
+        public float supportSweepInterval = 0.25f;
+
+        float sweepTimer;
+
+        void Awake()
+        {
+            Conveyors = new ConveyorNetwork { World = world, SinkAt = SinkAtCell, OccupiedBy = OccupantOf };
+            Rails = new RailNetwork { World = world, OccupiedBy = RailOccupantOf };
+        }
+
+        /// <summary>GameBootstrap 이 world 를 나중에 넣어 줄 수 있으므로 다시 물려준다.</summary>
+        public void BindConveyors(SurfaceWorld surfaceWorld)
+        {
+            if (Conveyors == null) Conveyors = new ConveyorNetwork();
+            Conveyors.World = world;
+            Conveyors.SinkAt = SinkAtCell;
+            Conveyors.OccupiedBy = OccupantOf;
+            if (Rails == null) Rails = new RailNetwork();
+            Rails.World = world;
+            Rails.OccupiedBy = RailOccupantOf;
+            surface = surfaceWorld;
+            conveyorRenderer.Build(surfaceWorld);
+            railRenderer.Build(surfaceWorld);
+            Ghost.Build(surfaceWorld);
+        }
+
+        public StorageBox BoxAtCell(Vector3Int cell) =>
+            boxAt.TryGetValue(cell, out var b) ? b : null;
+
+        /// <summary>
+        /// 벨트 끝이 넣을 인벤. 상자면 그 인벤. **싣기 하역장**이면 그 옆 레일 칸에 수레가 서 있을 때만 수레 인벤 —
+        /// 수레가 없거나 달리는 중이거나 내리기 모드면 null 이라 벨트가 선다(역압). 내리기 하역장으로 들어오는 벨트가
+        /// 수레에 도로 넣는 순환이 생기지 않는 것도 이 조건 덕이다.
+        /// </summary>
+        public Items.Inventory SinkAtCell(Vector3Int cell)
+        {
+            if (boxAt.TryGetValue(cell, out var b)) return b.Inventory;
+            if (dockAt.TryGetValue(cell, out var d) && d.Mode == DockMode.Load && CartIsAt(d)) return Cart.Inventory;
+            return null;
+        }
+
+        /// <summary>이 칸을 차지한 설치물 이름. 없으면 null. 벨트·상자·추출기·레일 설치 판정이 같이 쓴다.</summary>
+        public string OccupantOf(Vector3Int cell)
+        {
+            if (boxAt.ContainsKey(cell)) return "상자";
+            if (extractorCells.Contains(cell)) return "추출기";
+            if (leverAt.ContainsKey(cell)) return "레버";
+            if (dockAt.ContainsKey(cell)) return "하역장";
+            if (Rails != null && Rails.Has(cell)) return "레일";
+            return null;
+        }
+
+        /// <summary>레일 설치 판정용 — 레일 자신은 RailNetwork 가 이미 보므로 벨트까지만.</summary>
+        string RailOccupantOf(Vector3Int cell)
+        {
+            if (boxAt.ContainsKey(cell)) return "상자";
+            if (extractorCells.Contains(cell)) return "추출기";
+            if (leverAt.ContainsKey(cell)) return "레버";
+            if (dockAt.ContainsKey(cell)) return "하역장";
+            if (Conveyors != null && Conveyors.Has(cell)) return "컨베이어";
+            return null;
+        }
+
+        public IReadOnlyCollection<Extractor> Extractors => byVein.Values;
+        public IReadOnlyList<StorageBox> Boxes => boxes;
+        public int ExtractorCount => byVein.Count;
+        public int BoxCount => boxes.Count;
+
+        /// <summary>이 광맥에 이미 추출기가 있는가.</summary>
+        public bool HasExtractorOn(Vector3Int veinOrigin) => byVein.ContainsKey(veinOrigin);
+
+        public Extractor ExtractorOn(Vector3Int veinOrigin) =>
+            byVein.TryGetValue(veinOrigin, out var e) ? e : null;
+
+        // --- 설치 ---
+
+        /// <summary>
+        /// 광맥에 추출기를 설치한다. 인벤에서 한 대를 뺀다 — <paramref name="fromSlot"/> 이 지정되면
+        /// 그 핫바 칸에서(0 이 되면 회색 0), 아니면 같은 종류 아무 칸에서.
+        /// 이미 다른 추출기가 붙어 있거나 인벤에 없으면 null.
+        /// </summary>
+        public Extractor InstallExtractor(Vector3Int veinOrigin, BlockType veinType, ExtractorTier tier,
+                                          int fromSlot = -1)
+        {
+            if (!CanInstallExtractor(veinOrigin, veinType, out _)) return null;
+            if (!Consume(Items.ItemDatabase.ItemOf(tier), fromSlot)) return null;
+
+            var go = new GameObject($"Extractor_{tier}_{veinOrigin.x}_{veinOrigin.y}_{veinOrigin.z}");
+            go.transform.SetParent(transform, false);
+
+            // 덩어리 윗면의 한 칸(+x+z) 바닥 한가운데. 자리는 Extractor.FootOf 하나가 정한다 —
+            // 고스트·이송 칸·세이브 복원이 전부 같은 식을 읽는다.
+            go.transform.position = Extractor.FootOf(veinOrigin);
+
+            var extractor = go.AddComponent<Extractor>();
+            extractor.Install(tier, veinOrigin, veinType);
+            extractor.BuildBody(extractorMaterial);
+
+            byVein[veinOrigin] = extractor;
+            extractorCells.Add(Extractor.CellOf(veinOrigin));
+            Debug.Log($"[추출기] 설치 — {ExtractorSpec.DisplayName(tier)} @ 광맥 {veinOrigin} ({veinType}). " +
+                      $"설치된 추출기 {byVein.Count}대");
+            return extractor;
+        }
+
+        /// <summary>인벤에 이 아이템 한 개 들어갈 자리가 있는가. 철거 전에 묻는다.</summary>
+        public bool CanTakeBack(Items.ItemType item) =>
+            PlayerInventory == null || PlayerInventory.RoomFor(item) >= 1;
+
+        /// <summary>
+        /// 설치물 한 개와 안에 든 것 **전부**가 인벤에 들어가는가. 하나라도 못 들어가면 false —
+        /// 철거는 "전부 돌아오거나 아예 안 하거나" 다. 종류마다 따로 물으면 빈 칸 하나를 둘이 같이 세므로
+        /// Inventory.CanAcceptAll 로 한꺼번에 본다.
+        /// </summary>
+        public bool CanTakeBackWithContents(Items.ItemType item, Items.Inventory contents)
+        {
+            if (PlayerInventory == null) return true;
+            var wanted = contents != null ? contents.Contents() : new List<Items.Inventory.Slot>();
+            wanted.Insert(0, new Items.Inventory.Slot { Type = item, Count = 1 });
+            return PlayerInventory.CanAcceptAll(wanted);
+        }
+
+        /// <summary>
+        /// 내용물을 플레이어 인벤으로 옮긴다. 실제로 들어간 만큼만 설치물에서 빼므로 시뮬레이션(CanAcceptAll)과
+        /// 어긋나는 일이 생겨도 남은 것은 설치물 안에 그대로다 — 그때는 false 를 돌려주고 철거를 멈춘다.
+        /// 옮긴 것이 없으면 아무것도 바뀌지 않는다.
+        /// </summary>
+        bool MoveContentsToPlayer(Items.Inventory contents, out int moved)
+        {
+            moved = 0;
+            if (PlayerInventory == null || contents == null) return true;
+            foreach (var slot in contents.Contents())
+            {
+                int added = PlayerInventory.Add(slot.Type, slot.Count);
+                contents.Remove(slot.Type, added);
+                moved += added;
+            }
+            if (contents.TotalCount() > 0)
+            {
+                Debug.LogError($"[설치물] 내용물 {contents.TotalCount()}개가 인벤에 못 들어갔다 — 철거를 멈춘다 (자리 검사와 실제 넣기가 어긋났다)");
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 철거. 설치물과 **안에 든 것까지** 인벤으로 돌아온다. 전부 들어갈 자리가 없으면 철거하지 않는다 —
+        /// 땅에 놓인 물건도, 그 안의 광석도 소리 없이 사라지면 안 된다. 예전엔 내용물을 로그만 남기고 버렸다.
+        /// 순서: 자리 검사 → 내용물 이동 → (전부 옮겨졌을 때만) 목록에서 빼고 설치물 아이템을 주고 파괴.
+        /// </summary>
+        public bool RemoveExtractor(Extractor extractor)
+        {
+            if (extractor == null || !byVein.ContainsKey(extractor.VeinOrigin)) return false;
+            var item = Items.ItemDatabase.ItemOf(extractor.Tier);
+            if (!CanTakeBackWithContents(item, extractor.Inventory)) return false;
+            if (!MoveContentsToPlayer(extractor.Inventory, out int moved)) return false;
+
+            byVein.Remove(extractor.VeinOrigin);
+            extractorCells.Remove(Extractor.CellOf(extractor.VeinOrigin));
+            PlayerInventory?.Add(item, 1);
+            Debug.Log($"[추출기] 철거 — {ExtractorSpec.DisplayName(extractor.Tier)} @ 광맥 {extractor.VeinOrigin}" +
+                      (moved > 0 ? $", 안에 있던 {moved}개도 인벤으로" : ""));
+
+            Destroy(extractor.gameObject);
+            return true;
+        }
+
+        /// <summary>
+        /// 상자를 **칸에 맞춰** 놓는다.
+        ///
+        /// 예전에는 임의의 Vector3 였다. 컨베이어가 "출력 칸에 상자가 있는가" 를 물어야 하는데
+        /// 중심이 x=10.02 면 몸통(±0.4m)은 눈에 칸 9 에 반쯤 걸쳐 있으면서 floor 는 칸 10 을 준다.
+        /// 플레이어는 보이는 칸에 벨트를 대고 아이템은 영원히 정체한다.
+        /// 두 상자가 같은 칸에 겹치는 것도 여기서 막는다.
+        /// </summary>
+        /// <summary>
+        /// 이 칸에 상자를 놓을 수 있는가. **재고를 건드리지 않는다** — 고스트가 이걸 물어본다.
+        ///
+        /// 예전에는 InstallBox 가 "이미 상자가 있나" 만 보고 바로 놓았다. 지형을 안 보니
+        /// 점프 중에 놓으면 공중에 뜨고, 벽을 보고 놓으면 바위 속으로 들어갔다.
+        /// 컨베이어와 **같은 지지·점유 규칙**을 쓴다 — 둘 다 바닥에 놓는 물건이다.
+        /// </summary>
+        public bool CanInstallBox(Vector3Int cell, out string reason)
+        {
+            if (boxAt.ContainsKey(cell)) { reason = "이미 상자가 있다"; return false; }
+            if (Conveyors == null) { reason = null; return true; }
+
+            if (cell.y == 0 && SurfaceWorld.IsGroundPlaneCell(cell) && SurfaceWorld.IsPondCell(cell)) { reason = ConveyorNetwork.PondReason; return false; }
+            if (!ConveyorSettings.InBoundsWithSurface(cell)) { reason = "여기엔 놓을 수 없다"; return false; }
+            if (SurfaceWorld.IsBlockedByStructure(cell, out reason)) return false;
+            if (!Conveyors.IsCellFree(cell)) { reason = "블록 안에는 놓을 수 없다"; return false; }
+            if (extractorCells.Contains(cell)) { reason = "추출기가 있는 칸이다"; return false; }
+            string occupant = OccupantOf(cell);   // 2c: 레일·레버·하역장 칸에도 못 놓는다 (반대 방향과 대칭)
+            if (occupant != null) { reason = $"{Korean.Subject(occupant)} 있는 칸이다"; return false; }
+            if (!Conveyors.HasSupport(cell)) { reason = "바닥이 필요하다 (고체 블록 위에만)"; return false; }
+
+            reason = null;
+            return true;
+        }
+
+        /// <summary>
+        /// 이 광맥에 추출기를 놓을 수 있는가. 재고를 건드리지 않는다.
+        /// 판정이 SurfaceInteractor.HandlePlace 안에 인라인돼 있어서 고스트가 물어볼 수 없었다.
+        /// </summary>
+        public bool CanInstallExtractor(Vector3Int veinOrigin, BlockType veinType, out string reason)
+        {
+            if (!VeinDistribution.IsVein(veinType)) { reason = "광맥이 아니다"; return false; }
+            if (HasExtractorOn(veinOrigin)) { reason = "이미 추출기가 설치돼 있다"; return false; }
+
+            // 추출기가 서는 칸(광맥 윗면 정중앙 위)은 비어 있어야 한다 — 컨베이어·상자의 "블록 안에는 놓을 수 없다" 와
+            // 같은 규칙이다. 자연 광맥은 파기 전엔 이 칸이 늘 흙·돌이라, 예전엔 추출기가 흙 속에 보이지 않게 섰다.
+            var cell = Extractor.CellOf(veinOrigin);
+            if (Conveyors != null && Conveyors.Has(cell)) { reason = "추출기 자리에 컨베이어가 있다"; return false; }
+            if (boxAt.ContainsKey(cell)) { reason = "추출기 자리에 상자가 있다"; return false; }
+            if (leverAt.ContainsKey(cell) || dockAt.ContainsKey(cell) || (Rails != null && Rails.Has(cell)))
+            { reason = "추출기 자리에 " + Korean.Subject(OccupantOf(cell)) + " 있다"; return false; }   // 2c
+            if (world != null && cell.y < 0 && WorldSettings.InBounds(cell.x, cell.y, cell.z))
+            {
+                var block = world.GetBlock(cell.x, cell.y, cell.z);
+                if (VeinDistribution.IsVein(block)) { reason = "위 광맥이 막고 있어 설치할 수 없다"; return false; }
+                if (BlockDatabase.IsSolid(block)) { reason = "광맥 위 칸을 파내야 한다 (추출기 자리)"; return false; }
+            }
+            reason = null;
+            return true;
+        }
+
+        /// <summary>상자를 놓는다. 인벤에서 한 개를 뺀다 (InstallExtractor 와 같은 규칙).</summary>
+        public StorageBox InstallBox(Vector3Int cell, float yaw = 0f, int fromSlot = -1)
+        {
+            if (!CanInstallBox(cell, out _)) return null;
+            if (!Consume(Items.ItemType.StorageBox, fromSlot)) return null;
+
+            var box = SpawnBox(cell, yaw);
+            Debug.Log($"[상자] 설치 @ 칸 {cell} — 설치된 상자 {boxes.Count}개");
+            return box;
+        }
+
+        StorageBox SpawnBox(Vector3Int cell, float yaw)
+        {
+            var go = new GameObject($"StorageBox_{cell.x}_{cell.y}_{cell.z}");
+            go.transform.SetParent(transform, false);
+
+            // 몸통은 0.8 x 0.6 x 0.8 이고 localPosition y=+0.3 이라, 칸 바닥에 원점을 두면
+            // 몸통이 칸 안에 정확히 들어간다 (XZ ±0.4 < 0.5).
+            go.transform.position = new Vector3(cell.x + 0.5f, cell.y, cell.z + 0.5f);
+            go.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+
+            var box = go.AddComponent<StorageBox>();
+            box.Bind(cell);
+            box.BuildBody(boxMaterial);
+            boxes.Add(box);
+            boxAt[cell] = box;
+            return box;
+        }
+
+        /// <summary>철거. 상자와 안에 든 광석 전부가 인벤으로 돌아온다. 전부 들어갈 자리가 없으면 철거하지 않는다.</summary>
+        public bool RemoveBox(StorageBox box)
+        {
+            if (box == null || !boxes.Contains(box)) return false;
+            if (!CanTakeBackWithContents(Items.ItemType.StorageBox, box.Inventory)) return false;
+            if (!MoveContentsToPlayer(box.Inventory, out int moved)) return false;
+            boxes.Remove(box);
+
+            boxAt.Remove(box.Cell);
+            PlayerInventory?.Add(Items.ItemType.StorageBox, 1);
+            Debug.Log($"[상자] 철거" + (moved > 0 ? $" — 안에 있던 {moved}개도 인벤으로" : ""));
+
+            Destroy(box.gameObject);
+            return true;
+        }
+
+        // --- 찾기 ---
+
+        /// <summary>이 지점에서 가장 가까운 설치물. 추출기와 상자를 함께 본다.</summary>
+        public Component NearestPlaceable(Vector3 point, float range)
+        {
+            Component best = null;
+            float bestDistance = range;
+
+            foreach (var e in byVein.Values)
+            {
+                if (e == null) continue;
+                float d = Flat(e.transform.position, point);
+                if (d < bestDistance) { bestDistance = d; best = e; }
+            }
+            foreach (var b in boxes)
+            {
+                if (b == null) continue;
+                float d = Flat(b.transform.position, point);
+                if (d < bestDistance) { bestDistance = d; best = b; }
+            }
+            foreach (var l in levers)
+            {
+                if (l == null) continue;
+                float d = Flat(l.transform.position, point);
+                if (d < bestDistance) { bestDistance = d; best = l; }
+            }
+            foreach (var k in docks)
+            {
+                if (k == null) continue;
+                float d = Flat(k.transform.position, point);
+                if (d < bestDistance) { bestDistance = d; best = k; }
+            }
+            return best;
+        }
+
+        static float Flat(Vector3 a, Vector3 b)
+        {
+            a.y = 0f; b.y = 0f;
+            return Vector3.Distance(a, b);
+        }
+
+        /// <summary>상점 판매에 넣을 상자들 — 문에서 range 안에 있는 것 전부, 가까운 순.</summary>
+        public List<StorageBox> BoxesNear(Vector3 point, float range)
+        {
+            var list = new List<StorageBox>();
+            foreach (var b in boxes)
+                if (b != null && Flat(b.transform.position, point) <= range) list.Add(b);
+            list.Sort((a, c) => Flat(a.transform.position, point).CompareTo(Flat(c.transform.position, point)));
+            return list;
+        }
+
+        /// <summary>상점 판매에 넣을 상자 인벤. 상점 문에서 range 안에 있는 것 중 가장 가까운 하나.</summary>
+        public StorageBox NearestBox(Vector3 point, float range)
+        {
+            StorageBox best = null;
+            float bestDistance = range;
+            foreach (var b in boxes)
+            {
+                if (b == null) continue;
+                float d = Flat(b.transform.position, point);
+                if (d < bestDistance) { bestDistance = d; best = b; }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// 한 프레임. 순서가 규칙이다.
+        ///  1. 추출기가 인접 벨트로 내용물을 밀어낸다 — **Tick 보다 먼저** 해야 한다.
+        ///     Extractor.Tick 은 가득 차면 곧바로 반환하므로, 나중에 빼내면 가득 찬 추출기가
+        ///     영원히 멈춘 채로 남는다("연결하면 버퍼가 차지 않는다" 가 그 순간 거짓이 된다).
+        ///  2. 추출기가 산출한다.
+        ///  3. 벨트가 한 칸씩 옮긴다.
+        ///  4. 이따금 지지를 잃은 벨트를 걷어낸다.
+        /// </summary>
+        void Update() => Step(Time.deltaTime);
+
+        /// <summary>프레임에 기대지 않고 직접 굴릴 수 있는 이음매. 테스트가 이걸 부른다.</summary>
+        public void Step(float dt)
+        {
+            if (dt <= 0f) return;
+
+            foreach (var e in byVein.Values)
+            {
+                if (e == null) continue;
+                RefreshOutlet(e);
+                DrainToConveyor(e);
+                e.Tick(dt);
+                DrainToConveyor(e);   // 방금 나온 한 개도 곧바로 태운다
+            }
+
+            // 2c: 하역장은 벨트가 옮기기 전에 수레에서 꺼내(내리기) 벨트에 태운다 — 추출기와 같은 자리.
+            foreach (var d in docks)
+            {
+                if (d == null) continue;
+                RefreshDockWiring(d);
+                StepDock(d, dt);
+            }
+
+            Conveyors?.Tick(dt);
+
+            // 2c: 수레 주행은 여기서 굴린다 — Minecart 에는 Update 가 없다. 테스트가 Step 하나로 전부 굴린다.
+            if (Cart != null && Cart.IsTraveling) Cart.TickTravel(dt);
+
+            sweepTimer += dt;
+            if (sweepTimer < supportSweepInterval) return;
+            sweepTimer = 0f;
+            SweepConveyorSupports();
+            SweepRailSupports();
+        }
+
+        /// <summary>
+        /// 지지를 잃은 벨트를 실려 있던 광석과 함께 걷어내 인벤으로 돌려준다.
+        /// **인벤이 둘 다 못 받는 벨트는 걷어내지 않는다** — 지지 없이 떠 있지만 사라지지는 않는다.
+        /// 자리가 생기면 다음 스윕(0.25초)이 회수한다. 산 물건은 어떤 경로로도 사라지지 않는다.
+        /// 예전엔 걷어낸 뒤에 인벤에 넣어 보고 못 넣으면 잃었다.
+        ///
+        /// 매 SetBlock 마다 이벤트를 쏘지 않고 주기로 훑는 이유: 굴착 말고도 세이브 복원(VoxelDelta)이
+        /// 한 번에 수만 칸을 바꾸고, 치트도 블록을 바꾼다. 어느 경로로 지형이 바뀌든 같은 검사로 잡힌다.
+        /// </summary>
+        public int SweepConveyorSupports()
+        {
+            if (Conveyors == null || Conveyors.Count == 0) return 0;
+
+            int n = Conveyors.SweepUnsupported(TryReclaimConveyor);
+            int deferred = Conveyors.Deferred;
+            if (n > 0 || deferred != DeferredConveyors)
+            {
+                Debug.Log($"[컨베이어] 지지 블록이 사라져 {n}개를 회수했다 (인벤으로 돌아감" +
+                          (deferred > 0 ? $", 인벤이 가득 차 {deferred}개는 제자리에 남겨 둔다" : "") + $"). {Conveyors}");
+            }
+            DeferredConveyors = deferred;
+            return n;
+        }
+
+        /// <summary>
+        /// 벨트 하나와 그 위에 실려 있던 광석을 인벤에 실제로 넣는다. 둘 다 들어갈 때만 true — 그때만 스윕이 걷어낸다.
+        /// 실린 광석도 플레이어 것이라 벨트와 함께 돌아온다 (예전엔 사라졌다).
+        /// </summary>
+        bool TryReclaimConveyor(ConveyorKind kind, Items.ItemType carried)
+        {
+            if (PlayerInventory == null) return true;
+            var belt = Items.ItemDatabase.ItemOf(kind);
+            if (carried == Items.ItemType.None) return PlayerInventory.Add(belt, 1) == 1;
+
+            var both = new List<Items.Inventory.Slot>
+            {
+                new Items.Inventory.Slot { Type = belt, Count = 1 },
+                new Items.Inventory.Slot { Type = carried, Count = 1 },
+            };
+            if (!PlayerInventory.CanAcceptAll(both)) return false;
+            PlayerInventory.Add(belt, 1);
+            PlayerInventory.Add(carried, 1);
+            return true;
+        }
+
+        /// <summary>지지를 잃었지만 인벤이 가득 차 아직 제자리에 남아 있는 벨트 수. 진단·테스트용.</summary>
+        public int DeferredConveyors { get; private set; }
+
+        /// <summary>
+        /// 배출구를 벨트 배치에 맞춘다. 받아 주는 벨트가 붙은 쪽마다 홈통이 나오고, 떼면 사라진다.
+        /// 이송(DrainToConveyor)도 같은 방향들만 쓴다 — 홈통은 저쪽인데 아이템은 이쪽으로 가면 거짓말이다.
+        /// </summary>
+        public void RefreshOutlet(Extractor e)
+        {
+            int n = 0;
+            if (Conveyors != null && Conveyors.Count > 0)
+                n = Conveyors.GetOutlets(Extractor.CellOf(e.VeinOrigin), outletBuffer);
+            e.SetOutlets(outletBuffer, n);
+        }
+
+        readonly Vector3Int[] outletBuffer = new Vector3Int[ConveyorNetwork.MaxOutlets];
+
+        /// <summary>
+        /// 추출기 안의 것을 배출구 벨트로 밀어낸다. 출구가 여럿이면 **번갈아** 보낸다 — 커서에서 시작해
+        /// 다 시도하고, 성공한 출구의 다음으로 커서를 옮긴다. 막힌 출구는 건너뛴다 (분산 벨트 TryHandOff 와 같은 규칙).
+        /// 벨트가 없으면 아무 일도 없다 — 그때는 예전처럼 자기 버퍼에 쌓인다.
+        /// </summary>
+        void DrainToConveyor(Extractor e)
+        {
+            if (Conveyors == null || Conveyors.Count == 0) return;
+            int n = e.OutletCount;
+            if (n <= 0) return;
+
+            var produced = e.Produced;
+            if (produced == Items.ItemType.None) return;
+
+            var from = Extractor.CellOf(e.VeinOrigin);
+            for (int guard = 0; guard < 4; guard++)
+            {
+                if (e.Inventory.TotalCount(produced) <= 0) return;
+
+                int start = e.OutletCursor % n;
+                bool sent = false;
+                for (int k = 0; k < n && !sent; k++)
+                {
+                    int b = (start + k) % n;
+                    if (!Conveyors.TryInjectInto(from + e.OutletAt(b), from, produced)) continue;
+                    e.Inventory.Remove(produced, 1);
+                    e.OutletCursor = (b + 1) % n;
+                    sent = true;
+                }
+                if (!sent) return;   // 전부 막혔다 — 버퍼에 쌓인다 (역압)
+            }
+        }
+
+        void LateUpdate()
+        {
+            conveyorRenderer.Render(Conveyors);
+            railRenderer.Render(Rails);
+        }
+
+        /// <summary>세이브 복원 전에 판을 비운다. 수레는 내린다 — 복원이 파일의 칸에 다시 놓는다.</summary>
+        public void Clear()
+        {
+            foreach (var e in byVein.Values)
+                if (e != null) Destroy(e.gameObject);
+            byVein.Clear();
+            extractorCells.Clear();
+
+            foreach (var b in boxes)
+                if (b != null) Destroy(b.gameObject);
+            boxes.Clear();
+            boxAt.Clear();
+            Conveyors?.Clear();
+
+            foreach (var l in levers)
+                if (l != null) Destroy(l.gameObject);
+            levers.Clear();
+            leverAt.Clear();
+            foreach (var d in docks)
+                if (d != null) Destroy(d.gameObject);
+            docks.Clear();
+            dockAt.Clear();
+            Rails?.Clear();
+            if (Cart != null)
+            {
+                Cart.EndTravel();
+                Cart.gameObject.SetActive(false);
+            }
+        }
+
+        /// <summary>
+        /// 세이브 복원 전용. 재고 검사 없이 그대로 놓는다.
+        /// 자리는 저장된 좌표가 아니라 광맥 원점에서 다시 계산한다 — 그래야 몸통 자리를 바꿔도
+        /// 옛 세이브의 추출기가 예전 자리(네 칸 꼭짓점)에 남지 않는다. 세이브 버전을 올릴 일이 아니다.
+        /// </summary>
+        public Extractor RestoreExtractor(Vector3Int veinOrigin, BlockType veinType, ExtractorTier tier)
+        {
+            if (byVein.ContainsKey(veinOrigin)) return null;
+
+            var go = new GameObject($"Extractor_{tier}_{veinOrigin.x}_{veinOrigin.y}_{veinOrigin.z}");
+            go.transform.SetParent(transform, false);
+            go.transform.position = Extractor.FootOf(veinOrigin);
+
+            var extractor = go.AddComponent<Extractor>();
+            extractor.Install(tier, veinOrigin, veinType);
+            extractor.BuildBody(extractorMaterial);
+            byVein[veinOrigin] = extractor;
+            extractorCells.Add(Extractor.CellOf(veinOrigin));
+            return extractor;
+        }
+
+        /// <summary>세이브 복원 전용.</summary>
+        public StorageBox RestoreBox(Vector3Int cell, float yaw)
+        {
+            if (boxAt.ContainsKey(cell)) return null;
+            return SpawnBox(cell, yaw);
+        }
+
+        // ═══════════════════════════════════════════════════════════════════
+        // 2c — 레일 / 레버 / 하역장 / 수레 주행
+        // ═══════════════════════════════════════════════════════════════════
+
+        public const string RailEndOnlyReason = "레일 끝 옆에만 놓을 수 있다";
+        public const string RailSideOnlyReason = "레일 옆에만 놓을 수 있다";
+        public const string RailEndTakenReason = "하역장이 붙은 끝이다";
+        public const string CartOnRailReason = "수레가 위에 있다";
+        public const string CartTravelingReason = "수레가 달리는 중이다";
+
+        // ── 레일 ──
+
+        /// <summary>레일을 놓을 수 있는가. RailNetwork 판정 + "레버·하역장이 붙은 끝을 이으면 안 된다" + 고리 금지.</summary>
+        public bool CanPlaceRail(Vector3Int cell, RailKind kind, Facing facing, out string reason)
+        {
+            if (Rails == null) { reason = "레일망이 없다"; return false; }
+            if (!Rails.CanPlace(cell, kind, facing, out reason)) return false;
+
+            var piece = new RailPiece { Cell = cell, Kind = RailNetwork.EffectiveKind(cell, kind), Facing = facing };
+            int n = Rails.NeighborsOf(piece, railScratch);
+            for (int i = 0; i < n; i++)
+            {
+                // 이 이웃이 지금 끝 칸(이웃 ≤ 1)이고 하역장이 붙어 있으면, 이어 붙이는 순간 끝이 아니게 된다 — 수레가 거기 안 선다.
+                // 레버는 상관없다 (어느 칸 옆이든 되고, 레버 쪽 끝은 당길 때 사슬에서 다시 찾는다).
+                // 외톨이(이웃 0)에 하나를 붙이는 것은 여전히 끝이라 된다 — 정거장 끝부터 깔기 시작하거나 걷어낸 중간 칸을 되놓는 길.
+                if (Rails.Degree(railScratch[i]) == 1 && HasDockAt(railScratch[i])) { reason = RailEndTakenReason; return false; }
+            }
+            if (n == 2)
+            {
+                // 두 이웃이 이미 같은 사슬이면 고리가 된다 — 레버가 끝을 못 찾는다.
+                if (Rails.TryGetChain(railScratch[0], railChain) && railChain.Contains(railScratch[1]))
+                {
+                    reason = "레일이 고리가 된다";
+                    return false;
+                }
+            }
+            reason = null;
+            return true;
+        }
+
+        readonly List<Vector3Int> railScratch = new List<Vector3Int>(4);
+        readonly List<Vector3Int> railChain = new List<Vector3Int>(256);
+        readonly List<Vector3> railPath = new List<Vector3>(512);
+
+        /// <summary>레일을 놓는다. 인벤에서 한 개를 뺀다. 못 놓으면 false.</summary>
+        public bool PlaceRail(Vector3Int cell, RailKind kind, Facing facing, int fromSlot = -1)
+        {
+            if (!CanPlaceRail(cell, kind, facing, out _)) return false;
+            var item = Items.ItemDatabase.ItemOf(kind);
+            if (!Consume(item, fromSlot)) return false;
+            if (!Rails.Place(cell, kind, facing))
+            {
+                PlayerInventory?.Add(item, 1);
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>철거할 수 있는가 — 수레가 그 위에 서 있거나 달리는 중이면 안 된다.</summary>
+        public bool CanRemoveRail(Vector3Int cell, out string reason)
+        {
+            reason = null;
+            if (Rails == null || !Rails.Has(cell)) return false;
+            if (Cart != null && Cart.IsTraveling) { reason = CartTravelingReason; return false; }
+            if (Cart != null && CartRailCell(out var under) && under == cell) { reason = CartOnRailReason; return false; }
+            return true;
+        }
+
+        /// <summary>철거. 레일 한 개가 인벤으로 돌아온다(표면 추종도 평 레일로). 자리가 없으면 거부.</summary>
+        public bool RemoveRail(Vector3Int cell, out bool refused)
+        {
+            refused = false;
+            if (!CanRemoveRail(cell, out _)) return false;
+            if (!Rails.TryGet(cell, out var piece)) return false;
+            var item = Items.ItemDatabase.ItemOf(piece.Kind == RailKind.Ramp ? RailKind.Ramp : RailKind.Flat);
+            if (!CanTakeBack(item)) { refused = true; return false; }
+            Rails.Remove(cell);
+            PlayerInventory?.Add(item, 1);
+            return true;
+        }
+
+        /// <summary>지지를 잃은 레일을 걷어낸다(컨베이어와 같은 규칙: 인벤에 실제로 들어간 것만). 달리는 중엔 건드리지 않는다.</summary>
+        public int SweepRailSupports()
+        {
+            if (Rails == null || Rails.Count == 0) return 0;
+            if (Cart != null && Cart.IsTraveling) return 0;
+            // 수레가 선 칸의 레일은 걷어내지 않는다 (X 철거도 거부하는 칸) — 지지 없이 떠 있어도 수레는 그 위에 남는다.
+            Vector3Int? keep = CartRailCell(out var underCart) ? underCart : (Vector3Int?)null;
+            int n = Rails.SweepUnsupported(kind =>
+            {
+                if (PlayerInventory == null) return true;
+                return PlayerInventory.Add(Items.ItemDatabase.ItemOf(kind == RailKind.Ramp ? RailKind.Ramp : RailKind.Flat), 1) == 1;
+            }, keep);
+            if (n > 0) Debug.Log($"[레일] 지지 블록이 사라져 {n}개를 회수했다. {Rails}");
+            return n;
+        }
+
+        /// <summary>이 레일 칸에 붙은 하역장·적재장이 있는가. 끝 하나에 하나만 — 수레가 서는 자리를 둘이 나눠 쓰지 않는다.</summary>
+        bool HasDockAt(Vector3Int railCell)
+        {
+            for (int d = 0; d < 4; d++)
+            {
+                var n = railCell + ((Facing)d).Delta();
+                if (dockAt.TryGetValue(n, out var k) && k.IsWired && k.RailCell == railCell) return true;
+            }
+            return false;
+        }
+
+        // ── 수레 위치 ──
+
+        /// <summary>
+        /// 수레 발 위치가 속한 레일 칸. 입구 경사로 컬럼은 (x, z) 만으로 찾는다 — 표면 셀 키의 y 는 칸 중심 기준이라
+        /// 수레가 칸 가장자리에 서 있으면 발 높이의 floor 와 어긋나기 때문이다. 없으면 false.
+        /// </summary>
+        public bool CartRailCell(out Vector3Int cell)
+        {
+            cell = default;
+            if (Cart == null || Rails == null || !Cart.gameObject.activeSelf) return false;
+            Vector3 foot = Cart.transform.position;
+            int x = Mathf.FloorToInt(foot.x), z = Mathf.FloorToInt(foot.z);
+            if (RailNetwork.IsSurfaceRampZone(new Vector3Int(x, Mathf.FloorToInt(foot.y + 0.3f), z)))
+            {
+                cell = RailNetwork.SurfaceRampCell(x, z);
+                return Rails.Has(cell);
+            }
+            // 발은 바닥 위 0~0.3 (덱 0.08, 45° 경사 중간은 최대 +1) — 아래로 두 칸까지 훑는다.
+            int y0 = Mathf.FloorToInt(foot.y + 0.3f);
+            for (int dy = 0; dy >= -1; dy--)
+            {
+                var c = new Vector3Int(x, y0 + dy, z);
+                if (Rails.Has(c)) { cell = c; return true; }
+            }
+            return false;
+        }
+
+        /// <summary>수레가 레일 위에 서 있는가(달리는 중 아님).</summary>
+        public bool CartOnRail => Cart != null && !Cart.IsTraveling && CartRailCell(out _);
+
+        bool CartIsAt(Dock d) =>
+            d.IsWired && Cart != null && !Cart.IsTraveling && CartRailCell(out var c) && c == d.RailCell;
+
+        // ── 레버 / 하역장 설치 ──
+
+        /// <summary>
+        /// 레버·하역장 공통 자리 판정: 빈 칸, 지지, 점유 없음, 그리고 **바로 옆(4방위)에 레일 칸**이 있어야 한다.
+        /// 하역장·적재장(endOnly)은 그 레일 칸이 **사슬의 끝**이어야 하고 끝 하나에 하나만 — 수레는 끝에만 서기 때문이다.
+        /// 레버는 어느 레일 칸 옆이든 된다 — 적재장·하역장이 양 끝을 차지한 사슬에도 레버가 붙어야 한다.
+        /// 어느 방향의 레일에 붙을지는 시선(facing)이 가리키는 쪽을 먼저 보고, 없으면 처음 찾은 쪽.
+        /// </summary>
+        bool CanInstallStation(Vector3Int cell, Facing facing, bool endOnly, out Vector3Int railCell, out Facing toRail, out string reason)
+        {
+            railCell = default; toRail = facing;
+            string notFound = endOnly ? RailEndOnlyReason : RailSideOnlyReason;
+            if (cell.y == 0 && SurfaceWorld.IsGroundPlaneCell(cell) && SurfaceWorld.IsPondCell(cell)) { reason = ConveyorNetwork.PondReason; return false; }
+            if (!ConveyorSettings.InBoundsWithSurface(cell)) { reason = "여기엔 놓을 수 없다"; return false; }
+            if (SurfaceWorld.IsBlockedByStructure(cell, out reason)) return false;
+            if (Conveyors != null && !Conveyors.IsCellFree(cell)) { reason = "블록 안에는 놓을 수 없다"; return false; }
+            string occupant = OccupantOf(cell);
+            if (occupant != null) { reason = $"{Korean.Subject(occupant)} 있는 칸이다"; return false; }
+            if (Conveyors != null && !Conveyors.HasSupport(cell)) { reason = "바닥이 필요하다 (고체 블록 위에만)"; return false; }
+            if (Rails == null) { reason = notFound; return false; }
+
+            bool found = false;
+            for (int k = 0; k < 4 && !found; k++)
+            {
+                var d = (Facing)(((int)facing + k) & 3);
+                var n = cell + d.Delta();
+                // 같은 높이 이웃, 또는 입구 경사로 컬럼의 표면 셀
+                Vector3Int candidate = RailNetwork.IsSurfaceRampZone(n) ? RailNetwork.SurfaceRampCell(n.x, n.z) : n;
+                if (!Rails.Has(candidate)) continue;
+                if (endOnly)
+                {
+                    if (Rails.Degree(candidate) > 1) continue;
+                    if (HasDockAt(candidate)) continue;   // 끝 하나에 하나만
+                }
+                railCell = candidate; toRail = d; found = true;
+            }
+            if (!found) { reason = notFound; return false; }
+            reason = null;
+            return true;
+        }
+
+        public bool CanInstallLever(Vector3Int cell, Facing facing, out string reason) =>
+            CanInstallStation(cell, facing, false, out _, out _, out reason);
+
+        public bool CanInstallDock(Vector3Int cell, Facing facing, out string reason) =>
+            CanInstallStation(cell, facing, true, out _, out _, out reason);
+
+        public Lever InstallLever(Vector3Int cell, Facing facing, int fromSlot = -1)
+        {
+            if (!CanInstallStation(cell, facing, false, out var railCell, out var toRail, out _)) return null;
+            if (!Consume(Items.ItemType.Lever, fromSlot)) return null;
+            var lever = SpawnLever(cell, toRail);
+            lever.Wire(railCell, true);
+            Debug.Log($"[레버] 설치 @ {cell} → 레일 {railCell}");
+            return lever;
+        }
+
+        public Dock InstallDock(Vector3Int cell, Facing facing, DockMode mode, int fromSlot = -1)
+        {
+            if (!CanInstallStation(cell, facing, true, out var railCell, out var toRail, out _)) return null;
+            if (!Consume(Items.ItemDatabase.ItemOf(mode), fromSlot)) return null;   // 하역장/적재장은 다른 아이템이다
+            var dock = SpawnDock(cell, toRail, mode);
+            dock.Wire(railCell, true);
+            dock.BuildArm(dockMaterial, toRail);
+            Debug.Log($"[하역장] 설치 @ {cell} [{dock.ModeName}] → 레일 끝 {railCell}");
+            return dock;
+        }
+
+        Lever SpawnLever(Vector3Int cell, Facing facing)
+        {
+            var go = new GameObject($"Lever_{cell.x}_{cell.y}_{cell.z}");
+            go.transform.SetParent(transform, false);
+            go.transform.position = ConveyorShape.FloorCenter(cell);
+            var d = facing.Delta();
+            go.transform.rotation = Quaternion.LookRotation(new Vector3(d.x, 0f, d.z), Vector3.up);
+            var lever = go.AddComponent<Lever>();
+            lever.Bind(cell, facing);
+            lever.BuildBody(leverMaterial != null ? leverMaterial : boxMaterial);
+            levers.Add(lever);
+            leverAt[cell] = lever;
+            return lever;
+        }
+
+        Dock SpawnDock(Vector3Int cell, Facing facing, DockMode mode)
+        {
+            var go = new GameObject($"Dock_{cell.x}_{cell.y}_{cell.z}");
+            go.transform.SetParent(transform, false);
+            go.transform.position = ConveyorShape.FloorCenter(cell);
+            var dock = go.AddComponent<Dock>();
+            dock.Bind(cell, facing);
+            dock.Mode = mode;
+            dock.BuildBody(dockMaterial != null ? dockMaterial : boxMaterial);
+            docks.Add(dock);
+            dockAt[cell] = dock;
+            return dock;
+        }
+
+        public bool RemoveLever(Lever lever)
+        {
+            if (lever == null || !levers.Contains(lever)) return false;
+            if (!CanTakeBack(Items.ItemType.Lever)) return false;
+            levers.Remove(lever);
+            leverAt.Remove(lever.Cell);
+            PlayerInventory?.Add(Items.ItemType.Lever, 1);
+            Destroy(lever.gameObject);
+            return true;
+        }
+
+        public bool RemoveDock(Dock dock)
+        {
+            if (dock == null || !docks.Contains(dock)) return false;
+            if (!CanTakeBack(Items.ItemDatabase.ItemOf(dock.Mode))) return false;
+            docks.Remove(dock);
+            dockAt.Remove(dock.Cell);
+            PlayerInventory?.Add(Items.ItemDatabase.ItemOf(dock.Mode), 1);
+            Destroy(dock.gameObject);
+            return true;
+        }
+
+        /// <summary>레버가 붙은 레일 칸이 아직 있는가 — 레일이 철거·회수되면 풀린다(레버는 남는다, 붙은 레일 없음).</summary>
+        void RefreshLeverWiring(Lever l)
+        {
+            if (l.IsWired && Rails.Has(l.RailCell)) return;
+            // 붙었던 레일이 사라졌으면 설치 때와 같은 규칙으로 4방위를 다시 본다 (바라본 쪽 먼저) — 옆에 새 레일을 깔면 다시 붙는다.
+            if (FindAdjacentRail(l.Cell, l.Facing, false, out var railCell, out var toRail))
+            {
+                l.Facing = toRail;
+                l.Wire(railCell, true);
+            }
+            else l.Wire(l.RailCell, false);
+        }
+
+        void RefreshDockWiring(Dock d)
+        {
+            if (d.IsWired && Rails.Has(d.RailCell)) return;
+            if (FindAdjacentRail(d.Cell, d.Facing, true, out var railCell, out var toRail))
+            {
+                if (toRail != d.Facing) { d.Facing = toRail; d.BuildArm(dockMaterial, toRail); }
+                d.Wire(railCell, true);
+            }
+            else d.Wire(d.RailCell, false);
+        }
+
+        /// <summary>cell 의 4방위 이웃 중 붙을 레일 칸. facing 쪽 먼저. endOnly 면 사슬 끝(이웃 ≤ 1)이고 하역장이 없는 칸만.</summary>
+        bool FindAdjacentRail(Vector3Int cell, Facing facing, bool endOnly, out Vector3Int railCell, out Facing toRail)
+        {
+            railCell = default; toRail = facing;
+            if (Rails == null) return false;
+            for (int k = 0; k < 4; k++)
+            {
+                var d = (Facing)(((int)facing + k) & 3);
+                var n = cell + d.Delta();
+                Vector3Int candidate = RailNetwork.IsSurfaceRampZone(n) ? RailNetwork.SurfaceRampCell(n.x, n.z) : n;
+                if (!Rails.Has(candidate)) continue;
+                if (endOnly && (Rails.Degree(candidate) > 1 || HasDockAt(candidate))) continue;
+                railCell = candidate; toRail = d;
+                return true;
+            }
+            return false;
+        }
+
+        // ── 레버: 출발 ──
+
+        public const string CartNotOnRailReason = "수레가 이 레일 위에 없다";
+        public const string LeverNotWiredReason = "레버 옆에 레일이 없다";
+        public const string RailLoopReason = "레일이 고리라 끝이 없다";
+
+        /// <summary>
+        /// 레버를 당긴다. 붙은 레일의 사슬 위에 수레가 있어야 한다. 목적지는 **레버 반대편 끝** — 수레가 이미 거기
+        /// 있으면 레버 쪽 끝으로 온다(호출). "레버 쪽 끝" 은 레버가 붙은 칸에서 사슬을 따라 가까운 끝이다 (레버가 사슬
+        /// 중간에 붙어 있어도 규칙은 같다). 달리는 중이면 거부. 성공하면 true, 아니면 reason.
+        /// </summary>
+        public bool PullLever(Lever lever, IRailRider rider, out string reason)
+        {
+            reason = null;
+            if (lever == null || Rails == null) { reason = LeverNotWiredReason; return false; }
+            RefreshLeverWiring(lever);
+            if (!lever.IsWired) { reason = LeverNotWiredReason; return false; }
+            if (Cart == null || !Cart.gameObject.activeSelf) { reason = CartNotOnRailReason; return false; }
+            if (Cart.IsTraveling) { reason = CartTravelingReason; return false; }
+            if (!CartRailCell(out var cartCell)) { reason = CartNotOnRailReason; return false; }
+            if (!Rails.TryGetChain(lever.RailCell, railChain)) { reason = RailLoopReason; return false; }
+            int cartIndex = railChain.IndexOf(cartCell);
+            if (cartIndex < 0) { reason = CartNotOnRailReason; return false; }
+
+            // 레버 쪽 끝이 사슬의 어느 끝인가 — 레버 칸에서 가까운 쪽 (같으면 앞쪽)
+            int leverEnd = LeverEndIndex(lever);
+            int farEnd = leverEnd == 0 ? railChain.Count - 1 : 0;
+            int target = cartIndex == farEnd ? leverEnd : farEnd;
+            if (target == cartIndex) { reason = "수레가 이미 거기 있다"; return false; }
+
+            // 수레 칸 → 목적지 방향으로 사슬 조각
+            var segment = new List<Vector3Int>(Mathf.Abs(target - cartIndex) + 1);
+            int step = target > cartIndex ? 1 : -1;
+            for (int i = cartIndex; i != target + step; i += step) segment.Add(railChain[i]);
+            Rails.BuildPolyline(segment, railPath);
+            if (!Cart.BeginTravel(railPath, rider)) { reason = "레일이 너무 짧다"; return false; }
+            lever.Pulls++;
+            Debug.Log($"[레버] 출발: {segment.Count}칸, {Cart.LastTravelLength:0.0}m, 탑승={(rider != null)}");
+            return true;
+        }
+
+        // ── F 로 직접 탑승 ──
+
+        /// <summary>
+        /// F — 레버 없이 바로 탄다. 지금 서 있는 레일 사슬 **전체**(양 끝)를 경로로 잡는다 — 레버처럼 한쪽
+        /// 끝만 목적지로 정하지 않는다. 자동으로 출발하지 않는다(<see cref="Minecart.BeginManualRide"/>) —
+        /// 손닿는 거리(3m)·달리는 중인지는 호출자(SurfaceInteractor.RideBlockedReason)가 먼저 본다.
+        /// </summary>
+        public bool BeginManualRide(IRailRider rider, out string reason)
+        {
+            reason = null;
+            if (Cart == null || !Cart.gameObject.activeSelf) { reason = CartNotOnRailReason; return false; }
+            if (Cart.IsTraveling) { reason = CartTravelingReason; return false; }
+            if (Rails == null || !CartRailCell(out var cartCell)) { reason = CartNotOnRailReason; return false; }
+            if (!Rails.TryGetChain(cartCell, railChain)) { reason = RailLoopReason; return false; }
+            Rails.BuildPolyline(railChain, railPath);
+            if (!Cart.BeginManualRide(railPath, rider)) { reason = "레일이 너무 짧다"; return false; }
+            return true;
+        }
+
+        /// <summary>
+        /// F 로 내릴 때 설 자리 — 지금 있는 레일 칸의 이웃 칸(사슬을 따라 앞이나 뒤) 중심. 좁은 갱도(폭 1칸)에서는
+        /// "옆" 이 아니라 "앞뒤" 만 비어 있으므로 사슬 이웃을 쓴다 — 수레 자신의 칸에 내리면 몸통과 겹친다.
+        /// 이웃이 없으면(외톨이 레일 끝) 지금 칸 그대로 — 수레와 겹치더라도 갈 곳이 없다.
+        /// </summary>
+        public bool TryFindDismountSpot(out Vector3 foot)
+        {
+            foot = default;
+            if (Rails == null || !CartRailCell(out var cartCell) || !Rails.TryGet(cartCell, out var here)) return false;
+            if (Rails.Neighbors(cartCell, railScratch) > 0 && Rails.TryGet(railScratch[0], out var neighbor))
+                foot = RailNetwork.CenterPoint(neighbor);
+            else
+                foot = RailNetwork.CenterPoint(here);
+            return true;
+        }
+
+        /// <summary>railChain(레버 사슬) 안에서 레버 쪽 끝의 인덱스 — 레버가 붙은 칸에서 가까운 끝. 같으면 0.</summary>
+        int LeverEndIndex(Lever lever)
+        {
+            int idx = railChain.IndexOf(lever.RailCell);
+            if (idx < 0) return 0;
+            int last = railChain.Count - 1;
+            return idx <= last - idx ? 0 : last;
+        }
+
+        /// <summary>레버 UI 용 상태 한 줄.</summary>
+        public string LeverStatus(Lever lever)
+        {
+            if (lever == null || Rails == null) return "";
+            RefreshLeverWiring(lever);
+            if (!lever.IsWired) return "옆에 레일이 없다";
+            if (!Rails.TryGetChain(lever.RailCell, railChain)) return "레일이 고리라 끝이 없다";
+            string cart;
+            if (Cart == null || !Cart.gameObject.activeSelf) cart = "수레 없음";
+            else if (Cart.IsTraveling) cart = "달리는 중";
+            else if (CartRailCell(out var c) && railChain.Contains(c))
+            {
+                int idx = railChain.IndexOf(c), leverEnd = LeverEndIndex(lever), farEnd = leverEnd == 0 ? railChain.Count - 1 : 0;
+                cart = idx == leverEnd ? "이 끝에 있음" : idx == farEnd ? "반대편 끝에 있음" : "중간에 있음";
+            }
+            else cart = "이 레일 위에 없음";
+            return $"레일 {railChain.Count}칸 · 수레: {cart}";
+        }
+
+        // ── 하역장 처리 ──
+
+        static readonly Items.ItemType[] DockItems =
+            { Items.ItemType.CopperOre, Items.ItemType.IronOre, Items.ItemType.GoldOre, Items.ItemType.GoldDust };
+
+        /// <summary>
+        /// 초당 Dock.ItemsPerSecond 개씩. 내리기: 수레 → 인접 벨트(추출기와 같은 GetOutlets 라운드로빈) → 인접 상자.
+        /// 싣기: 인접 상자 → 수레 (벨트 → 수레는 벨트 쪽 Deliver 가 SinkAt 로 넣는다). 받을 곳이 없으면 크레딧을 1 에서 멈춘다.
+        /// </summary>
+        void StepDock(Dock d, float dt)
+        {
+            if (!CartIsAt(d)) { d.Credit = 0f; return; }
+            d.Credit = Mathf.Min(d.Credit + Dock.ItemsPerSecond * dt, Dock.ItemsPerSecond);   // 한 프레임에 몰아 처리하지 않는다
+            var cart = Cart.Inventory;
+
+            while (d.Credit >= 1f)
+            {
+                bool moved = d.Mode == DockMode.Unload ? UnloadOne(d, cart) : LoadOne(d, cart);
+                if (!moved) break;
+                d.Credit -= 1f;
+                d.Transferred++;
+            }
+            if (d.Credit > 1f) d.Credit = 1f;   // 막혀 있으면 1 만 들고 기다린다
+        }
+
+        bool UnloadOne(Dock d, Items.Inventory cart)
+        {
+            foreach (var item in DockItems)
+            {
+                if (cart.TotalCount(item) <= 0) continue;
+                // 1) 하역장을 입력으로 받아 주는 벨트
+                if (Conveyors != null && Conveyors.Count > 0)
+                {
+                    int n = Conveyors.GetOutlets(d.Cell, outletBuffer);
+                    for (int k = 0; k < n; k++)
+                    {
+                        int b = (d.OutletCursor + k) % n;
+                        if (!Conveyors.TryInjectInto(d.Cell + outletBuffer[b], d.Cell, item)) continue;
+                        cart.Remove(item, 1);
+                        d.OutletCursor = (b + 1) % n;
+                        return true;
+                    }
+                }
+                // 2) 인접 상자
+                for (int k = 0; k < 4; k++)
+                {
+                    if (!boxAt.TryGetValue(d.Cell + ((Facing)k).Delta(), out var box)) continue;
+                    if (box.Inventory.Add(item, 1) != 1) continue;
+                    cart.Remove(item, 1);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        bool LoadOne(Dock d, Items.Inventory cart)
+        {
+            for (int k = 0; k < 4; k++)
+            {
+                if (!boxAt.TryGetValue(d.Cell + ((Facing)k).Delta(), out var box)) continue;
+                foreach (var item in DockItems)
+                {
+                    if (box.Inventory.TotalCount(item) <= 0) continue;
+                    if (cart.RoomFor(item) <= 0) continue;   // 이 광종은 수레에 자리가 없다 — 다른 광종·다른 상자는 실린다
+                    box.Inventory.Remove(item, 1);
+                    cart.Add(item, 1);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>하역장 UI 용 상태 한 줄.</summary>
+        public string DockStatus(Dock d)
+        {
+            if (d == null) return "";
+            RefreshDockWiring(d);
+            int belts = 0, boxesNear = 0;
+            for (int k = 0; k < 4; k++)
+            {
+                var n = d.Cell + ((Facing)k).Delta();
+                if (Conveyors != null && Conveyors.Has(n)) belts++;
+                if (boxAt.ContainsKey(n)) boxesNear++;
+            }
+            string cart = !d.IsWired ? "옆에 레일 끝이 없다" : CartIsAt(d) ? "수레 있음" : "수레 없음";
+            return $"{d.ModeName} · {cart} · 초당 {Dock.ItemsPerSecond:0.#}개 · 벨트 {belts}개 상자 {boxesNear}개 · 옮김 {d.Transferred}개";
+        }
+
+        // ── 세이브 복원 ──
+
+        public bool RestoreRail(Vector3Int cell, RailKind kind, Facing facing) => Rails != null && Rails.Restore(cell, kind, facing);
+
+        public Lever RestoreLever(Vector3Int cell, Facing facing)
+        {
+            if (leverAt.ContainsKey(cell)) return null;
+            var lever = SpawnLever(cell, facing);
+            RefreshLeverWiring(lever);
+            return lever;
+        }
+
+        public Dock RestoreDock(Vector3Int cell, Facing facing, DockMode mode)
+        {
+            if (dockAt.ContainsKey(cell)) return null;
+            var dock = SpawnDock(cell, facing, mode);
+            RefreshDockWiring(dock);
+            dock.BuildArm(dockMaterial, facing);
+            return dock;
+        }
+
+        public override string ToString() =>
+            $"추출기 {byVein.Count}대 / 상자 {boxes.Count}개 / 컨베이어 {(Conveyors != null ? Conveyors.Count : 0)}개" +
+            $" / 레일 {(Rails != null ? Rails.Count : 0)}개 / 레버 {levers.Count} / 하역장 {docks.Count}";
+    }
+}

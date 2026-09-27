@@ -1,0 +1,320 @@
+using System.Collections;
+using NUnit.Framework;
+using ProjectMine.Economy;
+using ProjectMine.Game;
+using ProjectMine.Items;
+using ProjectMine.Voxel;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.TestTools;
+
+namespace ProjectMine.Tests
+{
+    /// <summary>
+    /// 개발용 치트(DebugCheats)가 실제로 동작하는지, 그리고 debugCheats 스위치 하나로
+    /// 전부 죽는지 확인한다.
+    ///
+    /// 치트는 "출시 전에 끄면 그만"인 물건이라 껐을 때 정말 아무것도 안 하는지가 제일 중요하다.
+    /// 시작 소지금까지 같이 죽어야 한다. 그래서 E 테스트가 이 파일의 본체다.
+    ///
+    /// 키 처리는 HandleKey() 로 몰아 뒀기 때문에 테스트 환경에 키보드 장치가 없어도 부를 수 있다.
+    /// 일부러 AddMoney() 같은 메서드를 직접 부르지 않는다. 키 바인딩이 이어져 있는지가 검증 대상이다.
+    /// </summary>
+    public class DebugCheatTests
+    {
+        GameObject bootstrapGo;
+        GameBootstrap bootstrap;
+
+        // 치트 플래그를 Awake 전에 바꿔야 하는 테스트에서 따로 만드는 부트스트랩
+        GameObject extraGo;
+
+        [UnitySetUp]
+        public IEnumerator Setup()
+        {
+            Time.captureDeltaTime = 1f / 60f;
+            bootstrapGo = new GameObject("Bootstrap");
+            bootstrap = bootstrapGo.AddComponent<GameBootstrap>();
+            yield return null;
+
+            bootstrap.PlayerController.enabled = false;
+            bootstrap.Miner.enabled = false;
+            bootstrap.Panning.enabled = false;
+            bootstrap.Interactor.enabled = false;
+            // 에디터 Test Runner 로 돌리면 실제 키보드가 잡혀서 Update() 가 지나가는 키 입력을
+            // 곡괭이 랙에 흘려 넣는다. HandleKey() 는 컴포넌트가 꺼져 있어도 그대로 부를 수 있다.
+            bootstrap.Cheats.enabled = false;
+            yield return null;
+        }
+
+        [UnityTearDown]
+        public IEnumerator TearDown()
+        {
+            Time.captureDeltaTime = 0f;
+            if (extraGo != null) Object.Destroy(extraGo);
+            if (bootstrapGo != null) Object.Destroy(bootstrapGo);
+            yield return null;
+        }
+
+        /// <summary>
+        /// debugCheats / debugStartMoney 는 GameBootstrap.Awake() 가 읽는다.
+        /// 그래서 GameObject 를 비활성으로 만들어 두고 값을 넣은 뒤 켜야 한다.
+        /// SetActive(true) 시점에 Awake 가 그 자리에서 돌기 때문에, 돌아온 직후 바로 만져도 된다.
+        ///
+        /// 이 동안에는 Setup 의 부트스트랩과 둘이 함께 살아 있다. 그대로 두면 씬에
+        /// AudioListener 와 MainCamera 가 2개가 되어 "There are 2 audio listeners" 경고가
+        /// 매 프레임 찍힌다. 이 프로젝트 기준은 경고 0 이므로 새 쪽을 꺼서 없앤다.
+        /// TearDown 에서 둘 다 지운다.
+        /// </summary>
+        GameBootstrap 부트스트랩_만들기(string 이름, bool 치트, int 시작소지금)
+        {
+            var go = new GameObject(이름);
+            go.SetActive(false);
+            var b = go.AddComponent<GameBootstrap>();
+            b.debugCheats = 치트;
+            b.debugStartMoney = 시작소지금;
+
+            // 켜기 전에 먼저 붙잡아 둔다. Awake 안에서 예외가 나도 TearDown 이 치울 수 있어야
+            // 청크 48개짜리 월드가 씬에 남아 뒤 테스트를 전부 느리게 만드는 일이 없다.
+            extraGo = go;
+
+            go.SetActive(true);   // 여기서 Awake 가 동기로 돈다
+
+            // 리스너/카메라가 둘이 되기 전에 같은 프레임 안에서 새 쪽을 끈다.
+            // ?. 는 UnityEngine.Object 의 오버로드된 == 을 타지 않으므로 쓰지 않는다.
+            var listener = b.PlayerCamera.GetComponent<AudioListener>();
+            if (listener != null) listener.enabled = false;
+            b.PlayerCamera.tag = "Untagged";
+            b.PlayerCamera.enabled = false;   // 월드를 두 번 그리지 않게 한다
+
+            // 공용 부트스트랩과 같은 이유로 입력을 읽는 컴포넌트는 꺼 둔다
+            b.PlayerController.enabled = false;
+            b.Miner.enabled = false;
+            b.Panning.enabled = false;
+            b.Interactor.enabled = false;
+            b.Cheats.enabled = false;
+            return b;
+        }
+
+        // --- A. F5 = 소지금 ---
+
+        [UnityTest]
+        public IEnumerator F5_키가_소지금을_올린다()
+        {
+            var cheats = bootstrap.Cheats;
+            var finances = bootstrap.Finances;
+            // UnityEngine.Object 는 Assert.IsNotNull 이 오버로드된 == 을 타지 않아 가짜 null 을 못 잡는다.
+            Assert.IsTrue(cheats != null, "GameBootstrap 이 DebugCheats 를 만들지 않았다");
+            Assert.AreEqual(10000, cheats.moneyPerPress, "1회 지급액이 10,000 이 아니다");
+            yield return null;
+
+            int before = finances.Money;
+            bool handled = cheats.HandleKey(Key.F5);
+            yield return null;
+            int after1 = finances.Money;
+
+            cheats.HandleKey(Key.F5);
+            yield return null;
+            int after2 = finances.Money;
+
+            Debug.Log($"[검증] F5 소지금 치트 (1회 {cheats.moneyPerPress:N0})\n" +
+                      $"        시작 {before:N0} → 1회 {after1:N0} → 2회 {after2:N0}\n" +
+                      $"        HandleKey 반환={handled}, {finances}");
+
+            Assert.IsTrue(handled, "HandleKey(F5) 가 처리되지 않았다 — 키 바인딩이 끊겼다");
+            Assert.AreEqual(before + cheats.moneyPerPress, after1, "F5 한 번에 10,000 이 안 들어왔다");
+            Assert.AreEqual(before + cheats.moneyPerPress * 2, after2, "F5 두 번에 20,000 이 안 들어왔다");
+        }
+
+        // --- B. F6 = 인벤 채우기 ---
+
+        [UnityTest]
+        public IEnumerator F6_키가_인벤을_광석으로_채운다()
+        {
+            var cheats = bootstrap.Cheats;
+            var inv = bootstrap.Inventory;
+            Assert.AreEqual(0, inv.TotalCount(), "시작 인벤은 비어 있어야 한다");
+
+            bool handled = cheats.HandleKey(Key.F6);
+            yield return null;
+
+            int copper = inv.TotalCount(ItemType.CopperOre);
+            int iron = inv.TotalCount(ItemType.IronOre);
+            int gold = inv.TotalCount(ItemType.GoldOre);
+
+            Debug.Log($"[검증] F6 인벤 채우기 (용량 {inv.Capacity}개 / {inv.SlotCount}칸)\n" +
+                      $"        구리 {copper} / 철 {iron} / 금 {gold} = {inv.TotalCount()}개\n" +
+                      $"        사용 칸 {inv.UsedSlots()}/{inv.SlotCount}\n" +
+                      $"        {inv}");
+
+            Assert.IsTrue(handled, "HandleKey(F6) 가 처리되지 않았다");
+            Assert.AreEqual(inv.SlotCount, inv.UsedSlots(), $"{inv.SlotCount}칸이 전부 차지 않았다");
+            Assert.AreEqual(inv.Capacity, inv.TotalCount(), $"인벤 용량({inv.Capacity:N0}개)만큼 들어오지 않았다");
+            Assert.Greater(copper, 0, "구리가 하나도 없다");
+            Assert.Greater(iron, 0, "철이 하나도 없다");
+            Assert.Greater(gold, 0, "금이 하나도 없다");
+        }
+
+        // --- C. F7 = 곡괭이 전 티어 ---
+
+        [UnityTest]
+        public IEnumerator F7_키가_곡괭이_전_티어를_지급한다()
+        {
+            var cheats = bootstrap.Cheats;
+            var rack = bootstrap.Pickaxes;
+            Assert.IsFalse(rack.HasAny, "SPEC 1장대로 맨손으로 시작해야 한다");
+
+            bool handled = cheats.HandleKey(Key.F7);
+            yield return null;
+
+            Debug.Log($"[검증] F7 곡괭이 전 티어 지급\n" +
+                      $"        나무={rack.Owns(PickaxeTier.Wood)} / 철={rack.Owns(PickaxeTier.Iron)} " +
+                      $"/ 강철={rack.Owns(PickaxeTier.Steel)}\n" +
+                      $"        {rack}, 미너 보유={bootstrap.Miner.HasPickaxe}");
+
+            Assert.IsTrue(handled, "HandleKey(F7) 가 처리되지 않았다");
+            Assert.IsTrue(rack.Owns(PickaxeTier.Wood), "나무 곡괭이가 지급되지 않았다");
+            Assert.IsTrue(rack.Owns(PickaxeTier.Iron), "철 곡괭이가 지급되지 않았다");
+            Assert.IsTrue(rack.Owns(PickaxeTier.Steel), "강철 곡괭이가 지급되지 않았다");
+            Assert.IsTrue(rack.HasAny, "전 티어를 줬는데 아무것도 장착되지 않았다");
+        }
+
+        // --- D. 1/2/3 = 티어 전환 ---
+
+        [UnityTest]
+        public IEnumerator 숫자키가_곡괭이_랙을_거쳐_티어를_바꾼다()
+        {
+            var cheats = bootstrap.Cheats;
+            var rack = bootstrap.Pickaxes;
+
+            // 통합의 핵심: 랙을 건너뛰던 PlayerMiner 쪽 1/2/3 경로는 꺼져 있어야 한다.
+            // 그쪽이 켜져 있으면 상점 보유 목록과 실제 장착이 어긋난다.
+            Assert.IsFalse(bootstrap.Miner.debugTierHotkeys,
+                           "PlayerMiner.debugTierHotkeys 가 켜져 있다 — 랙을 건너뛰는 옛 경로가 살아 있다");
+
+            cheats.HandleKey(Key.Digit1);
+            yield return null;
+            var afterKey1 = rack.Equipped;
+            // 맨손에서 눌렀으므로 EquipTier 가 먼저 지급까지 해 줘야 한다 (Equip 이 아니라 Add 경로)
+            Assert.IsTrue(rack.HasAny, "미보유 상태에서 1 을 눌렀는데 지급도 장착도 되지 않았다");
+
+            cheats.HandleKey(Key.Digit2);
+            yield return null;
+            var afterKey2 = rack.Equipped;
+
+            cheats.HandleKey(Key.Digit3);
+            yield return null;
+            var afterKey3 = rack.Equipped;
+
+            // 이미 보유한 티어로 되돌아가는 경로(Add 가 아니라 Equip)도 확인한다
+            cheats.HandleKey(Key.Digit1);
+            yield return null;
+            var backToKey1 = rack.Equipped;
+
+            Debug.Log($"[검증] 1/2/3 티어 전환 (debugTierHotkeys={bootstrap.Miner.debugTierHotkeys})\n" +
+                      $"        1 → {afterKey1} / 2 → {afterKey2} / 3 → {afterKey3} / 다시 1 → {backToKey1}\n" +
+                      $"        {rack}, 미너 곡괭이={bootstrap.Miner.pickaxe}");
+
+            Assert.AreEqual(PickaxeTier.Wood, afterKey1, "1 번 키가 나무를 장착하지 않았다");
+            Assert.AreEqual(PickaxeTier.Iron, afterKey2, "2 번 키가 철을 장착하지 않았다");
+            Assert.AreEqual(PickaxeTier.Steel, afterKey3, "3 번 키가 강철을 장착하지 않았다");
+            Assert.AreEqual(PickaxeTier.Wood, backToKey1, "보유한 티어로 되돌아가지 못했다");
+            Assert.AreEqual(PickaxeTier.Wood, bootstrap.Miner.pickaxe, "랙 변경이 미너에 반영되지 않았다");
+        }
+
+        // --- E. 스위치를 끄면 전부 죽는다 (이 파일의 본체) ---
+
+        [UnityTest]
+        public IEnumerator 치트를_끄면_시작소지금과_모든_단축키가_죽는다()
+        {
+            // debugStartMoney 에 일부러 값을 넣어 둔다. 치트가 꺼져 있으면 이 값은 무시되어야 한다.
+            var b = 부트스트랩_만들기("Bootstrap_치트꺼짐", false, 5000);
+            yield return null;
+
+            var cheats = b.Cheats;
+            Assert.IsTrue(cheats != null, "치트가 꺼져 있어도 DebugCheats 컴포넌트 자체는 만들어져야 한다");
+
+            Debug.Log($"[검증] debugCheats=false, debugStartMoney=5000 으로 부팅\n" +
+                      $"        {b.Finances}, cheatsEnabled={cheats.cheatsEnabled}");
+
+            Assert.AreEqual(0, b.Finances.Money, "치트가 꺼졌는데 debugStartMoney 가 먹혔다");
+            Assert.AreEqual(Finances.StartingDebt, b.Finances.Debt, "부채는 그대로 10,000 이어야 한다");
+            Assert.IsFalse(cheats.cheatsEnabled, "부트스트랩의 debugCheats 가 치트에 전달되지 않았다");
+
+            // F5 — 돈
+            bool f5 = cheats.HandleKey(Key.F5);
+            yield return null;
+            Debug.Log($"[검증] 치트 꺼짐 / F5 → 반환={f5}, {b.Finances}");
+            Assert.IsFalse(f5, "치트가 꺼졌는데 HandleKey(F5) 가 true 를 돌려줬다");
+            Assert.AreEqual(0, b.Finances.Money, "치트가 꺼졌는데 F5 로 돈이 들어왔다");
+
+            // F6 — 인벤
+            bool f6 = cheats.HandleKey(Key.F6);
+            yield return null;
+            Debug.Log($"[검증] 치트 꺼짐 / F6 → 반환={f6}, 인벤 {b.Inventory.TotalCount()}개 " +
+                      $"{b.Inventory.UsedSlots()}칸");
+            Assert.IsFalse(f6, "치트가 꺼졌는데 HandleKey(F6) 가 true 를 돌려줬다");
+            Assert.AreEqual(0, b.Inventory.TotalCount(), "치트가 꺼졌는데 인벤이 채워졌다");
+            Assert.AreEqual(0, b.Inventory.UsedSlots(), "치트가 꺼졌는데 인벤 칸이 찼다");
+
+            // F7 — 곡괭이 전 티어
+            bool f7 = cheats.HandleKey(Key.F7);
+            yield return null;
+            Debug.Log($"[검증] 치트 꺼짐 / F7 → 반환={f7}, {b.Pickaxes}");
+            Assert.IsFalse(f7, "치트가 꺼졌는데 HandleKey(F7) 가 true 를 돌려줬다");
+            Assert.IsFalse(b.Pickaxes.HasAny, "치트가 꺼졌는데 곡괭이가 지급됐다");
+
+            // 2 — 티어 전환
+            bool digit2 = cheats.HandleKey(Key.Digit2);
+            yield return null;
+            Debug.Log($"[검증] 치트 꺼짐 / 2 → 반환={digit2}, {b.Pickaxes}, " +
+                      $"미너 보유={b.Miner.HasPickaxe}");
+            Assert.IsFalse(digit2, "치트가 꺼졌는데 HandleKey(Digit2) 가 true 를 돌려줬다");
+            Assert.IsFalse(b.Pickaxes.HasAny, "치트가 꺼졌는데 2 번 키로 곡괭이가 생겼다");
+            Assert.IsFalse(b.Miner.HasPickaxe, "치트가 꺼졌는데 미너가 곡괭이를 들고 있다");
+        }
+
+        // --- F. 켜져 있을 때의 시작 소지금 ---
+
+        [UnityTest]
+        public IEnumerator 치트가_켜져_있으면_debugStartMoney_로_시작한다()
+        {
+            var b = 부트스트랩_만들기("Bootstrap_시작소지금", true, 7500);
+            yield return null;
+
+            Debug.Log($"[검증] debugCheats=true, debugStartMoney=7500 으로 부팅\n" +
+                      $"        {b.Finances}, cheatsEnabled={b.Cheats.cheatsEnabled}");
+
+            Assert.AreEqual(7500, b.Finances.Money, "debugStartMoney 가 시작 소지금에 반영되지 않았다");
+            Assert.AreEqual(Finances.StartingDebt, b.Finances.Debt,
+                            "시작 소지금을 줬다고 부채까지 바뀌면 안 된다");
+            Assert.IsTrue(b.Cheats.cheatsEnabled);
+        }
+
+        // --- G. 기본값 ---
+
+        [UnityTest]
+        public IEnumerator 기본_시작소지금은_0_이다()
+        {
+            // debugStartMoney 는 반드시 0 이어야 한다. 실수로 값을 넣은 채 커밋하면
+            // 밸런스 테스트가 전부 거짓말이 된다.
+            //
+            // 반대로 debugCheats 는 기본 true 로 둔다 (사용자 요구사항). 개발 중 편의가 목적이고,
+            // 출시 전에 딱 이 스위치 하나만 끄면 시작 소지금과 F5/F6/F7/1/2/3 이 전부 죽는다.
+            // 그게 죽는지는 위 E 테스트가 지킨다.
+            yield return null;
+
+            Debug.Log($"[검증] 기본값 — debugStartMoney={bootstrap.debugStartMoney}, " +
+                      $"debugCheats={bootstrap.debugCheats}\n" +
+                      $"        단축키 {bootstrap.Cheats.addMoneyKey}/{bootstrap.Cheats.fillInventoryKey}" +
+                      $"/{bootstrap.Cheats.grantPickaxesKey}, 1회 지급 {bootstrap.Cheats.moneyPerPress:N0}\n" +
+                      $"        {bootstrap.Finances}");
+
+            Assert.AreEqual(0, bootstrap.debugStartMoney,
+                            "debugStartMoney 기본값이 0 이 아니다 — 0 이 아닌 값이 커밋됐다");
+            Assert.AreEqual(0, bootstrap.Finances.Money, "기본 설정에서 소지금 0 으로 시작해야 한다");
+            Assert.AreEqual(Key.F5, bootstrap.Cheats.addMoneyKey);
+            Assert.AreEqual(Key.F6, bootstrap.Cheats.fillInventoryKey);
+            Assert.AreEqual(Key.F7, bootstrap.Cheats.grantPickaxesKey);
+        }
+    }
+}
