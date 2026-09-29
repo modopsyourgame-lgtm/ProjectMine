@@ -85,7 +85,7 @@ namespace ProjectMine.Tests
             sb.AppendLine($"        버튼 {buttons.Count}개, 서로 다른 문구 {seen.Count}종");
             Debug.Log(sb.ToString());
 
-            Assert.AreEqual(16, buttons.Count, "행 4개 x 버튼 4개가 아니다");
+            Assert.AreEqual(24, buttons.Count, "행 6개(2e-1: 다이아몬드·에메랄드 추가) x 버튼 4개가 아니다");
             foreach (var (b, label) in buttons)
             {
                 Assert.IsTrue(allowed.Contains(label.text), $"모르는 문구다: \"{label.text}\"");
@@ -185,9 +185,9 @@ namespace ProjectMine.Tests
                       $"        상자 {asBox}개 → 추출기 {asExtractor}개 → 상자 {backToBox}개\n" +
                       $"        추출기일 때 넣기 버튼 사라짐={putGone}, 상자로 돌아오면 복구됨={putBack}");
 
-            Assert.AreEqual(16, asBox);
+            Assert.AreEqual(24, asBox);
             Assert.AreEqual(1, asExtractor, "추출기로 바꿨는데 상자 버튼이 남아 있다");
-            Assert.AreEqual(16, backToBox, "상자로 돌아왔는데 넣기 버튼이 안 돌아왔다");
+            Assert.AreEqual(24, backToBox, "상자로 돌아왔는데 넣기 버튼이 안 돌아왔다");
             Assert.IsTrue(putGone);
             Assert.IsTrue(putBack);
         }

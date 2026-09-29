@@ -290,6 +290,14 @@ namespace ProjectMine.Save
         /// <summary>
         /// 형식이 바뀔 때마다 올린다. 저장 대상이 추가되면 반드시 함께 올려야 한다.
         ///
+        /// 11 — 2e-1. 광산 깊이 40 → 64 확장(WorldSettings.Depth). 세이브 파일의 필드 구조 자체는
+        ///     안 늘었다(드릴·다이아몬드·에메랄드는 전부 기존 InventorySave/PickaxeSave.equipped 로 그냥
+        ///     들어가는 ItemType/PickaxeTier 값일 뿐이다) — 그래도 버전을 올린다. 옛 파일의 복셀 델타는
+        ///     "그때의 WorldSettings.Depth=40 기준 PristineBlockAt" 과의 차이인데, 지금 코드는 Depth=64
+        ///     기준으로 그 기준선을 다시 계산한다. 0~39 구간 자체는 안 바뀌었으니(DepthPreservationTests)
+        ///     우연히 위치가 맞아떨어질 수는 있지만, 그건 우연이지 보장이 아니다 — 세이브 형식은 "그 버전의
+        ///     생성 규칙과 짝을 이루는 스냅샷" 이라는 원칙(SaveFormat 자체의 존재 이유)을 지키려면 다르게
+        ///     생성된 세계 위의 델타는 다른 버전으로 취급해야 한다.
         /// 10 — 2d-2. 용광로(칸·투입 광석·녹은 금속량·잠긴 금속) / 주조기·조합기(칸·주괴·합금 버퍼) 추가.
         ///     붙은 용광로는 저장하지 않는다 — 매 프레임 인접 칸에서 다시 찾는다(FurnaceSave 주석 참고).
         /// 9 — 2d-1. 자동 판매기(칸·누적 판매 개수·누적 매출) 추가. ConveyorSave 에 정밀좌·정밀우의
@@ -307,7 +315,7 @@ namespace ProjectMine.Save
         /// 2 — 광산수레(위치 + 인벤 20칸 + 보유 여부) 추가.
         /// 1 — 첫 형식. 플레이어 / 경제 / 인벤 / 곡괭이 / 복셀 델타.
         /// </summary>
-        public const int CurrentVersion = 10;
+        public const int CurrentVersion = 11;
 
         /// <summary>슬롯은 하나면 충분하다 (SPEC 10장).</summary>
         public const string FileName = "save01.json";

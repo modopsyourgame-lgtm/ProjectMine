@@ -110,27 +110,55 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 바닥_암반을_조준하면_더_깊이_팔_수_없다고_알려준다()
+        public IEnumerator 맵_최하단_바닥_암반을_드릴로_조준해도_더_깊이_팔_수_없다고_알려준다()
         {
+            // 2e-1: "파괴 불가" 안내는 이제 맵 최하단(BedrockBottom)의 것이다 — 드릴(최상위 도구)로도
+            // 못 뚫는다는 걸 보이려고 일부러 강철이 아니라 드릴을 장착한다.
             var world = bootstrap.World;
 
-            int fy = WorldSettings.YOfDepth(WorldSettings.Depth - 2);   // 바닥 암반 첫 층
+            int fy = WorldSettings.YOfDepth(WorldSettings.Depth - 2);   // 맵 최하단 바닥 암반 첫 층
             var floor = new Vector3Int(30, fy, 30);
             for (int dz = 1; dz <= 3; dz++)
                 world.SetBlock(floor.x, fy, floor.z - dz, BlockType.Air);
             world.FlushDirtyChunks();
 
             bootstrap.Pickaxes.Restore(
-                new[] { PickaxeTier.Wood, PickaxeTier.Iron, PickaxeTier.Steel }, PickaxeTier.Steel);
+                new[] { PickaxeTier.Wood, PickaxeTier.Iron, PickaxeTier.Steel, PickaxeTier.Drill }, PickaxeTier.Drill);
             yield return Aim(floor);
 
-            Debug.Log($"[검증] 바닥 암반 조준 (강철 곡괭이)\n" +
+            Debug.Log($"[검증] 맵 최하단 바닥 암반 조준 (드릴)\n" +
                       $"        조준 블록 {bootstrap.Miner.TargetType}, 사유={bootstrap.Miner.Blocker}\n" +
                       $"        표시=\"{bootstrap.Hud.BlockerText}\"");
 
-            Assert.AreEqual(BlockType.BedrockFloor, bootstrap.Miner.TargetType);
+            Assert.AreEqual(BlockType.BedrockBottom, bootstrap.Miner.TargetType);
             Assert.AreEqual(MiningBlocker.Unbreakable, bootstrap.Miner.Blocker);
             Assert.AreEqual("더 깊이 팔 수 없다", bootstrap.Hud.BlockerText);
+        }
+
+        [UnityTest]
+        public IEnumerator 옛_바닥_암반을_강철_곡괭이로_조준하면_드릴_필요라고_알려준다()
+        {
+            // 2e-1: 옛 바닥 암반(BedrockC, 깊이 38~39)은 더 이상 "파괴 불가"가 아니라 "드릴 필요" 다 —
+            // TierTooLow 로 갈리는 일반 암반 관문(A/B)과 같은 경로를 탄다.
+            var world = bootstrap.World;
+
+            int fy = WorldSettings.YOfDepth(WorldSettings.BedrockCDepth);
+            var gate = new Vector3Int(30, fy, 30);
+            for (int dz = 1; dz <= 3; dz++)
+                world.SetBlock(gate.x, fy, gate.z - dz, BlockType.Air);
+            world.FlushDirtyChunks();
+
+            bootstrap.Pickaxes.Restore(
+                new[] { PickaxeTier.Wood, PickaxeTier.Iron, PickaxeTier.Steel }, PickaxeTier.Steel);
+            yield return Aim(gate);
+
+            Debug.Log($"[검증] 옛 바닥 암반 조준 (강철 곡괭이)\n" +
+                      $"        조준 블록 {bootstrap.Miner.TargetType}, 사유={bootstrap.Miner.Blocker}\n" +
+                      $"        표시=\"{bootstrap.Hud.BlockerText}\"");
+
+            Assert.AreEqual(BlockType.BedrockC, bootstrap.Miner.TargetType);
+            Assert.AreEqual(MiningBlocker.TierTooLow, bootstrap.Miner.Blocker);
+            Assert.AreEqual("드릴 필요", bootstrap.Hud.BlockerText);
         }
 
         [UnityTest]

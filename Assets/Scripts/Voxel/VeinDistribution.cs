@@ -50,7 +50,8 @@ namespace ProjectMine.Voxel
 
         /// <summary>광맥 블록인가.</summary>
         public static bool IsVein(BlockType type) =>
-            type == BlockType.CopperVein || type == BlockType.IronVein || type == BlockType.GoldVein;
+            type == BlockType.CopperVein || type == BlockType.IronVein || type == BlockType.GoldVein
+            || type == BlockType.DiamondVein || type == BlockType.EmeraldVein;
 
         /// <summary>광맥에서 나오는 아이템에 대응하는 광석 블록 종류.</summary>
         public static BlockType OreOf(BlockType vein)
@@ -60,6 +61,8 @@ namespace ProjectMine.Voxel
                 case BlockType.CopperVein: return BlockType.CopperOre;
                 case BlockType.IronVein: return BlockType.IronOre;
                 case BlockType.GoldVein: return BlockType.GoldOre;
+                case BlockType.DiamondVein: return BlockType.DiamondOre;
+                case BlockType.EmeraldVein: return BlockType.EmeraldOre;
                 default: return BlockType.Air;
             }
         }
@@ -168,6 +171,8 @@ namespace ProjectMine.Voxel
                 case BlockType.CopperOre: return BlockType.CopperVein;
                 case BlockType.IronOre: return BlockType.IronVein;
                 case BlockType.GoldOre: return BlockType.GoldVein;
+                case BlockType.DiamondOre: return BlockType.DiamondVein;
+                case BlockType.EmeraldOre: return BlockType.EmeraldVein;
                 default: return BlockType.Air;
             }
         }

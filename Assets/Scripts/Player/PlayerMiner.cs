@@ -10,8 +10,8 @@ namespace ProjectMine.Player
     public enum MiningBlocker
     {
         None = 0,
-        TierTooLow,      // 곡괭이 티어가 모자람 (암반층)
-        Unbreakable,     // 1단계에서는 어떤 곡괭이로도 불가 (바닥 암반)
+        TierTooLow,      // 곡괭이 티어가 모자람 (암반층 A/B, 2e-1부터는 옛 바닥 암반도 — 드릴 필요)
+        Unbreakable,     // 어떤 곡괭이로도(드릴 포함) 불가 — 맵 최하단 바닥 암반, 광맥
         InventoryFull,   // 드랍을 받을 자리가 없음
         NoPickaxe,       // 곡괭이가 없다 (상점에서 사야 한다)
     }
@@ -59,6 +59,9 @@ namespace ProjectMine.Player
     /// 인벤에 자리가 없으면 그 블록은 아예 파이지 않는다 (SPEC 5장 "인벤 꽉 차면 더 못 캠").
     ///
     /// 조준(레이캐스트)은 좌클릭 여부와 무관하게 매 프레임 돈다.
+    ///
+    /// 2e-1: 드릴을 들면 조준 블록과 세로 이웃 한 칸을 함께 판다(<see cref="SecondaryDrillCell"/>).
+    /// 조준 블록이 이 채굴의 유일한 판정 기준이다 — 이웃은 독립적으로 파괴 가능할 때만 "덤"으로 딸려 온다.
     /// </summary>
     public class PlayerMiner : MonoBehaviour
     {
@@ -144,6 +147,43 @@ namespace ProjectMine.Player
         /// <summary>파괴 진행률 0~1.</summary>
         public float Progress01 { get; private set; }
 
+        /// <summary>
+        /// 드릴(2e-1)이 조준 블록과 함께 팔 세로 이웃 칸이 있는가. 그 칸이 **독립적으로** 파괴 가능할 때만 참이다 —
+        /// 조준 블록이 관문 하나를 열어도 이웃이 더 단단한(예: 맵 최하단) 블록이면 이웃은 안 판다.
+        /// </summary>
+        public bool HasSecondaryTarget { get; private set; }
+        public Vector3Int SecondaryBlock { get; private set; }
+
+        /// <summary>
+        /// 드릴이 조준 블록과 함께 팔 세로 이웃 칸을 고른다.
+        ///
+        /// 옆면(벽)을 조준했으면 플레이어 몸 쪽으로 짝을 고른다 — 눈높이(1.56m)는 2칸 통로의 위쪽 칸에
+        /// 있으므로 수평으로 정면을 보면 보통 "머리 쪽" 칸을 맞힌다. 그때 발 쪽(한 칸 아래)을 같이 파야
+        /// 실제로 서서 지나갈 통로(2m)가 생긴다. 반대로 이미 발밑 높이의 벽을 조준했다면(웅크리거나
+        /// 아래를 보고 파다가) 위쪽을 같이 파야 통로가 완성된다. 그래서 "조준 블록이 지금 서 있는 발
+        /// 높이보다 위인가"로 가른다 — 항상 위/항상 아래로 고정하면 조준 각도에 따라 바닥만 파지는
+        /// 구덩이가 생길 수 있다(SPEC 17장 "서서 지나갈 통로가 생기는 방향").
+        ///
+        /// 바닥이나 천장을 조준했으면(수직 갱도를 파는 중) 그냥 조준 방향으로 한 칸 더 판다 —
+        /// 세로 갱도를 내려가거나 올라갈 때 자연스럽다.
+        ///
+        /// 하이라이트와 실제 파괴(Break)가 이 함수 하나만 공유한다 — 보이는 것과 실제로 파이는 것이
+        /// 어긋날 수 없다(고스트 판정과 같은 원칙, SPEC 13장).
+        /// </summary>
+        public static Vector3Int SecondaryDrillCell(Vector3Int target, Vector3Int normal, int footBlockY)
+        {
+            if (normal.y == 0)
+                return target.y > footBlockY ? target + Vector3Int.down : target + Vector3Int.up;
+            return target - normal;
+        }
+
+        /// <summary>
+        /// 플레이어 발이 지금 있는 블록 y. cam 은 항상 플레이어 트랜스폼(발이 원점)의 자식이라
+        /// (FirstPersonController.ApplyHeight) world position 에서 local 오프셋을 빼면 발 y 가 나온다 —
+        /// 별도 참조 배선 없이 카메라 하나로 계산된다.
+        /// </summary>
+        int FootBlockY => Mathf.FloorToInt(cam.transform.position.y - cam.transform.localPosition.y);
+
         void Update()
         {
             if (debugTierHotkeys) HandleTierHotkeys();
@@ -193,6 +233,17 @@ namespace ProjectMine.Player
 
             int depth = WorldSettings.DepthOf(targetBlock.y);
             float breakTime = BlockDatabase.BreakTime(hit.Type, pickaxeTier, depth);
+
+            // 드릴 두 칸째: 더 단단한 쪽이 전체 시간을 정한다. 조준 블록 시간만 쓰면 쉬운 블록에
+            // 묻어가는 단단한 이웃(예: 관문)이 공짜로 뚫리는 셈이 된다.
+            if (HasSecondaryTarget)
+            {
+                int secondaryDepth = WorldSettings.DepthOf(SecondaryBlock.y);
+                BlockType secondaryType = world.GetBlock(SecondaryBlock);
+                float secondaryBreakTime = BlockDatabase.BreakTime(secondaryType, pickaxeTier, secondaryDepth);
+                breakTime = Mathf.Max(breakTime, secondaryBreakTime);
+            }
+
             progress += deltaTime;
             Progress01 = Mathf.Clamp01(progress / breakTime);
 
@@ -205,6 +256,11 @@ namespace ProjectMine.Player
             TargetDrop = ItemDatabase.DropOf(type);
             // SPEC 3장: 광석 한 블록당 아이템 1개. 개수가 고정이라 파기 전에 필요한 자리를 정확히 안다.
             TargetDropCount = TargetDrop == ItemType.None ? 0 : OreDistribution.DropPerOreBlock;
+
+            HasSecondaryTarget = false;
+            SecondaryBlock = default;
+            ItemType secondaryDrop = ItemType.None;
+            int secondaryDropCount = 0;
 
             if (!hasPickaxe)
             {
@@ -222,14 +278,41 @@ namespace ProjectMine.Player
                 return;
             }
 
-            // 드랍이 있는 블록은 그 개수만큼 자리가 있어야 캘 수 있다.
-            // 캐고 나서 넘쳐 사라지는 일이 없게 파기 전에 판정한다.
-            if (TargetDrop != ItemType.None && Inventory != null &&
-                !Inventory.CanAccept(TargetDrop, TargetDropCount))
+            // 드릴(2e-1): 조준 블록과 함께 세로 이웃 한 칸을 판다 — 그 칸이 독립적으로 파괴 가능할 때만.
+            // 조준 블록 하나가 이미 관문을 열었다고 옆 칸(예: 맵 최하단)까지 억지로 파이면 안 된다.
+            if (pickaxeTier == PickaxeTier.Drill)
             {
-                TargetBreakable = false;
-                Blocker = MiningBlocker.InventoryFull;
-                return;
+                Vector3Int secondary = SecondaryDrillCell(block, TargetNormal, FootBlockY);
+                BlockType secondaryType = world.GetBlock(secondary);
+                if (BlockDatabase.CanBreak(secondaryType, pickaxeTier))
+                {
+                    HasSecondaryTarget = true;
+                    SecondaryBlock = secondary;
+                    secondaryDrop = ItemDatabase.DropOf(secondaryType);
+                    secondaryDropCount = secondaryDrop == ItemType.None ? 0 : OreDistribution.DropPerOreBlock;
+                }
+            }
+
+            // 드랍이 있는 블록은 그 개수만큼 자리가 있어야 캘 수 있다. 두 칸이 다 광석이면 **둘 다** 한꺼번에
+            // 들어갈 자리가 있어야 한다 — 각각 따로 물으면 빈 칸 하나를 두 종류가 같이 세는 거짓 양성이 난다
+            // (Inventory.CanAcceptAll 의 존재 이유와 같다). 캐고 나서 넘쳐 사라지는 일이 없게 파기 전에 판정한다.
+            if (Inventory != null && (TargetDrop != ItemType.None || secondaryDrop != ItemType.None))
+            {
+                bool fits = secondaryDrop != ItemType.None
+                    ? Inventory.CanAcceptAll(new[]
+                        {
+                            new Inventory.Slot { Type = TargetDrop, Count = TargetDropCount },
+                            new Inventory.Slot { Type = secondaryDrop, Count = secondaryDropCount },
+                        })
+                    : Inventory.CanAccept(TargetDrop, TargetDropCount);
+
+                if (!fits)
+                {
+                    TargetBreakable = false;
+                    Blocker = MiningBlocker.InventoryFull;
+                    HasSecondaryTarget = false;   // 안 파이니 하이라이트도 두 번째 칸을 보이면 안 된다
+                    return;
+                }
             }
 
             TargetBreakable = true;
@@ -243,6 +326,20 @@ namespace ProjectMine.Player
                 Inventory.Add(TargetDrop, TargetDropCount);
 
             world.SetBlock(targetBlock, BlockType.Air);
+
+            if (HasSecondaryTarget)
+            {
+                // 프레임 사이 상태가 바뀌었을 수 있으니(예: 다른 경로로 이미 파임) 파괴 직전에 다시 확인한다.
+                BlockType secondaryType = world.GetBlock(SecondaryBlock);
+                if (BlockDatabase.CanBreak(secondaryType, pickaxeTier))
+                {
+                    ItemType secondaryDrop = ItemDatabase.DropOf(secondaryType);
+                    if (secondaryDrop != ItemType.None && Inventory != null)
+                        Inventory.Add(secondaryDrop, OreDistribution.DropPerOreBlock);
+                    world.SetBlock(SecondaryBlock, BlockType.Air);
+                }
+            }
+
             ClearTarget();
         }
 
@@ -258,6 +355,8 @@ namespace ProjectMine.Player
             Blocker = MiningBlocker.None;
             TargetDrop = ItemType.None;
             TargetDropCount = 0;
+            HasSecondaryTarget = false;
+            SecondaryBlock = default;
         }
 
         void HandleTierHotkeys()

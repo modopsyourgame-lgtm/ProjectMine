@@ -34,7 +34,7 @@ namespace ProjectMine.Tests
         {
             int expectedX = 64 / 16;   // 4
             int expectedZ = 64 / 16;   // 4
-            int expectedY = 3;         // 깊이 40 / 16 = 2.5 -> 3 (마지막 청크는 8줄만 사용)
+            int expectedY = 4;         // 깊이 64 / 16 = 4 (2e-1부터 나머지 없이 정확히 나뉜다)
             int expected = expectedX * expectedY * expectedZ;
 
             Debug.Log($"[검증] 청크 그리드 = {WorldSettings.ChunksX} x {WorldSettings.ChunksY} x {WorldSettings.ChunksZ}");
@@ -47,9 +47,9 @@ namespace ProjectMine.Tests
         }
 
         [Test]
-        public void 고체_블록_총량이_64x64x40_이다()
+        public void 고체_블록_총량이_64x64x64_이다()
         {
-            int expected = 64 * 64 * 40;
+            int expected = 64 * 64 * 64;
             Debug.Log($"[검증] 예상 고체 블록 = {expected:N0}, 실제 = {world.CountSolid():N0}");
             Assert.AreEqual(expected, world.CountSolid());
         }
@@ -62,7 +62,7 @@ namespace ProjectMine.Tests
             Assert.AreEqual(BlockType.Air, world.GetBlock(0, -1, -1), "z = -1");
             Assert.AreEqual(BlockType.Air, world.GetBlock(0, -1, 64), "z = 64");
             Assert.AreEqual(BlockType.Air, world.GetBlock(0, 0, 0), "y = 0 (깊이 0 블록의 윗면 위)");
-            Assert.AreEqual(BlockType.Air, world.GetBlock(0, -41, 0), "깊이 40 아래");
+            Assert.AreEqual(BlockType.Air, world.GetBlock(0, -65, 0), "깊이 64 아래");
         }
 
         [Test]
@@ -89,6 +89,7 @@ namespace ProjectMine.Tests
 
         [TestCase(BlockType.BedrockA, 10, "암반층 A")]
         [TestCase(BlockType.BedrockB, 25, "암반층 B")]
+        [TestCase(BlockType.BedrockC, 38, "옛 바닥 암반(드릴 관문)")]
         public void 암반층이_정확한_깊이에_1에서2블록_두께로_생성된다(BlockType type, int expectedDepth, string label)
         {
             var strata = WorldDiagnostics.ScanStrata(world);
@@ -113,28 +114,42 @@ namespace ProjectMine.Tests
         }
 
         [Test]
-        public void 바닥_암반이_깊이_40m_평면에서_끝난다()
+        public void 진짜_바닥_암반이_맵_최하단에서_끝난다()
         {
+            // 2e-1: "파괴 불가" 바닥은 이제 BedrockBottom 이다(옛 BedrockC 는 드릴로 뚫린다).
             var strata = WorldDiagnostics.ScanStrata(world);
-            var floor = strata.Find(s => s.Type == BlockType.BedrockFloor);
+            var floor = strata.Find(s => s.Type == BlockType.BedrockBottom);
 
-            Debug.Log($"[검증] 바닥 암반: 깊이 {floor.MinDepth}~{floor.MaxDepth} " +
+            Debug.Log($"[검증] 맵 최하단 바닥 암반: 깊이 {floor.MinDepth}~{floor.MaxDepth} " +
                       $"(두께 {floor.Thickness}블록, 블록 y좌표 {floor.TopY} ~ {floor.BottomY}, " +
                       $"아랫면 = 깊이 {floor.MaxDepth + 1}m 평면)");
 
             Assert.AreEqual(WorldSettings.Depth - 1, floor.MaxDepth, "바닥 암반이 맵 최하단이 아니다");
-            Assert.AreEqual(40, floor.MaxDepth + 1, "바닥 암반 아랫면이 깊이 40m 가 아니다");
+            Assert.AreEqual(WorldSettings.Depth, floor.MaxDepth + 1, "바닥 암반 아랫면이 맵 깊이와 다르다");
             Assert.GreaterOrEqual(floor.Thickness, 1);
             Assert.LessOrEqual(floor.Thickness, 2);
 
-            bool uniform = WorldDiagnostics.VerifyLayerUniform(world, floor.MinDepth, BlockType.BedrockFloor, out var mismatch);
+            bool uniform = WorldDiagnostics.VerifyLayerUniform(world, floor.MinDepth, BlockType.BedrockBottom, out var mismatch);
             Assert.IsTrue(uniform, $"바닥 암반이 {mismatch} 에서 끊겨 있다");
+        }
+
+        [Test]
+        public void 옛_바닥_암반_드릴_관문은_깊이가_Depth_확장과_무관하게_38_39에_고정이다()
+        {
+            // 이게 이 테스트의 핵심이다 — WorldSettings.BedrockCDepth 는 Depth 에서 역산되지 않는 절대값이라,
+            // 맵이 아무리 깊어져도(2e-1: 40→64) 이 관문 위치는 안 움직인다.
+            Assert.AreEqual(38, WorldSettings.BedrockCDepth);
+            var strata = WorldDiagnostics.ScanStrata(world);
+            var gate = strata.Find(s => s.Type == BlockType.BedrockC);
+            Assert.AreEqual(38, gate.MinDepth);
+            Assert.AreEqual(39, gate.MaxDepth);
         }
 
         [Test]
         public void 암반층_사이_지층이_SPEC_표와_같다()
         {
-            // SPEC 3장 표: 0~10 흙/약한 돌, 10~25 단단한 돌, 25~40 심층암
+            // SPEC 3장 표: 0~10 흙/약한 돌, 10~25 단단한 돌, 25~40 심층암 (옛 0~39, 그대로다)
+            // SPEC 17장(2e-1) 표: 40~51 심연 규암, 51~62 심연암, 62~64 맵 최하단
             // 광석이 모암을 대체할 수 있으므로 "모암이거나 광석" 을 확인한다.
             AssertStratum(BlockType.Dirt, 0);
             AssertStratum(BlockType.WeakStone, 9);
@@ -144,8 +159,14 @@ namespace ProjectMine.Tests
             AssertStratum(BlockType.BedrockB, 25);
             AssertStratum(BlockType.DeepStone, 27);
             AssertStratum(BlockType.DeepStone, 37);
-            AssertStratum(BlockType.BedrockFloor, 38);
-            AssertStratum(BlockType.BedrockFloor, 39);
+            AssertStratum(BlockType.BedrockC, 38);
+            AssertStratum(BlockType.BedrockC, 39);
+            AssertStratum(BlockType.Quartzite, 40);
+            AssertStratum(BlockType.Quartzite, 50);
+            AssertStratum(BlockType.AbyssalStone, 51);
+            AssertStratum(BlockType.AbyssalStone, 61);
+            AssertStratum(BlockType.BedrockBottom, 62);
+            AssertStratum(BlockType.BedrockBottom, 63);
         }
 
         void AssertStratum(BlockType expected, int depth)
@@ -166,7 +187,7 @@ namespace ProjectMine.Tests
             Assert.AreEqual(new Vector3Int(0, -1, 0), VoxelWorld.ToChunkCoord(0, -1, 0));
             Assert.AreEqual(new Vector3Int(0, -1, 0), VoxelWorld.ToChunkCoord(15, -16, 15));
             Assert.AreEqual(new Vector3Int(0, -2, 0), VoxelWorld.ToChunkCoord(0, -17, 0));
-            Assert.AreEqual(new Vector3Int(3, -3, 3), VoxelWorld.ToChunkCoord(63, -40, 63));
+            Assert.AreEqual(new Vector3Int(3, -4, 3), VoxelWorld.ToChunkCoord(63, -64, 63));
             Assert.AreEqual(15, WorldSettings.Mod(-1, 16));
             Assert.AreEqual(0, WorldSettings.Mod(-16, 16));
         }

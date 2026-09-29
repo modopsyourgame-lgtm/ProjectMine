@@ -54,6 +54,7 @@ namespace ProjectMine.UI
         public static readonly ItemType[] AllItems =
         {
             ItemType.CopperOre, ItemType.IronOre, ItemType.GoldOre, ItemType.GoldDust,
+            ItemType.DiamondOre, ItemType.EmeraldOre,
         };
 
         Inventory player;

@@ -135,15 +135,23 @@ namespace ProjectMine.Tests
             Debug.Log($"[검증] 수직 갱도(3x3 기둥, 지표→바닥) {samples}회 표본 조우율 — 광맥 {VeinDistribution.VeinSize}x{VeinDistribution.VeinSize}x{VeinDistribution.VeinSize}, 셀 확률 {VeinDistribution.CellChance:0.00}" + System.Environment.NewLine +
                       $"        1개 이상 만남 {metAtLeastOne}/{samples} ({metAtLeastOne * 100f / samples:0.0}%)" + System.Environment.NewLine +
                       $"        2개 이상 만남 {metTwoOrMore}/{samples} ({metTwoOrMore * 100f / samples:0.0}%)" + System.Environment.NewLine +
-                      $"        평균 {average:0.00}개 (2x2x2 / 0.55 시절 1.57개와 같은 수준을 겨냥했다)" + System.Environment.NewLine +
+                      $"        평균 {average:0.00}개 (2e-1: 깊이 64 전체 갱도 — 2x2x2/0.55 시절 1.57개는 깊이 40 갱도 기준이다)" + System.Environment.NewLine +
                       $"        갱도가 한 층에서 완전히 막힘 {plugged}/{samples} ({plugged * 100f / samples:0.0}%) — 2x2x2 는 3x3 단면을 못 막았다" + System.Environment.NewLine +
                       "        (갱도 하나만 판 하한값이다. 옆으로 파면 더 만난다)");
 
             Assert.Greater(metAtLeastOne * 100f / samples, 50f,
                 "수직 갱도 절반에서도 광맥을 못 만난다. 빈도가 너무 낮다");
-            Assert.That(average, Is.InRange(1.2f, 2.0f),
-                "갱도당 평균 조우가 2x2x2 시절(1.57)에서 크게 벗어났다 — CellChance 를 다시 잡아라");
-            Assert.Less(plugged * 100f / samples, 10f, "갱도가 완전히 막히는 비율이 10% 를 넘는다");
+            // 2e-1: 갱도 깊이가 40 -> 64 로 60% 늘었다(CellChance·셀 크기는 그대로다 — 깊이당 밀도는 안 바뀌었다).
+            // 옛 범위(1.2~2.0, 기준 1.57 대비 0.76x~1.27x)를 새 기대값(1.57 x 64/40 = 2.51)에 같은 비율로
+            // 적용하면 1.9~3.2 다. 실측(2.61)은 이 범위 안이다 — 광석 확률·CellChance 를 하나도 안 건드렸으니
+            // 당연한 결과이지, 새로 조정한 값이 아니다.
+            Assert.That(average, Is.InRange(1.9f, 3.2f),
+                "갱도당 평균 조우가 깊이 64 기준 기대값(2.51 부근)에서 크게 벗어났다 — CellChance 를 다시 잡아라");
+            // 2e-1: "적어도 한 층은 막힘" 확률도 갱도가 길어진 만큼 오른다(층마다 독립이면 1-(1-p)^N 이라
+            // N=40->64 로는 선형보다 조금 더 오른다). 실측 10.9% 가 그 결과다 — 옛 10% 문턱을 층 수 비율로
+            // 넉넉히 올린다(15%). 옛 문턱(10%)을 그대로 두면 "막힘"의 정의가 바뀐 게 아니라 갱도가 길어진
+            // 것뿐인데도 실패하는 거짓 경보가 된다.
+            Assert.Less(plugged * 100f / samples, 15f, "갱도가 완전히 막히는 비율이 15% 를 넘는다");
         }
 
         [Test]

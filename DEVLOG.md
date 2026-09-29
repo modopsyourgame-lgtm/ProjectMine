@@ -5,7 +5,197 @@
 
 ---
 
-## 2026-09-30 — 철거 모드: 대상 없는 곳 좌클릭이 더 이상 굴착으로 안 넘어간다
+## 2026-09-30 — 2e-1: 드릴 / 광산 깊이 확장(40→64) / 다이아몬드·에메랄드
+
+**범위:** 광산 깊이를 40에서 64로 늘렸다. 옛 바닥 암반(깊이 38~39)은 파괴 불가에서 **드릴 전용
+관문**으로 바뀌고, 그 아래로 새 지층 24개 층(심연 규암 / 심연암 / 맵 최하단 바닥 암반)과 다이아몬드·
+에메랄드가 새로 생겼다. 드릴은 곡괭이 다음 채굴 도구로, 한 번에 세로 2칸을 판다. 드릴 자동차·ATV·
+트럭·광산 입구 확장(2e-3 예정)과 금고·컨테이너(2e-2 예정)는 범위 밖이다. 설계는 SPEC.md 17장에
+반영했다.
+
+### 1. 만든 것
+
+| 파일 | 역할 |
+|---|---|
+| `Assets/Scripts/Voxel/WorldSettings.cs` | `Depth` 40→64. 옛 바닥 암반 위치를 `Depth`에서 역산하던 것(`FloorDepth = Depth - FloorThickness`)을 절대 상수 `BedrockCDepth = 38`로 바꾸고, `QuartziteDepth/Thickness`, `AbyssalStoneDepth/Thickness`, `BedrockBottomDepth`(여전히 `Depth`에서 역산 — 그게 맞는 자리라서)를 추가. `BlockAtDepth`에 새 지층 4단계 추가 (수정) |
+| `Assets/Scripts/Voxel/BlockType.cs` | `BedrockFloor`를 `BedrockC`로 개명(같은 서수 7 — 세이브 호환 유지, 이름만 바뀌어 기존 참조 전부가 컴파일 에러로 드러나게 만들었다). `DiamondOre/EmeraldOre/DiamondVein/EmeraldVein/Quartzite/AbyssalStone/BedrockBottom` 신규 (수정) |
+| `Assets/Scripts/Voxel/BlockDatabase.cs` | `BedrockC` 경도를 무한→10(드릴 1.25초), `RequiredTier`를 Unbreakable→Drill로. `BedrockBottom`이 새 Unbreakable을 맡는다. 신규 지층·광석·광맥 경도/색 추가 (수정) |
+| `Assets/Scripts/Voxel/OreDistribution.cs` | `Band`에 `RampEndDepth` 필드 추가(밴드마다 다른 값) — 구리/철/금은 고정 39, 다이아몬드/에메랄드는 61. 다이아몬드·에메랄드 밴드(깊이 40+) 추가. `CanHostOre`에 새 지층 2개 추가 (수정) |
+| `Assets/Scripts/Voxel/VeinDistribution.cs` | `IsVein/OreOf/VeinOf`에 다이아몬드·에메랄드 추가 (수정) |
+| `Assets/Scripts/Voxel/PickaxeTier.cs` | `Drill = 3` 추가, 속도 8.0× (수정) |
+| `Assets/Scripts/Player/PlayerMiner.cs` | `SecondaryDrillCell`(정적 함수, 하이라이트와 공유) — 세로 2칸 중 어느 쪽을 같이 팔지 판정. `HasSecondaryTarget/SecondaryBlock`, `FootBlockY`(카메라 로컬 오프셋에서 역산). `EvaluateTarget`에 드릴 분기(독립 파괴 가능성 확인, `Inventory.CanAcceptAll`로 두 칸 동시 판정), `Tick`에 `max(주 breakTime, 부 breakTime)`, `Break`에 두 번째 칸 파괴 추가 (수정) |
+| `Assets/Scripts/Player/BlockHighlight.cs` | 두 번째 칸용 메쉬필터·렌더러 추가 — 주 하이라이트와 메쉬·머티리얼을 공유(항상 같은 색이라 따로 만들 이유가 없다). `SetSecondary/HideSecondary` (수정) |
+| `Assets/Scripts/Items/ItemType.cs` | `DiamondOre=5, EmeraldOre=6`(기존 광석 1~4 뒤 빈 자리), `Drill=13`(곡괭이 10번대 다음 빈 자리). `Ores[]`에 둘 추가(상점 판매·상자/수레 일괄이동이 자동으로 따라온다), `RelativeValue`(다이아 20/에메 16), `BlockOf/DropOf/ItemOf(PickaxeTier)/TryGetPickaxe/IsPickaxe` 확장 (수정) |
+| `Assets/Scripts/Economy/PriceTable.cs` | `PickaxePrice(Drill)=20,000`, `DisplayName(Drill)="드릴"` (수정) |
+| `Assets/Scripts/Economy/ShopCatalog.cs` | 드릴 상점 항목 추가 (수정) |
+| `Assets/Scripts/UI/ShopView.cs`, `StorageView.cs`, `PrecisionConveyorView.cs` | 판매 목록/보관함 행/정밀 컨베이어 필터에 다이아몬드·에메랄드 추가, 패널 높이 조정(ShopView 1060→1150, PrecisionConveyorView 760→856. StorageView는 행 수 기반 자동 계산이라 수정 불필요) (수정) |
+| `Assets/Scripts/World/ConveyorRenderer.cs` | 벨트 위 다이아몬드·에메랄드 아이템 머티리얼 등록 (수정) |
+| `Assets/Scripts/Voxel/WorldDiagnostics.cs` | `OreCount`에 `Diamond/Emerald` 필드 + `For(BlockType)` 헬퍼 추가(광종별 실측치를 안전하게 찾는다 — 아래 "직접 확인한 것"의 버그 참고) (수정) |
+| `Assets/Scripts/Save/SaveData.cs` | `SaveFormat.CurrentVersion` 10→**11** (수정, 필드 구조 자체는 안 늘었다) |
+| `Assets/Scripts/Editor/MineValidation.cs` | `CaptureDeepStrataAndDrill` 신규 — 새 지층(56~58), 다이아몬드·에메랄드 색(59), 드릴 2칸 하이라이트(60) 스크린샷 (수정) |
+| `Assets/Tests/EditMode/DepthPreservationTests.cs` | 신규. 깊이 0~39 전체를 고정 순서 FNV-1a 체크섬으로 실측해 하드고딩(1742972716u, 이 작업 시작 시점 HEAD에서 실제로 돌려 얻은 값) — "0~39는 그대로"를 텍스트가 아니라 숫자로 증명한다 |
+| `Assets/Tests/PlayMode/DrillTests.cs` | 신규 13개 테스트 — 세로 2칸 방향(발높이/머리높이/바닥 3가지), 맵 최하단 이웃 스킵, 두 칸 동시 드랍, 인벤 부족 시 전체 차단, `max()` 파괴시간, 하이라이트 두 번째 칸, 용광로 거부, 다이아몬드 광맥 추출기 설치 |
+| `Assets/Tests/EditMode/{WorldGenerationTests,MiningPerformanceTests,BreakTimeTests,BedrockTuningTests,OreDistributionTests,VeinTests,SaveTests}.cs` 외 `Assets/Tests/PlayMode/{BlockHighlightTests,BlockerNoticeTests,PlayerPhysicsTests,MachineTests,ShopCatalogTests,ExtractorRateDisplayTests,StorageButtonLabelTests}.cs` | `BedrockFloor`→`BedrockC` 개명에 따른 컴파일 오류 수정 + 의미가 실제로 바뀐 곳(옛 바닥 암반의 차단 사유가 Unbreakable→TierTooLow로 바뀜, 맵 경계·청크 수·체크섬류 숫자, 여섯 광종으로 행 수 증가) 재작성 (수정) |
+
+### 2. 설계 판단과 이유
+
+**옛 바닥 암반을 리네임해서 컴파일 에러로 참조 전부를 강제로 훑었다.** `BedrockFloor`를
+`BedrockC`로 이름만 바꾸면(서수는 그대로 7) 그 이름을 쓰던 모든 곳이 컴파일이 안 되므로, 하나씩
+"이 자리는 그대로 둬도 되는지, 의미가 바뀌었는지"를 판단해야 했다. 실제로 의미가 바뀐 자리 두
+곳을 이 과정에서 잡았다: `BedrockTuningTests`의 `RequiredTier(BedrockFloor) == Unbreakable` 단언과,
+"바닥 암반을 조준하면 더 깊이 팔 수 없다" PlayMode 테스트 — 둘 다 그냥 이름만 바꿨으면 **틀린
+채로 통과**했을 assertion이다(BedrockC의 RequiredTier는 이제 Drill이지 Unbreakable이 아니다).
+
+**옛 바닥 암반 위치를 절대 상수로 뗐다.** `FloorDepth => Depth - FloorThickness`는 "바닥 암반 =
+맵 최하단"이라는 1단계 시절의 전제에 기대고 있었다. Depth를 64로만 올리면 이 식이 조용히 62를
+반환해 버려 옛 바닥 암반이 통째로 증발하고 그 자리에 새 지층이 들어선다 — 요청("0~39는 그대로")과
+정반대다. `BedrockCDepth = 38`을 고정 상수로 떼어 이 문제를 근본적으로 없앴다.
+
+**광석 확률 램프 끝을 밴드마다 분리했다.** 같은 이유로, 전역 `RampEndDepth = Depth - 1` 하나를
+모든 광종이 공유하면 Depth가 바뀌는 순간 구리·철·금의 확률 곡선 자체가 흔들린다(39에서 끝나던
+램프가 63에서 끝나 버려 깊이 39 근처 확률이 낮아진다). `Band`에 `RampEndDepth` 필드를 추가해
+구리·철·금은 `BedrockCDepth`에서 역산한 고정 39를, 다이아몬드·에메랄드는 새 구간 끝(61)을 쓰게
+갈랐다. 이 판단은 직접 한 게 아니라 **advisor 리뷰에서 지적받았다** — 처음엔 전역 상수 하나를
+그대로 재사용하려 했었다.
+
+**드릴의 세로 2칸 방향 — "항상 위" 또는 "항상 아래"가 아니라 발 높이 기준으로 가른다.**
+`FirstPersonController`를 실측하니 서 있는 캡슐 유효 높이가 1.74m, 눈높이는 발에서 1.56m다.
+2m(2칸) 통로를 기준으로 설계된 값들이다(주석에 "2칸 통로" 언급이 여러 곳). 수평으로 정면을
+보면 눈높이(1.56m)가 위쪽 칸에 있으므로 레벨 조준은 보통 "머리 쪽" 칸을 맞힌다 — 이때 발 쪽을
+같이 파야 실제로 지나갈 통로가 생긴다. 이 결론도 advisor 리뷰로 얻었다: 처음엔 "항상 아래로
+하나 더" 같은 고정 규칙을 생각했는데, 그러면 발 높이 벽을 조준했을 때(이미 서 있는 자리보다
+낮은 곳을 볼 때) 위쪽이 안 파여 통로가 안 열리는 경우가 생긴다는 지적을 받고 "지금 서 있는
+높이 기준으로 위/아래를 가른다"로 바꿨다. 바닥·천장을 본 경우(수직 갱도)는 조준 방향으로
+한 칸 더 파는 게 자연스러워 별도로 갈랐다.
+
+**두 번째 칸은 조준 블록에 종속된 "덤"이다.** 세로 2칸 모두 파괴 가능해야만 굴착이 시작되게
+할지, 조준 블록만 되면 그걸 기준으로 되는 만큼만 팔지를 판단해야 했다. "둘 다 되어야" 방식은
+맵 최하단 바로 위 층을 영영 못 파게 만든다(그 이웃이 항상 맵 최하단이므로) — 명백히 잘못된
+동작이다. 그래서 조준 블록이 파괴의 유일한 판정 기준이고, 두 번째 칸은 독립적으로 파괴 가능할
+때만 딸려 온다. 대신 **인벤 자리 판정만은 두 칸을 하나로 묶었다** — "두 블록 모두 광석이면
+둘 다 인벤으로 들어와야 한다"는 요청이 명시적이었고, 마침 2b 철거가 쓰던 `Inventory.CanAcceptAll`
+(설치물 + 내용물을 한꺼번에 "다 들어가거나 아예 안 하거나"로 판정하던 함수)이 정확히 이 모양이라
+그대로 재사용했다.
+
+**파괴 시간은 둘 중 더 오래 걸리는 쪽(max)이 정한다.** 조준 블록 시간만 쓰면, 쉬운 블록(예:
+약한 돌) 옆에 우연히 단단한 이웃(예: 드릴 관문)이 걸렸을 때 그 관문이 조준 블록 시간만큼만에
+공짜로 뚫려 버린다. `Assets/Tests/PlayMode/DrillTests.cs`의
+`더_단단한_쪽이_전체_파괴_시간을_정한다` 테스트가 이 규칙을 직접 확인한다 — 이것도 advisor가
+지적하기 전까지는 고려하지 못했던 지점이다.
+
+**하이라이트 두 번째 칸은 별도 머티리얼을 안 만든다.** 두 칸은 항상 같은 진행률·같은 색을
+겪으므로(같은 굴착 진행이 두 블록에 동시에 적용된다), `BlockHighlight`의 기존 머티리얼을
+두 번째 메쉬필터에도 그대로 공유시켰다 — 색을 한 번만 바꾸면 두 큐브가 같이 갱신된다. 새
+GameObject 하나(메쉬필터+렌더러)만 더 만들면 됐다.
+
+**다이아몬드·에메랄드 ID는 광석 자리(1~9)에 채웠다.** `ItemType`의 10단위 묶음 관례상 1~9가
+"원자재" 구간이고 그중 1~4(구리/철/금/사금)만 써 왔다 — 5·6이 비어 있었다. 90번대 같은 새 구간을
+여는 대신 그 빈 자리를 채웠다. 드릴은 곡괭이 구간(10~19)의 다음 빈 자리(13)에 넣었다 — 별도
+"도구" 카테고리를 새로 열 이유가 없었다.
+
+**다이아몬드·에메랄드 확률·가격은 임시값이다.** 금(350원)보다 확실히 비싸야 한다는 요구만
+지키고(다이아 700 / 에메 560), 최대 확률은 금(6.0%)보다 낮게 잡아 "더 희귀한 최상위 광물"
+자리를 줬다. 다이아몬드를 에메랄드보다 살짝 더 비싸고 희귀하게 둔 것은 순전히 편의적 선택이다
+— 밸런스는 2e 전체가 끝난 뒤 한 번에 잡는다는 원래 계획 그대로다.
+
+**용광로 거부는 코드를 안 늘려서 만들었다.** `FurnaceSpec.MetalOf`에 다이아몬드·에메랄드
+케이스를 **추가하지 않는 것**이 곧 구현이다 — 이미 "모르는 금속은 null, 호출부(`Furnace.
+TryAcceptOre`)는 null이면 조용히 거부"라는 경로가 2d-2에 있었다. 새 if문 하나 없이 요구사항이
+채워졌다.
+
+### 3. 성능
+
+배치모드 EditMode 테스트 로그로 전/후를 직접 비교했다(같은 테스트, 같은 프로토콜):
+
+```
+최초 월드 생성(청크 48→64개, 메쉬 포함)   41~47ms  →  68~78ms
+블록 1개 파괴(30회 평균)                  0.20ms   →  0.18ms
+100블록 파괴(밀집형)                      0.32ms   →  0.47ms
+100블록 파괴(청크 경계 걸침)              1.53ms   →  1.58ms
+```
+
+월드 생성은 청크 수(1.33배)·광종 2개 증가만큼 늘었지만 씬 로드 시 1회뿐이다. **굴착 프레임
+비용(SPEC 8장 검증 기준 1)은 사실상 그대로다** — 60fps 예산(16.67ms) 대비 각각 1.1% / 2.8% /
+9.5%로 전부 여유 있다. 세이브 크기는 깊이와 무관하다 — 델타 인코딩이 바뀐 칸만 기록하므로,
+안 판 세이브는 24바이트, 273칸을 파면 272바이트로 이전과 같다(실측, `SaveTests` 로그).
+
+### 4. 직접 확인한 것
+
+컴파일 에러 0 / 경고 0. **EditMode 106 + PlayMode 355 = 461개 전부 통과**(2e-1 시작 전 446개 +
+DepthPreservationTests 1 + DrillTests 13 + 기존 테스트 재작성 다수. 정확한 델타는 세지 않았다 —
+여러 테스트가 이름과 내용을 함께 바꿨다).
+
+작업 중 배치모드로 직접 돌려서 잡은 **진짜 버그** 5가지 (전부 코드나 테스트를 고쳐 다시 돌려서
+확인했다):
+
+1. **`OreDistributionTests`의 광종별 실측 매칭이 "구리도 철도 아니면 금"으로 되어 있었다.**
+   밴드가 3개(구리/철/금)일 때는 안 드러났는데, 다이아몬드·에메랄드 밴드를 추가하자마자 두
+   밴드의 실측치가 전부 금의 실측치로 잘못 매핑되어 "깊이 27의 DiamondOre: 의도 0% / 실측
+   1.074%"로 터졌다. `WorldDiagnostics.OreCount.For(BlockType)`를 추가해 광종별로 직접 찾게 고쳤다.
+2. **수직 갱도 광맥 조우율 테스트가 깊이 40 갱도 기준 범위(1.2~2.0개)를 그대로 쓰고 있었다.**
+   갱도가 64까지 길어지자 실측 2.61개로 범위를 벗어났다 — CellChance나 광맥 빈도를 안 건드렸으니
+   버그가 아니라 갱도가 60% 길어진 자연스러운 결과다. 범위를 같은 비율로 늘렸다(1.9~3.2, 기대값
+   2.51 부근) — "완전히 막히는 비율" 문턱도 같은 이유로 10%→15%.
+3. **내가 만든 드릴 테스트에서 "발 높이 벽" 시나리오를 `AimRig.Stand()`만 부르고 `LookAt()`을
+   안 불러 레벨 시선이 실제로는 한 칸 위를 맞혔다.** `AimRig.AimAtWall`이 항상 `Stand` 다음에
+   `LookAt`으로 정확한 지점을 다시 겨냥하는 이유를 처음엔 놓쳤다.
+4. **바닥 조준 테스트에서 2칸 뒤(`AimAtFloor`와 같은 거리)에 서도 옆면(법선 (0,0,-1))이 맞았다.**
+   눈높이(1.56m) 대비 수평 거리(2m)가 너무 얕은 각도라 옆면을 먼저 스쳤다 — 실측으로 확인했다.
+   수평 성분을 0으로 만들어(바로 위에서 똑바로 내려다보기) 고쳤다.
+5. **다이아몬드 광맥을 손으로 심는 테스트가 "이미 광맥이 있다"로 거부됐다.** 2e-1부터 심연
+   규암·심연암에도 자연 광맥이 생기므로, 시드가 고정된 테스트 좌표에 우연히 자연 광맥이 먼저
+   있었다 — 심기 전에 3×3×3을 평범한 지층(Quartzite)으로 밀어 겹침을 없앴다.
+
+스크린샷(배치모드, `Tools/run-tests-mirror.ps1 -Shots`)으로 직접 확인:
+- `56_deep_strata.png` — 심연 규암(짙은 남색)에서 심연암(짙은 보라)으로 이어지는 단면, 기존
+  7색과 안 겹친다
+- `57_bedrock_c_gate.png` / `58_bedrock_bottom.png` — 옛 바닥 암반(거의 검정)과 맵 최하단
+  (거의 순검정)이 육안으로 구별된다
+- `59_diamond_emerald_colors.png` — 다이아몬드(하늘색)·에메랄드(초록)가 배경·서로·금과 구별된다
+- `60_drill_two_cell_highlight.png` — 드릴 하이라이트가 세로 두 칸을 동시에, 같은 색으로 표시한다
+- `16_shop_ui.png` — 상점 패널(1150px로 확장)에 드릴(20,000원)·다이아몬드·에메랄드 판매 행이
+  전부 화면 안에 들어간다, 잘림 없음
+
+### 5. 조절 가능한 값
+
+- 드릴 속도(8.0×)·가격(20,000) — `Assets/Scripts/Voxel/PickaxeTier.cs`, `Economy/PriceTable.cs`
+- 새 지층 경도(규암 8 / 심연암 12)·색 — `Assets/Scripts/Voxel/BlockDatabase.cs`
+- 다이아몬드·에메랄드 등장 확률·상대 가치 — `Assets/Scripts/Voxel/OreDistribution.cs`(Bands),
+  `Items/ItemType.cs`(RelativeValue)
+- 새 지층 두께(현재 규암 11 / 심연암 11 / 맵 최하단 2) — `Assets/Scripts/Voxel/WorldSettings.cs`
+
+### 6. 안 만든 것
+
+- 드릴 자동차, ATV, 트럭, 광산 입구 확장 — 2e-3 예정
+- 금고, 컨테이너 — 2e-2 예정
+- 다이아몬드·에메랄드 가공(용광로 레시피 등) — 요청에 없음, 의도적으로 용광로가 거부하게 만들었다
+- 가격·밸런스 재조정 — 기존 항목은 손대지 않았다
+
+### 7. 실행 방법
+
+`Assets/Scenes/Mine.unity` 열고 Play. F7로 드릴까지 전 곡괭이 지급(또는 상점에서 20,000원에
+구매), 4번 키(디버그)나 핫바로 장착. 깊이 38 이하로 파 내려가면 옛 바닥 암반(거의 검정)이
+막는다 — 드릴이면 뚫린다. 계속 파면 심연 규암(남색)·심연암(보라)을 지나 깊이 62의 맵 최하단
+(순검정, 드릴로도 불가)에 닿는다. 깊이 40 아래에서 다이아몬드(하늘색)·에메랄드(초록)가 흩뿌려져
+있거나 광맥(어두운 톤)으로 뭉쳐 있다.
+
+### 8. 검증 재실행 명령
+
+```powershell
+.\Tools\run-tests-mirror.ps1 -Platform EditMode
+.\Tools\run-tests-mirror.ps1 -Platform PlayMode
+.\Tools\run-tests-mirror.ps1 -Platform PlayMode -Filter "DrillTests"
+.\Tools\run-tests-mirror.ps1 -Shots
+```
+
+### 9. 미해결 / 판단 필요
+
+- **ShopView 왼쪽 칸(판매 목록) 높이는 테스트로 안 잡힌다.** `ShopView.ContentHeight`는 오른쪽
+  칸(장비 구매 목록)만 센다 — 이건 2e-1이 만든 문제가 아니라 이미 있던 빈틈이다(왼쪽 칸에 항목이
+  추가된 건 이번이 처음이라 지금 드러났다). 이번엔 배치모드 스크린샷(`16_shop_ui.png`)으로 직접
+  눈으로 잘림이 없는지 확인했지만, 자동 테스트는 아니다. 왼쪽 칸이 또 늘어날 일이 생기면(다음
+  광종 추가 등) 같은 방식(눈으로 확인)을 반복하거나, 이 기회에 `ContentHeight`가 두 칸을 다
+  보게 고치는 걸 고려할 만하다 — 이번 범위에서는 건드리지 않았다.
 
 **범위:** 철거 모드에서 설치물이 아닌 땅(흙·돌·광석)을 좌클릭했을 때의 동작을 바꿨다. 예전엔
 그 클릭이 "굴착을 시작한 것"으로 취급돼 철거 모드를 끄고 다음 프레임부터 좌클릭 홀드가 그대로

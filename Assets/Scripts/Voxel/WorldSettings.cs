@@ -1,7 +1,7 @@
 namespace ProjectMine.Voxel
 {
     /// <summary>
-    /// SPEC 3장 "맵 크기 (프로토타입): 가로세로 64x64 블록, 깊이 40 블록" 을 그대로 상수화한다.
+    /// SPEC 3장 + 2e-1(17장) "맵 크기: 가로세로 64x64 블록, 깊이 64 블록" 을 그대로 상수화한다.
     ///
     /// 좌표계 규약
     ///  - 블록 좌표는 Unity 표준 Y-up 정수 좌표를 쓴다.
@@ -15,30 +15,53 @@ namespace ProjectMine.Voxel
 
         public const int SizeX = 64;
         public const int SizeZ = 64;
-        public const int Depth = 40;
 
-        /// <summary>가장 깊은 블록의 y (= -40). 유효 y 범위는 [MinY, MaxYExclusive).</summary>
+        /// <summary>
+        /// 2e-1: 40 -> 64. 옛 0~39 구간(지층·광석·광맥)은 손대지 않았다 — 아래(BedrockCDepth 부터)만 새로 늘렸다.
+        /// 이 값이 바뀌어도 0~39 배치가 그대로인지는 DepthPreservationTests 의 실측 체크섬이 증명한다.
+        /// </summary>
+        public const int Depth = 64;
+
+        /// <summary>가장 깊은 블록의 y (= -Depth). 유효 y 범위는 [MinY, MaxYExclusive).</summary>
         public const int MinY = -Depth;
         public const int MaxYExclusive = 0;
 
-        // --- 지층 경계 (SPEC 3장 암반층 표) ---
+        // --- 지층 경계: 깊이 0~39 (SPEC 3장 암반층 표, 1단계 그대로) ---
         // 암반층 두께는 SPEC의 "두께 1~2블록" 중 2블록을 채택했다.
         public const int DirtDepth = 4;             // 깊이 0~3   : 흙
         public const int BedrockADepth = 10;        // 깊이 10~11 : 암반층 A
         public const int BedrockAThickness = 2;
         public const int BedrockBDepth = 25;        // 깊이 25~26 : 암반층 B
         public const int BedrockBThickness = 2;
-        public const int FloorThickness = 2;        // 깊이 38~39 : 바닥 암반. 아랫면이 정확히 깊이 40m 평면.
-        public static int FloorDepth => Depth - FloorThickness;
+
+        /// <summary>
+        /// 옛 "바닥 암반"의 절대 위치(깊이 38~39) — **Depth 에서 역산하지 않는다.**
+        /// 1단계 시절엔 `Depth - FloorThickness` 로 계산해도 결과가 38 이었지만(당시 Depth=40),
+        /// 그 식은 "바닥 암반 = 맵 최하단"이라는 그때만 맞던 전제에 기대고 있었다. 2e-1 에서 그 전제가
+        /// 깨졌으므로(맨 아래는 이제 BedrockBottom) 위치를 고정값으로 못 박는다 — 이래야 Depth 를
+        /// 아무리 늘려도 0~39 구간이 흔들리지 않는다.
+        /// </summary>
+        public const int BedrockCDepth = 38;         // 깊이 38~39 : 옛 바닥 암반, 이제 드릴 전용 관문
+        public const int BedrockCThickness = 2;
+
+        // --- 지층 경계: 깊이 40~63 (2e-1 신규) ---
+        public const int QuartziteDepth = BedrockCDepth + BedrockCThickness;      // 40, 심연 규암 시작
+        public const int QuartziteThickness = 11;                                 // 깊이 40~50
+        public const int AbyssalStoneDepth = QuartziteDepth + QuartziteThickness; // 51, 심연암 시작
+        public const int AbyssalStoneThickness = 11;                              // 깊이 51~61
+        public const int BedrockBottomThickness = 2;                              // 깊이 62~63
+
+        /// <summary>맵 최하단 바닥 암반 시작 깊이. Depth 가 늘어나면 이 값도 같이 내려간다(항상 맨 아래 2블록).</summary>
+        public static int BedrockBottomDepth => Depth - BedrockBottomThickness;
 
         // --- 청크 그리드 ---
         public static int ChunksX => CeilDiv(SizeX, ChunkSize);   // 4
         public static int ChunksZ => CeilDiv(SizeZ, ChunkSize);   // 4
-        public static int ChunksY => CeilDiv(Depth, ChunkSize);   // 3 (40 / 16 = 2.5 -> 3)
-        public static int TotalChunks => ChunksX * ChunksY * ChunksZ; // 48
-        public static int TotalBlocks => SizeX * SizeZ * Depth;       // 163,840
+        public static int ChunksY => CeilDiv(Depth, ChunkSize);   // 4 (64 / 16 = 4, 나머지 없음)
+        public static int TotalChunks => ChunksX * ChunksY * ChunksZ; // 64
+        public static int TotalBlocks => SizeX * SizeZ * Depth;       // 262,144
 
-        /// <summary>가장 아래 청크 레이어의 청크 y 좌표 (= -3). 청크 y 는 -ChunksY .. -1 범위.</summary>
+        /// <summary>가장 아래 청크 레이어의 청크 y 좌표 (= -ChunksY). 청크 y 는 -ChunksY .. -1 범위.</summary>
         public static int MinChunkY => -ChunksY;
 
         public static int DepthOf(int y) => -1 - y;
@@ -60,8 +83,11 @@ namespace ProjectMine.Voxel
             if (depth < BedrockADepth + BedrockAThickness) return BlockType.BedrockA;
             if (depth < BedrockBDepth) return BlockType.HardStone;
             if (depth < BedrockBDepth + BedrockBThickness) return BlockType.BedrockB;
-            if (depth < FloorDepth) return BlockType.DeepStone;
-            return BlockType.BedrockFloor;
+            if (depth < BedrockCDepth) return BlockType.DeepStone;
+            if (depth < BedrockCDepth + BedrockCThickness) return BlockType.BedrockC;
+            if (depth < AbyssalStoneDepth) return BlockType.Quartzite;
+            if (depth < AbyssalStoneDepth + AbyssalStoneThickness) return BlockType.AbyssalStone;
+            return BlockType.BedrockBottom;
         }
 
         static int CeilDiv(int a, int b) => (a + b - 1) / b;

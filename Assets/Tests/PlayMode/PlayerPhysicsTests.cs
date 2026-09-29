@@ -107,7 +107,7 @@ namespace ProjectMine.Tests
         {
             // 맵 바닥까지 뚫린 수직 갱도를 만들고 그 위에 플레이어를 떨어뜨린다.
             int px = 10, pz = 10;
-            for (int d = 0; d < WorldSettings.Depth - WorldSettings.FloorThickness; d++)
+            for (int d = 0; d < WorldSettings.BedrockCDepth; d++)
             for (int dz = -1; dz <= 1; dz++)
             for (int dx = -1; dx <= 1; dx++)
                 bootstrap.World.SetBlock(px + dx, WorldSettings.YOfDepth(d), pz + dz, BlockType.Air);
@@ -120,8 +120,8 @@ namespace ProjectMine.Tests
             for (int i = 0; i < 180; i++) yield return null;
 
             float y = bootstrap.PlayerController.transform.position.y;
-            float expected = WorldSettings.YOfDepth(WorldSettings.FloorDepth) + 1f;  // 바닥 암반 윗면
-            Debug.Log($"[검증] 바닥 암반 착지 y = {y:0.000} (바닥 암반 윗면 = y {expected:0.0}, 깊이 {WorldSettings.FloorDepth})");
+            float expected = WorldSettings.YOfDepth(WorldSettings.BedrockCDepth) + 1f;  // 옛 바닥 암반(드릴 관문) 윗면
+            Debug.Log($"[검증] 바닥 암반 착지 y = {y:0.000} (바닥 암반 윗면 = y {expected:0.0}, 깊이 {WorldSettings.BedrockCDepth})");
 
             Assert.Greater(y, expected - 0.3f, "바닥 암반을 뚫고 떨어졌다");
             Assert.Less(y, expected + 0.3f, "바닥 암반까지 내려가지 못했다");

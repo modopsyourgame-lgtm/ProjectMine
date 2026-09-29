@@ -198,7 +198,7 @@ namespace ProjectMine.Game
             sb.AppendLine("  표기: <종류2자><상태1자>");
             sb.AppendLine("    상태  # = 고체 블록        . = 공기, 칸 안에 콜라이더 없음 (정상)");
             sb.AppendLine("          ! = 공기인데 칸 안에 콜라이더가 있음 (이상)");
-            sb.AppendLine("    종류  Ai=Air Di=Dirt We=WeakStone bA=BedrockA Ha=HardStone bB=BedrockB De=DeepStone bF=BedrockFloor");
+            sb.AppendLine("    종류  Ai=Air Di=Dirt We=WeakStone bA=BedrockA Ha=HardStone bB=BedrockB De=DeepStone bC=BedrockC Qz=Quartzite Ab=AbyssalStone bZ=BedrockBottom");
             sb.AppendLine("  격자는 위에서 내려다본 모양. 위쪽이 +Z, 오른쪽이 +X.");
             sb.AppendLine("  주의: 콜라이더는 '표면'만 있다. 꽉 찬 바위 내부에는 삼각형이 없는 게 정상이므로");
             sb.AppendLine("        고체 칸에 콜라이더가 안 잡히는 것은 이상이 아니다. 그래서 고체는 검사하지 않는다.");
@@ -401,7 +401,10 @@ namespace ProjectMine.Game
                 case BlockType.HardStone: return "Ha";
                 case BlockType.BedrockB: return "bB";
                 case BlockType.DeepStone: return "De";
-                case BlockType.BedrockFloor: return "bF";
+                case BlockType.BedrockC: return "bC";
+                case BlockType.Quartzite: return "Qz";
+                case BlockType.AbyssalStone: return "Ab";
+                case BlockType.BedrockBottom: return "bZ";
                 default: return "??";
             }
         }

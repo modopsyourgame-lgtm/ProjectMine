@@ -57,9 +57,10 @@ namespace ProjectMine.Tests
                 foreach (var band in OreDistribution.Bands)
                 {
                     float expected = OreDistribution.ChanceAt(band, row.Depth);
-                    int actual = band.Ore == BlockType.CopperOre ? row.Copper
-                               : band.Ore == BlockType.IronOre ? row.Iron
-                               : row.Gold;
+                    // 2e-1 이전엔 밴드가 3개(구리/철/금)라 "구리도 철도 아니면 금" 이 통했다. 밴드가 5개가
+                    // 되면서 그 가정이 다이아몬드·에메랄드를 전부 금으로 잘못 세는 버그였다 — row.For(band.Ore)
+                    // 로 광종별 실측치를 직접 찾게 고쳤다.
+                    int actual = row.For(band.Ore);
                     float actualRate = actual / (float)row.HostBlocks;
 
                     // 4,096칸 표본이라 이항분포 표준편차는 sqrt(p(1-p)/n).
@@ -81,24 +82,30 @@ namespace ProjectMine.Tests
         public void 등장_깊이가_SPEC_표와_같다()
         {
             var rows = WorldDiagnostics.CountOreByDepth(world);
-            var sb = new StringBuilder("[검증] 광석별 최초 등장 깊이 (SPEC 3장 표)" + System.Environment.NewLine);
+            var sb = new StringBuilder("[검증] 광석별 최초 등장 깊이 (SPEC 3·17장 표)" + System.Environment.NewLine);
 
-            int firstCopper = -1, firstIron = -1, firstGold = -1;
+            int firstCopper = -1, firstIron = -1, firstGold = -1, firstDiamond = -1, firstEmerald = -1;
             foreach (var row in rows)
             {
                 if (firstCopper < 0 && row.Copper > 0) firstCopper = row.Depth;
                 if (firstIron < 0 && row.Iron > 0) firstIron = row.Depth;
                 if (firstGold < 0 && row.Gold > 0) firstGold = row.Depth;
+                if (firstDiamond < 0 && row.Diamond > 0) firstDiamond = row.Depth;
+                if (firstEmerald < 0 && row.Emerald > 0) firstEmerald = row.Depth;
             }
 
-            sb.AppendLine($"        구리 최초 깊이 {firstCopper} (SPEC 3)");
-            sb.AppendLine($"        철   최초 깊이 {firstIron} (SPEC 12)");
-            sb.AppendLine($"        금   최초 깊이 {firstGold} (SPEC 27)");
+            sb.AppendLine($"        구리     최초 깊이 {firstCopper} (SPEC 3)");
+            sb.AppendLine($"        철       최초 깊이 {firstIron} (SPEC 12)");
+            sb.AppendLine($"        금       최초 깊이 {firstGold} (SPEC 27)");
+            sb.AppendLine($"        다이아   최초 깊이 {firstDiamond} (SPEC 17, 40 아래)");
+            sb.AppendLine($"        에메랄드 최초 깊이 {firstEmerald} (SPEC 17, 40 아래)");
             Debug.Log(sb.ToString());
 
             Assert.AreEqual(3, firstCopper, "구리는 깊이 3부터여야 한다");
             Assert.AreEqual(12, firstIron, "철은 깊이 12부터여야 한다");
             Assert.AreEqual(27, firstGold, "금은 깊이 27부터여야 한다");
+            Assert.AreEqual(40, firstDiamond, "다이아몬드는 깊이 40부터여야 한다");
+            Assert.AreEqual(40, firstEmerald, "에메랄드는 깊이 40부터여야 한다");
 
             // 등장 깊이 미만에는 하나도 없어야 한다
             foreach (var row in rows)
@@ -106,6 +113,8 @@ namespace ProjectMine.Tests
                 if (row.Depth < 3) Assert.AreEqual(0, row.Copper, $"깊이 {row.Depth} 에 구리가 있다");
                 if (row.Depth < 12) Assert.AreEqual(0, row.Iron, $"깊이 {row.Depth} 에 철이 있다");
                 if (row.Depth < 27) Assert.AreEqual(0, row.Gold, $"깊이 {row.Depth} 에 금이 있다");
+                if (row.Depth < 40) Assert.AreEqual(0, row.Diamond, $"깊이 {row.Depth} 에 다이아몬드가 있다");
+                if (row.Depth < 40) Assert.AreEqual(0, row.Emerald, $"깊이 {row.Depth} 에 에메랄드가 있다");
             }
         }
 
@@ -142,7 +151,7 @@ namespace ProjectMine.Tests
                 var stratum = WorldSettings.BlockAtDepth(row.Depth);
                 if (OreDistribution.CanHostOre(stratum)) continue;
 
-                int total = row.Copper + row.Iron + row.Gold;
+                int total = row.Copper + row.Iron + row.Gold + row.Diamond + row.Emerald;
                 Assert.AreEqual(0, total, $"깊이 {row.Depth}({stratum}) 에 광석 {total}개가 있다");
             }
             Debug.Log("[검증] 암반층 A/B/바닥에 광석 0개 확인 (통과 관문이 광석으로 뚫리면 안 된다)");

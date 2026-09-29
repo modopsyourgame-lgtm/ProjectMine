@@ -104,7 +104,7 @@ namespace ProjectMine.Tests
             VoxelEdit.CarveBox(world, min, new Vector3Int(5, 4, 5));
             world.FlushDirtyChunks();
 
-            Assert.AreEqual(64 * 64 * 40 - 100, world.CountSolid());
+            Assert.AreEqual(64 * 64 * 64 - 100, world.CountSolid());
             Assert.AreEqual(BlockType.Air, world.GetBlock(22, -10, 22));
             Assert.AreNotEqual(BlockType.Air, world.GetBlock(19, -10, 22), "범위 밖 블록까지 지워졌다");
         }

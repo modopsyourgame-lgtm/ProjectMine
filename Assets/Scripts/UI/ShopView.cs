@@ -58,12 +58,16 @@ namespace ProjectMine.UI
         // 간격(10→6)을 줄여 내용 자체를 줄였다 — 패널을 계속 키우면 언젠가 1080 천장에 막힌다.
         // 2d-2 에서 용광로·주조기·조합기 3행이 늘었다. 새 구획을 열지 않고 "추출기" 구획에 얹었는데도
         // (ShopCatalog.SectionTitle 주석 참고) 90px 이 늘어 1000 을 다시 넘겼다 — 패널을 1060 으로 올린다.
-        // 실측치는 ConveyorPlacementTests 의 패널 높이 테스트가 재확인한다.
-        const float PanelHeight = 1060f;
+        // 2e-1 에서 오른쪽엔 드릴 1행(30px, ContentHeight 가 잡는다), 왼쪽엔 판매 목록에 다이아몬드·에메랄드
+        // 2행(60px, ContentHeight 는 왼쪽 칸을 안 본다 — 아래 SellableItems 늘어날 때마다 사람이 직접 챙겨야
+        // 하는 값이다)이 늘어 90px 을 더 올린다.
+        // 실측치는 ConveyorPlacementTests 의 패널 높이 테스트(오른쪽 칸만)와, 왼쪽 칸은 배치모드 스크린샷으로 확인한다.
+        const float PanelHeight = 1150f;
 
         static readonly ItemType[] SellableItems =
         {
             ItemType.CopperOre, ItemType.IronOre, ItemType.GoldOre, ItemType.GoldDust,
+            ItemType.DiamondOre, ItemType.EmeraldOre,
         };
 
         Shop shop;

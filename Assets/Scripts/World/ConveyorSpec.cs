@@ -247,13 +247,13 @@ namespace ProjectMine.World
     /// <summary>
     /// 컨베이어 칸이 살 수 있는 좌표 범위.
     ///
-    /// **WorldSettings.InBounds 를 쓰면 안 된다.** 복셀은 y ∈ [-40, 0) 이지만 벨트는 블록 **위** 칸에 산다.
+    /// **WorldSettings.InBounds 를 쓰면 안 된다.** 복셀은 y ∈ [WorldSettings.MinY, 0) 이지만 벨트는 블록 **위** 칸에 산다.
     /// 광산 상단면(블록 y=-1) 위에 서면 발밑 칸이 y=0 인데, 그건 복셀 기준으로는 월드 밖이다.
     /// 그대로 InBounds 로 걸러 버리면 광산 지표면 64x64 전체에서 설치가 조용히 무반응이 된다.
     /// </summary>
     public static class ConveyorSettings
     {
-        public const int MinCellY = Voxel.WorldSettings.MinY;      // -40
+        public const int MinCellY = Voxel.WorldSettings.MinY;      // 2e-1: -64 (WorldSettings.Depth 를 그대로 따라간다)
         public const int MaxCellY = 0;                              // 포함. 지표면 층.
 
         public static bool InBounds(Vector3Int c) =>

@@ -4,7 +4,7 @@ using UnityEngine;
 namespace ProjectMine.Voxel
 {
     /// <summary>
-    /// 복셀 지형 전체. SPEC 3장: 1블록 = 1m^3, 청크 16x16x16, 맵 64x64x깊이40.
+    /// 복셀 지형 전체. SPEC 3장 + 17장(2e-1): 1블록 = 1m^3, 청크 16x16x16, 맵 64x64x깊이64.
     ///
     /// 굴착은 SetBlock -> 청크 Dirty 표시 -> 프레임 끝에 Dirty 청크만 재생성 순서로 흐른다.
     /// 한 프레임에 100블록을 부숴도 청크당 메쉬 재생성은 최대 1회다.

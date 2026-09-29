@@ -172,13 +172,13 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 바닥_암반은_강철_곡괭이로도_파괴_불가로_표시된다()
+        public IEnumerator 옛_바닥_암반은_강철_곡괭이로도_파괴_불가로_표시된다()
         {
-            for (int d = 0; d < WorldSettings.FloorDepth; d++)
+            for (int d = 0; d < WorldSettings.BedrockCDepth; d++)
                 bootstrap.World.SetBlock(20, WorldSettings.YOfDepth(d), 20, BlockType.Air);
             bootstrap.World.FlushDirtyChunks();
 
-            Aim(new Vector3(20.5f, WorldSettings.YOfDepth(WorldSettings.FloorDepth) + 2.5f, 20.5f), Vector3.down);
+            Aim(new Vector3(20.5f, WorldSettings.YOfDepth(WorldSettings.BedrockCDepth) + 2.5f, 20.5f), Vector3.down);
             miner.pickaxe = PickaxeTier.Steel;
             miner.Tick(true, 5f);
             yield return null;
@@ -186,8 +186,8 @@ namespace ProjectMine.Tests
             Debug.Log($"[검증] 강철 곡괭이 + {miner.TargetType} | 파괴가능={miner.TargetBreakable}, " +
                       $"색={Fmt(highlight.CurrentColor)}");
 
-            Assert.AreEqual(BlockType.BedrockFloor, miner.TargetType);
-            Assert.IsFalse(miner.TargetBreakable, "바닥 암반은 1단계에서 뚫리면 안 된다");
+            Assert.AreEqual(BlockType.BedrockC, miner.TargetType);
+            Assert.IsFalse(miner.TargetBreakable, "옛 바닥 암반은 2e-1부터 드릴 전용이라 강철 곡괭이로 뚫리면 안 된다");
             AssertColorEquals(highlight.blockedColor, highlight.CurrentColor);
         }
 

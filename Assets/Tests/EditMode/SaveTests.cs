@@ -75,9 +75,10 @@ namespace ProjectMine.Tests
                     compared++;
                 }
             }
-            // 청크 격자는 월드보다 크다. 깊이 40 이 16 의 배수가 아니라 마지막 청크 층에 패딩이 남는다
-            // (48청크 x 4,096 = 196,608 칸 > 월드 64x64x40 = 163,840 칸).
-            // 그 패딩 칸도 양쪽 다 Air 로 일치해야 하므로 함께 센다.
+            // 2e-1(깊이 64) 부터는 청크 격자와 월드가 정확히 일치한다 — 64 가 16 의 배수라 패딩이 없다
+            // (64청크 x 4,096 = 262,144 칸 = 월드 64x64x64 = 262,144 칸). 1단계 시절(깊이 40)엔 마지막
+            // 청크 층에 패딩이 남았었다(48청크 x 4,096 = 196,608 > 163,840). 패딩이 있든 없든 이 비교는
+            // 그대로 유효하다 — 있으면 그 칸도 양쪽 다 Air 로 일치해야 하므로 같이 센다.
             int chunkCells = world.ChunkCount * Chunk.Size * Chunk.Size * Chunk.Size;
             Debug.Log($"[검증] 생성 결과와 PristineBlockAt 을 {compared:N0}칸 전부 대조 — 전부 일치 " +
                       $"(월드 {WorldSettings.SizeX * WorldSettings.SizeZ * WorldSettings.Depth:N0}칸 + 청크 패딩)");

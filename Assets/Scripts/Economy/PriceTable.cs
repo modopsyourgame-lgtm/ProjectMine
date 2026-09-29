@@ -44,7 +44,15 @@ namespace ProjectMine.Economy
             return Mathf.RoundToInt(relative * OreBasePrice * ItemDatabase.PriceScale);
         }
 
-        /// <summary>SPEC 4장 곡괭이 가격.</summary>
+        /// <summary>
+        /// SPEC 4장 + 17장(2e-1) 곡괭이/드릴 가격.
+        ///
+        /// 드릴 20,000 — 강철(4,000)의 정확히 5배. 속도도 정확히 2배(4x→8x)로 기존 "곡괭이 티어마다 배로"
+        /// 진행을 그대로 잇지만, 드릴은 속도만 오르는 게 아니라 바닥 암반을 뚫어 맵의 절반 가까이(24개 층)를
+        /// 새로 여는 물건이라 곡괭이 티어들(8배→5배로 배율이 줄어드는 추세)보다 비싼 값을 받아야 한다.
+        /// 강철 곡괭이(4,000)까지 이미 산 플레이어 기준 깊이 37 심층암 채굴(초당 ≈43.7원, PriceTable.OreBasePrice
+        /// 주석 참고)로 20,000 을 모으려면 약 458초(7~8분) — "다음 장비"로 납득 가능한 거리다.
+        /// </summary>
         public static int PickaxePrice(PickaxeTier tier)
         {
             switch (tier)
@@ -52,6 +60,7 @@ namespace ProjectMine.Economy
                 case PickaxeTier.Wood: return 100;
                 case PickaxeTier.Iron: return 800;
                 case PickaxeTier.Steel: return 4000;
+                case PickaxeTier.Drill: return 20000;
                 default: return 0;
             }
         }
@@ -162,6 +171,7 @@ namespace ProjectMine.Economy
                 case PickaxeTier.Wood: return "나무 곡괭이";
                 case PickaxeTier.Iron: return "철 곡괭이";
                 case PickaxeTier.Steel: return "강철 곡괭이";
+                case PickaxeTier.Drill: return "드릴";
                 default: return "곡괭이";
             }
         }

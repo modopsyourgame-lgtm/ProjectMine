@@ -17,10 +17,12 @@ namespace ProjectMine.UI
         const float PanelWidth = 560f;
         // 2d-2: 지정 가능한 항목이 광석 4종에서 광석 4 + 가공품 6 = 10종으로 늘었다(해제·닫기까지 버튼 12개).
         // 460 은 광종 4개 시절 값이다 — 버튼이 늘어난 만큼(6개 x 48px) 키운다.
-        const float PanelHeight = 760f;
+        // 2e-1: 다이아몬드·에메랄드가 광석에 추가되어 10종 -> 12종. 2개 x 48px 더 키운다.
+        const float PanelHeight = 856f;
         const float ButtonHeight = 42f;
 
-        // 2d-2: 광석 4종 + 가공품 6종 — 벨트를 타는 것이면 정밀 컨베이어가 지정할 수 있어야 한다.
+        // 2e-1: 광석 6종(구리·철·금·사금·다이아몬드·에메랄드) + 가공품 6종 — 벨트를 타는 것이면
+        // 정밀 컨베이어가 지정할 수 있어야 한다.
         static readonly ItemType[] Ores = ItemDatabase.FilterableItems;
 
         Canvas canvas;

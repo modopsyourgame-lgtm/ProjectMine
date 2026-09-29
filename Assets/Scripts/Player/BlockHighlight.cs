@@ -49,12 +49,22 @@ namespace ProjectMine.Player
         Material material;
         Mesh mesh;
 
+        // 2e-1: 드릴의 두 번째(세로 이웃) 칸. 같은 메쉬·머티리얼을 공유한다 — 항상 주 하이라이트와
+        // 같은 색이라(둘 다 "이번에 파일 칸") 따로 만들 이유가 없고, 색을 한 번만 바꾸면 둘 다 갱신된다.
+        GameObject secondaryGo;
+        MeshRenderer secondaryRenderer;
+        MeshFilter secondaryMeshFilter;
+
         float builtThickness = float.NaN;
         float builtOffset = float.NaN;
 
         public bool Visible => meshRenderer != null && meshRenderer.enabled;
         public Vector3Int CurrentBlock { get; private set; }
         public Color CurrentColor { get; private set; }
+
+        /// <summary>드릴 두 번째 칸 하이라이트가 지금 보이는가.</summary>
+        public bool SecondaryVisible => secondaryRenderer != null && secondaryRenderer.enabled;
+        public Vector3Int CurrentSecondaryBlock { get; private set; }
 
         void Awake() => EnsureVisual();
 
@@ -63,6 +73,7 @@ namespace ProjectMine.Player
             // 런타임에 만든 머티리얼/메쉬는 직접 지우지 않으면 남는다.
             if (material != null) DestroyRuntimeObject(material);
             if (mesh != null) DestroyRuntimeObject(mesh);
+            if (secondaryGo != null) DestroyRuntimeObject(secondaryGo);
         }
 
         static void DestroyRuntimeObject(Object obj)
@@ -82,6 +93,11 @@ namespace ProjectMine.Player
             }
 
             SetTarget(miner.TargetBlock, ColorFor(miner));
+
+            // 2e-1: 드릴이 함께 팔 두 번째 칸이 있으면 같은 색으로 같이 보여준다 — 안 그러면
+            // "왜 갑자기 옆 블록도 파였지"가 된다(SPEC 17장 "조준 하이라이트가 두 칸을 다 표시").
+            if (miner.HasSecondaryTarget) SetSecondary(miner.SecondaryBlock, ColorFor(miner));
+            else HideSecondary();
         }
 
         /// <summary>
@@ -116,6 +132,22 @@ namespace ProjectMine.Player
         public void Hide()
         {
             if (meshRenderer != null) meshRenderer.enabled = false;
+            HideSecondary();
+        }
+
+        /// <summary>드릴 두 번째 칸을 보여준다. 주 하이라이트와 같은 메쉬·머티리얼(그래서 항상 같은 색)을 쓴다.</summary>
+        public void SetSecondary(Vector3Int block, Color color)
+        {
+            EnsureVisual();
+            CurrentSecondaryBlock = block;
+            secondaryGo.transform.position = block;
+            material.SetColor(ColorId, color);   // 주 하이라이트와 같은 머티리얼이라 이걸로 둘 다 갱신된다
+            secondaryRenderer.enabled = true;
+        }
+
+        public void HideSecondary()
+        {
+            if (secondaryRenderer != null) secondaryRenderer.enabled = false;
         }
 
         void EnsureVisual()
@@ -146,12 +178,24 @@ namespace ProjectMine.Player
                 meshRenderer.sharedMaterial = material;
             }
 
+            if (secondaryGo == null)
+            {
+                secondaryGo = new GameObject("BlockHighlight_Drill2nd");
+                secondaryMeshFilter = secondaryGo.AddComponent<MeshFilter>();
+                secondaryRenderer = secondaryGo.AddComponent<MeshRenderer>();
+                secondaryRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                secondaryRenderer.receiveShadows = false;
+                secondaryRenderer.sharedMaterial = material;
+                secondaryRenderer.enabled = false;
+            }
+
             // 두께/오프셋을 인스펙터에서 바꾸면 다음 프레임에 반영된다.
             if (mesh == null || !Mathf.Approximately(builtThickness, lineThickness) || !Mathf.Approximately(builtOffset, surfaceOffset))
             {
                 if (mesh == null) mesh = new Mesh { name = "BlockHighlightWire" };
                 BuildWireCube(mesh, lineThickness, surfaceOffset);
                 meshFilter.sharedMesh = mesh;
+                secondaryMeshFilter.sharedMesh = mesh;
                 builtThickness = lineThickness;
                 builtOffset = surfaceOffset;
             }

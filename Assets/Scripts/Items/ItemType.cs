@@ -6,9 +6,11 @@ namespace ProjectMine.Items
     /// <summary>
     /// 인벤에 들어가는 모든 것. SPEC 3장 광석 3종 + 6장 사금 + 4장 곡괭이 3종 + 11장 상자·추출기 3종 + 12장 컨베이어 6종
     /// + 14장 레일 2종·레버·하역장 + 4-1 광산수레(레일 전용 설치물 — 인벤 아이템이다) + 15장 판매기·정밀 컨베이어 2종
-    /// (2d-1) + 16장 주괴 3종·합금 3종·용광로·주조기·조합기 (2d-2) — 컨베이어는 8종, 설치물은 새로 3종 늘었다.
+    /// (2d-1) + 16장 주괴 3종·합금 3종·용광로·주조기·조합기 (2d-2) + 17장 다이아몬드·에메랄드·드릴 (2e-1)
+    /// — 컨베이어는 8종, 설치물은 3종 늘었다가(2d-2) 그대로다, 곡괭이류는 4종(드릴 포함).
     ///
-    /// **값을 바꾸지 마라.** 세이브가 (int) 로 그대로 쓴다. 광석 1~4 는 예전 파일과 같고,
+    /// **값을 바꾸지 마라.** 세이브가 (int) 로 그대로 쓴다. 광석 1~4 는 예전 파일과 같고, 다이아몬드·에메랄드(5·6)는
+    /// 그 뒤를 채운 것(1~9 가 원래 "광석/원자재" 묶음이었다 — WoodPickaxe=10 앞의 남는 자리),
     /// 나머지는 종류별로 10단위 묶음이라 사람이 파일을 읽을 때 무엇인지 보인다.
     /// </summary>
     public enum ItemType : byte
@@ -18,10 +20,13 @@ namespace ProjectMine.Items
         IronOre = 2,
         GoldOre = 3,
         GoldDust = 4,   // 사금 (SPEC 6장 계곡)
+        DiamondOre = 5, // 2e-1, 깊이 40 아래 전용
+        EmeraldOre = 6, // 2e-1, 깊이 40 아래 전용
 
         WoodPickaxe = 10,
         IronPickaxe = 11,
         SteelPickaxe = 12,
+        Drill = 13,     // 2e-1. 곡괭이 다음 채굴 도구 — 더 빠르고, 바닥 암반을 뚫는 유일한 도구
 
         StorageBox = 20,
 
@@ -67,7 +72,8 @@ namespace ProjectMine.Items
         public static readonly ItemType[] AllItems =
         {
             ItemType.CopperOre, ItemType.IronOre, ItemType.GoldOre, ItemType.GoldDust,
-            ItemType.WoodPickaxe, ItemType.IronPickaxe, ItemType.SteelPickaxe,
+            ItemType.DiamondOre, ItemType.EmeraldOre,
+            ItemType.WoodPickaxe, ItemType.IronPickaxe, ItemType.SteelPickaxe, ItemType.Drill,
             ItemType.StorageBox,
             ItemType.ExtractorPortable, ItemType.ExtractorFixed, ItemType.ExtractorLarge,
             ItemType.ConveyorStraight, ItemType.ConveyorTurnLeft, ItemType.ConveyorTurnRight,
@@ -82,10 +88,12 @@ namespace ProjectMine.Items
         };
 
         /// <summary>상점에 파는 것 = 광석과 사금뿐. 장비는 별도 경로(구매가의 70%)로 되판다. 가공품은 여기 없다 —
-        /// SellEverything·InventoryTransfer.MoveEverything 은 "광석만" 이 그대로 맞다(2d-2 이전부터의 범위).</summary>
+        /// SellEverything·InventoryTransfer.MoveEverything 은 "광석만" 이 그대로 맞다(2d-2 이전부터의 범위).
+        /// 다이아몬드·에메랄드(2e-1)도 그대로 파는 원광석이라 여기 낀다 — 가공(용광로)은 안 받는다.</summary>
         public static readonly ItemType[] Ores =
         {
             ItemType.CopperOre, ItemType.IronOre, ItemType.GoldOre, ItemType.GoldDust,
+            ItemType.DiamondOre, ItemType.EmeraldOre,
         };
 
         /// <summary>2d-2 가공품 — 주괴 3종 + 합금 3종. 설치물이 아니다, 판매기가 광석과 똑같이 판다.</summary>
@@ -112,14 +120,16 @@ namespace ProjectMine.Items
 
         public static bool IsOre(ItemType type) =>
             type == ItemType.CopperOre || type == ItemType.IronOre
-            || type == ItemType.GoldOre || type == ItemType.GoldDust;
+            || type == ItemType.GoldOre || type == ItemType.GoldDust
+            || type == ItemType.DiamondOre || type == ItemType.EmeraldOre;
 
         public static bool IsRefined(ItemType type) =>
             type == ItemType.CopperIngot || type == ItemType.IronIngot || type == ItemType.GoldIngot
             || type == ItemType.AlloyCopperIron || type == ItemType.AlloyCopperGold || type == ItemType.AlloyIronGold;
 
         public static bool IsPickaxe(ItemType type) =>
-            type == ItemType.WoodPickaxe || type == ItemType.IronPickaxe || type == ItemType.SteelPickaxe;
+            type == ItemType.WoodPickaxe || type == ItemType.IronPickaxe || type == ItemType.SteelPickaxe
+            || type == ItemType.Drill;
 
         public static bool IsSmelter(ItemType type) =>
             type == ItemType.Furnace || type == ItemType.Caster || type == ItemType.Combiner;
@@ -148,6 +158,7 @@ namespace ProjectMine.Items
                 case PickaxeTier.Wood: return ItemType.WoodPickaxe;
                 case PickaxeTier.Iron: return ItemType.IronPickaxe;
                 case PickaxeTier.Steel: return ItemType.SteelPickaxe;
+                case PickaxeTier.Drill: return ItemType.Drill;
                 default: return ItemType.None;
             }
         }
@@ -160,6 +171,7 @@ namespace ProjectMine.Items
                 case ItemType.WoodPickaxe: tier = PickaxeTier.Wood; return true;
                 case ItemType.IronPickaxe: tier = PickaxeTier.Iron; return true;
                 case ItemType.SteelPickaxe: tier = PickaxeTier.Steel; return true;
+                case ItemType.Drill: tier = PickaxeTier.Drill; return true;
                 default: tier = default; return false;
             }
         }
@@ -245,9 +257,12 @@ namespace ProjectMine.Items
                 case ItemType.IronOre: return "Fe";
                 case ItemType.GoldOre: return "Au";
                 case ItemType.GoldDust: return "사금";
+                case ItemType.DiamondOre: return "다이아";
+                case ItemType.EmeraldOre: return "에메";
                 case ItemType.WoodPickaxe: return "나무";
                 case ItemType.IronPickaxe: return "철";
                 case ItemType.SteelPickaxe: return "강철";
+                case ItemType.Drill: return "드릴";
                 case ItemType.StorageBox: return "상자";
                 case ItemType.Minecart: return "수레";
                 case ItemType.ExtractorPortable: return "휴대";
@@ -288,9 +303,12 @@ namespace ProjectMine.Items
                 case ItemType.IronOre: return "철";
                 case ItemType.GoldOre: return "금";
                 case ItemType.GoldDust: return "사금";
+                case ItemType.DiamondOre: return "다이아몬드";
+                case ItemType.EmeraldOre: return "에메랄드";
                 case ItemType.WoodPickaxe: return "나무 곡괭이";
                 case ItemType.IronPickaxe: return "철 곡괭이";
                 case ItemType.SteelPickaxe: return "강철 곡괭이";
+                case ItemType.Drill: return "드릴";
                 case ItemType.StorageBox: return "상자";
                 case ItemType.Minecart: return "광산수레";
                 case ItemType.ExtractorPortable: return "휴대용 추출기";
@@ -350,6 +368,11 @@ namespace ProjectMine.Items
         /// 주괴 = 원광석의 정확히 2배(제련 마진). 합금 = 두 주괴 상대가치의 합에 20%를 얹는다 — 용광로
         /// 두 대가 붙어야 하는 조합기 레시피가 주괴보다 손이 더 간다는 것을 값으로 반영한다.
         /// 구리철 12(420) / 구리금 29(1,015) / 철금 31(1,085). 전부 밸런스는 나중에 한 번에 잡는다.
+        ///
+        /// 2e-1 다이아몬드(20)·에메랄드(16) — SPEC 17장 "금보다 확실히 비싸야 한다" 요구에 따라 금(10)보다
+        /// 확실히 위에 잡았다. 에메랄드보다 다이아몬드를 조금 더 비싸고 더 희귀하게 뒀다(OreDistribution.Bands
+        /// 참고) — 근거는 순전히 진행상 "다이아몬드가 이 게임의 최상위 광물" 이라는 편의적 선택이다.
+        /// 임시값 — 밸런스는 2e 전체가 끝난 뒤 한 번에 잡는다(SPEC 17장).
         /// </summary>
         public static int RelativeValue(ItemType type)
         {
@@ -358,6 +381,8 @@ namespace ProjectMine.Items
                 case ItemType.CopperOre: return 2;
                 case ItemType.IronOre: return 3;
                 case ItemType.GoldOre: return 10;
+                case ItemType.DiamondOre: return 20;
+                case ItemType.EmeraldOre: return 16;
                 case ItemType.CopperIngot: return 4;
                 case ItemType.IronIngot: return 6;
                 case ItemType.GoldIngot: return 20;
@@ -381,6 +406,8 @@ namespace ProjectMine.Items
                 case ItemType.CopperOre: return BlockType.CopperOre;
                 case ItemType.IronOre: return BlockType.IronOre;
                 case ItemType.GoldOre: return BlockType.GoldOre;
+                case ItemType.DiamondOre: return BlockType.DiamondOre;
+                case ItemType.EmeraldOre: return BlockType.EmeraldOre;
                 default: return BlockType.Air;
             }
         }
@@ -393,6 +420,8 @@ namespace ProjectMine.Items
                 case BlockType.CopperOre: return ItemType.CopperOre;
                 case BlockType.IronOre: return ItemType.IronOre;
                 case BlockType.GoldOre: return ItemType.GoldOre;
+                case BlockType.DiamondOre: return ItemType.DiamondOre;
+                case BlockType.EmeraldOre: return ItemType.EmeraldOre;
                 default: return ItemType.None;
             }
         }

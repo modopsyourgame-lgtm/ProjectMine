@@ -48,12 +48,24 @@ namespace ProjectMine.Voxel
                 case BlockType.HardStone: return 2.5f;
                 case BlockType.BedrockB: return 6f;    // 강철 1.50초
                 case BlockType.DeepStone: return 4f;
-                case BlockType.BedrockFloor: return float.PositiveInfinity;
+
+                // 2e-1: 옛 바닥 암반은 이제 드릴 전용 관문이라 유한 경도가 필요하다(전엔 무한이었다).
+                // 드릴 8x 기준 1.25초 — 위 관문들과 같은 "통과되면 오래 안 걸린다" 규칙을 잇는다.
+                case BlockType.BedrockC: return 10f;   // 드릴 1.25초
+
+                // 2e-1 신규 지층(깊이 40~63). 드릴로만 오는 구간이라 드릴 속도(8x) 기준으로 잡았다.
+                // 규암은 심층암 대비 "깊을수록 단단해진다" 진행을 드릴 배율로 그대로 이어간다(1.00초).
+                case BlockType.Quartzite: return 8f;      // 드릴 1.00초
+                case BlockType.AbyssalStone: return 12f;  // 드릴 1.50초 (암반층 B가 강철에게 주던 무게감과 같다)
+
+                case BlockType.BedrockBottom: return float.PositiveInfinity;
 
                 // 2a 광맥은 곡괭이로 파괴할 수 없다. 추출기를 설치해서 뽑아 쓴다.
                 case BlockType.CopperVein:
                 case BlockType.IronVein:
-                case BlockType.GoldVein: return float.PositiveInfinity;
+                case BlockType.GoldVein:
+                case BlockType.DiamondVein:
+                case BlockType.EmeraldVein: return float.PositiveInfinity;
 
                 default: return 1f;
             }
@@ -69,12 +81,19 @@ namespace ProjectMine.Voxel
             {
                 case BlockType.BedrockA: return (int)PickaxeTier.Iron;
                 case BlockType.BedrockB: return (int)PickaxeTier.Steel;
-                case BlockType.BedrockFloor: return Unbreakable;
+
+                // 2e-1: 옛 바닥 암반은 이제 "드릴로만 뚫는 암반층" 이다(더 이상 Unbreakable 이 아니다).
+                case BlockType.BedrockC: return (int)PickaxeTier.Drill;
+
+                // 2e-1 맵 최하단 — 드릴로도 못 뚫는다. 2e-1의 진짜 "파괴 불가" 는 여기뿐이다.
+                case BlockType.BedrockBottom: return Unbreakable;
 
                 // 광맥은 어떤 곡괭이로도 못 캔다. 추출기 설치 대상이다.
                 case BlockType.CopperVein:
                 case BlockType.IronVein:
-                case BlockType.GoldVein: return Unbreakable;
+                case BlockType.GoldVein:
+                case BlockType.DiamondVein:
+                case BlockType.EmeraldVein: return Unbreakable;
 
                 default: return (int)PickaxeTier.Wood;
             }
@@ -118,18 +137,28 @@ namespace ProjectMine.Voxel
                 case BlockType.HardStone: return new Color32(98, 104, 118, 255);  // 청회색
                 case BlockType.BedrockB: return new Color32(112, 44, 118, 255);   // 자주 (확실히 다름)
                 case BlockType.DeepStone: return new Color32(60, 60, 74, 255);    // 어두운 회보라
-                case BlockType.BedrockFloor: return new Color32(20, 20, 24, 255); // 거의 검정
+                case BlockType.BedrockC: return new Color32(20, 20, 24, 255);     // 거의 검정 (옛 바닥 암반, 색은 그대로 둔다)
+
+                // 2e-1 신규 지층(깊이 40~63). 기존 회/보라 계열과 겹치지 않게 채도 있는 남색·보라 계열로 잡았다 —
+                // "더 깊을수록 색이 진해진다" 는 기존 진행을 이어가되 기존 7색 중 어느 것과도 안 겹친다.
+                case BlockType.Quartzite: return new Color32(52, 58, 96, 255);       // 짙은 남색
+                case BlockType.AbyssalStone: return new Color32(76, 34, 90, 255);    // 짙은 보라 (BedrockB 의 자주보다 어둡고 채도 낮음)
+                case BlockType.BedrockBottom: return new Color32(8, 6, 10, 255);     // 거의 순검정, BedrockC 보다 확실히 더 어둡다
 
                 // 광석. 지층(갈색/회색/청록/자주)과 겹치지 않게 밝고 채도 높은 색으로 잡았다.
                 case BlockType.CopperOre: return new Color32(214, 112, 48, 255);  // 주황 구리
                 case BlockType.IronOre: return new Color32(226, 226, 210, 255);   // 밝은 은백
                 case BlockType.GoldOre: return new Color32(238, 198, 46, 255);    // 노랑 금
+                case BlockType.DiamondOre: return new Color32(150, 235, 240, 255); // 밝은 하늘색 (얼음빛)
+                case BlockType.EmeraldOre: return new Color32(55, 210, 120, 255);  // 선명한 초록
 
                 // 광맥. 같은 계열이되 훨씬 어둡고 진하게 잡아 흩뿌려진 광석과 구분한다.
                 // 덩어리(3x3x3)라 면적이 넓으므로 채도를 낮춰도 눈에 띈다.
                 case BlockType.CopperVein: return new Color32(140, 62, 20, 255);   // 진한 구리
                 case BlockType.IronVein: return new Color32(150, 152, 148, 255);   // 진한 은
                 case BlockType.GoldVein: return new Color32(168, 126, 18, 255);    // 진한 금
+                case BlockType.DiamondVein: return new Color32(85, 150, 155, 255); // 진한 하늘색
+                case BlockType.EmeraldVein: return new Color32(30, 120, 68, 255);  // 진한 초록
 
                 default: return new Color32(255, 0, 255, 255);
             }

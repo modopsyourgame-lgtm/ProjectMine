@@ -523,10 +523,10 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 버전을_10으로_올렸고_구버전_파일을_거부한다()
+        public IEnumerator 버전을_11로_올렸고_구버전_파일을_거부한다()
         {
-            Assert.AreEqual(10, SaveFormat.CurrentVersion,
-                            "용광로/주조기/조합기가 늘었으면 버전이 10이어야 한다");
+            Assert.AreEqual(11, SaveFormat.CurrentVersion,
+                            "광산 깊이가 40->64 로 늘었으면 버전이 11이어야 한다");
 
             var save = SaveSystem.Save(bootstrap.World, bootstrap.PlayerController.transform,
                                        bootstrap.PlayerController, bootstrap.Inventory,
@@ -722,7 +722,7 @@ namespace ProjectMine.Tests
             sb.AppendLine("        광종     판매가   소지금 증가   일치");
             int totalExpected = 0;
 
-            foreach (var ore in ItemDatabase.Ores)   // 구리·철·금·사금 전부
+            foreach (var ore in ItemDatabase.Ores)   // 구리·철·금·사금·다이아몬드·에메랄드(2e-1) 전부
             {
                 int before = bootstrap.Finances.Money;
                 int price = PriceTable.SellPrice(ore);
@@ -736,8 +736,8 @@ namespace ProjectMine.Tests
             }
             Debug.Log(sb.ToString());
 
-            Assert.AreEqual(4, vendor.SoldCount, "4종을 다 팔았는데 누적 개수가 다르다");
-            Assert.AreEqual(totalExpected, vendor.Revenue, "누적 매출이 네 광종 합계와 다르다");
+            Assert.AreEqual(6, vendor.SoldCount, "6종을 다 팔았는데 누적 개수가 다르다");
+            Assert.AreEqual(totalExpected, vendor.Revenue, "누적 매출이 여섯 광종 합계와 다르다");
             yield return null;
         }
 

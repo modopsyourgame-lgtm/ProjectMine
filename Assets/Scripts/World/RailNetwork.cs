@@ -159,7 +159,7 @@ namespace ProjectMine.World
             return IsSolid(c + Vector3Int.down);
         }
 
-        /// <summary>레일 좌표 범위: 광산 발자국 안(y -40..0) 또는 지상 판(웅덩이 포함) 의 y=0.</summary>
+        /// <summary>레일 좌표 범위: 광산 발자국 안(y WorldSettings.MinY..0, 2e-1부터 -64..0) 또는 지상 판(웅덩이 포함) 의 y=0.</summary>
         public static bool InBounds(Vector3Int c) =>
             ConveyorSettings.InBounds(c) || (c.y == ConveyorSettings.MaxCellY && SurfaceWorld.IsGroundPlaneCell(c));
 

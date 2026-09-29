@@ -154,6 +154,7 @@ namespace ProjectMine.Economy
             new ShopGood(ShopGoodKind.Pickaxe, (int)PickaxeTier.Wood),
             new ShopGood(ShopGoodKind.Pickaxe, (int)PickaxeTier.Iron),
             new ShopGood(ShopGoodKind.Pickaxe, (int)PickaxeTier.Steel),
+            new ShopGood(ShopGoodKind.Pickaxe, (int)PickaxeTier.Drill),
 
             new ShopGood(ShopGoodKind.Minecart),
 

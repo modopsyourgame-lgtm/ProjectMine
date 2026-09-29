@@ -68,7 +68,24 @@ namespace ProjectMine.Voxel
             public int Copper;
             public int Iron;
             public int Gold;
+            public int Diamond;   // 2e-1
+            public int Emerald;   // 2e-1
             public int HostBlocks;   // 그 깊이에서 광석이 놓일 수 있었던 칸 수
+
+            /// <summary>이 밴드의 실측 개수. band.Ore 로 물어야 실수로 다른 광종을 세지 않는다(2e-1 이전엔
+            /// Copper/Iron 이 아니면 무조건 Gold 라고 가정하는 실수가 있었다 — 밴드가 3개일 땐 안 드러났다).</summary>
+            public int For(BlockType ore)
+            {
+                switch (ore)
+                {
+                    case BlockType.CopperOre: return Copper;
+                    case BlockType.IronOre: return Iron;
+                    case BlockType.GoldOre: return Gold;
+                    case BlockType.DiamondOre: return Diamond;
+                    case BlockType.EmeraldOre: return Emerald;
+                    default: return 0;
+                }
+            }
         }
 
         /// <summary>
@@ -93,6 +110,8 @@ namespace ProjectMine.Voxel
                         case BlockType.CopperOre: row.Copper++; break;
                         case BlockType.IronOre: row.Iron++; break;
                         case BlockType.GoldOre: row.Gold++; break;
+                        case BlockType.DiamondOre: row.Diamond++; break;
+                        case BlockType.EmeraldOre: row.Emerald++; break;
                     }
                 }
                 result.Add(row);
@@ -105,25 +124,30 @@ namespace ProjectMine.Voxel
             var rows = CountOreByDepth(world);
             var sb = new StringBuilder();
             sb.AppendLine("[광석] 깊이별 등장 비율 — 실제 생성된 지형을 센 값 / 의도한 확률");
-            sb.AppendLine("  깊이  지층              구리 (실측 / 의도)          철 (실측 / 의도)           금 (실측 / 의도)");
+            sb.AppendLine("  깊이  지층              구리 (실측 / 의도)          철 (실측 / 의도)           금 (실측 / 의도)" +
+                          "           다이아 (실측 / 의도)       에메랄드 (실측 / 의도)");
 
-            int totalCu = 0, totalFe = 0, totalAu = 0;
+            int totalCu = 0, totalFe = 0, totalAu = 0, totalDi = 0, totalEm = 0;
             foreach (var row in rows)
             {
                 totalCu += row.Copper;
                 totalFe += row.Iron;
                 totalAu += row.Gold;
+                totalDi += row.Diamond;
+                totalEm += row.Emerald;
                 if (row.HostBlocks == 0) continue;
 
                 sb.AppendLine($"  {row.Depth,4}  {WorldSettings.BlockAtDepth(row.Depth),-14}" +
                               Cell(row.Copper, row.HostBlocks, BlockType.CopperOre, row.Depth) +
                               Cell(row.Iron, row.HostBlocks, BlockType.IronOre, row.Depth) +
-                              Cell(row.Gold, row.HostBlocks, BlockType.GoldOre, row.Depth));
+                              Cell(row.Gold, row.HostBlocks, BlockType.GoldOre, row.Depth) +
+                              Cell(row.Diamond, row.HostBlocks, BlockType.DiamondOre, row.Depth) +
+                              Cell(row.Emerald, row.HostBlocks, BlockType.EmeraldOre, row.Depth));
             }
 
-            int total = totalCu + totalFe + totalAu;
-            sb.AppendLine($"  합계  구리 {totalCu:N0} / 철 {totalFe:N0} / 금 {totalAu:N0} = {total:N0}개 " +
-                          $"(맵 전체 {WorldSettings.TotalBlocks:N0}칸의 {total * 100f / WorldSettings.TotalBlocks:0.00}%)");
+            int total = totalCu + totalFe + totalAu + totalDi + totalEm;
+            sb.AppendLine($"  합계  구리 {totalCu:N0} / 철 {totalFe:N0} / 금 {totalAu:N0} / 다이아 {totalDi:N0} / 에메랄드 {totalEm:N0} " +
+                          $"= {total:N0}개 (맵 전체 {WorldSettings.TotalBlocks:N0}칸의 {total * 100f / WorldSettings.TotalBlocks:0.00}%)");
             return sb.ToString();
         }
 
@@ -143,7 +167,8 @@ namespace ProjectMine.Voxel
             {
                 bool isBedrock = s.Type == BlockType.BedrockA
                               || s.Type == BlockType.BedrockB
-                              || s.Type == BlockType.BedrockFloor;
+                              || s.Type == BlockType.BedrockC
+                              || s.Type == BlockType.BedrockBottom;
 
                 string tier = BlockDatabase.RequiredTier(s.Type) == BlockDatabase.Unbreakable
                     ? "파괴 불가"

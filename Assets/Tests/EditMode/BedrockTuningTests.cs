@@ -34,7 +34,7 @@ namespace ProjectMine.Tests
             sb.AppendLine("        블록          경도    나무      철      강철");
             sb.AppendLine("        ------------------------------------------------");
 
-            foreach (var type in new[] { BlockType.BedrockA, BlockType.BedrockB, BlockType.BedrockFloor })
+            foreach (var type in new[] { BlockType.BedrockA, BlockType.BedrockB, BlockType.BedrockC })
             {
                 sb.Append($"        {type,-12} {BlockDatabase.Hardness(type),6:0.0}");
                 foreach (var tier in new[] { PickaxeTier.Wood, PickaxeTier.Iron, PickaxeTier.Steel })
@@ -53,11 +53,14 @@ namespace ProjectMine.Tests
             // 암반층 B: 강철 1.50초
             Assert.AreEqual(1.50f, BlockDatabase.BreakTime(BlockType.BedrockB, PickaxeTier.Steel), 0.001f);
 
-            // 바닥 암반은 그대로 불가
+            // 옛 바닥 암반(BedrockC)은 곡괭이(강철까지)로는 그대로 불가 — 2e-1부터 드릴 전용이다
             foreach (var tier in new[] { PickaxeTier.Wood, PickaxeTier.Iron, PickaxeTier.Steel })
                 Assert.AreEqual(float.PositiveInfinity,
-                                BlockDatabase.BreakTime(BlockType.BedrockFloor, tier),
-                                $"{tier} 로 바닥 암반이 뚫린다");
+                                BlockDatabase.BreakTime(BlockType.BedrockC, tier),
+                                $"{tier} 로 옛 바닥 암반이 뚫린다");
+
+            // 드릴로는 뚫린다 — 10.0 / 8 = 1.25초
+            Assert.AreEqual(1.25f, BlockDatabase.BreakTime(BlockType.BedrockC, PickaxeTier.Drill), 0.001f);
         }
 
         [Test]
@@ -72,9 +75,11 @@ namespace ProjectMine.Tests
                 (BlockType.BedrockB, PickaxeTier.Wood,  false),
                 (BlockType.BedrockB, PickaxeTier.Iron,  false),   // 여전히 강철 전용이다
                 (BlockType.BedrockB, PickaxeTier.Steel, true),
-                (BlockType.BedrockFloor, PickaxeTier.Wood,  false),
-                (BlockType.BedrockFloor, PickaxeTier.Iron,  false),
-                (BlockType.BedrockFloor, PickaxeTier.Steel, false),
+                (BlockType.BedrockC, PickaxeTier.Wood,  false),
+                (BlockType.BedrockC, PickaxeTier.Iron,  false),
+                (BlockType.BedrockC, PickaxeTier.Steel, false),   // 2e-1부터 드릴 전용 — 강철까지는 여전히 불가
+                (BlockType.BedrockC, PickaxeTier.Drill, true),
+                (BlockType.BedrockBottom, PickaxeTier.Drill, false),   // 맵 최하단은 드릴로도 불가
             };
 
             var sb = new StringBuilder("[검증] 곡괭이 티어별 암반층 통과 여부 (경도 조정 전과 동일해야 한다)"
@@ -88,12 +93,15 @@ namespace ProjectMine.Tests
 
             sb.AppendLine($"        필요 티어: A={(PickaxeTier)BlockDatabase.RequiredTier(BlockType.BedrockA)} / " +
                           $"B={(PickaxeTier)BlockDatabase.RequiredTier(BlockType.BedrockB)} / " +
-                          $"바닥={BlockDatabase.RequiredTier(BlockType.BedrockFloor)}(=Unbreakable)");
+                          $"옛바닥(C)={(PickaxeTier)BlockDatabase.RequiredTier(BlockType.BedrockC)} / " +
+                          $"맵최하단={BlockDatabase.RequiredTier(BlockType.BedrockBottom)}(=Unbreakable)");
             Debug.Log(sb.ToString());
 
             Assert.AreEqual((int)PickaxeTier.Iron, BlockDatabase.RequiredTier(BlockType.BedrockA));
             Assert.AreEqual((int)PickaxeTier.Steel, BlockDatabase.RequiredTier(BlockType.BedrockB));
-            Assert.AreEqual(BlockDatabase.Unbreakable, BlockDatabase.RequiredTier(BlockType.BedrockFloor));
+            Assert.AreEqual((int)PickaxeTier.Drill, BlockDatabase.RequiredTier(BlockType.BedrockC),
+                "옛 바닥 암반은 2e-1부터 Unbreakable 이 아니라 Drill 티어여야 한다");
+            Assert.AreEqual(BlockDatabase.Unbreakable, BlockDatabase.RequiredTier(BlockType.BedrockBottom));
         }
 
         [Test]
@@ -153,7 +161,8 @@ namespace ProjectMine.Tests
             {
                 (MiningBlocker.TierTooLow, BlockType.BedrockA, "철 곡괭이 필요"),
                 (MiningBlocker.TierTooLow, BlockType.BedrockB, "강철 곡괭이 필요"),
-                (MiningBlocker.Unbreakable, BlockType.BedrockFloor, "더 깊이 팔 수 없다"),
+                (MiningBlocker.TierTooLow, BlockType.BedrockC, "드릴 필요"),
+                (MiningBlocker.Unbreakable, BlockType.BedrockBottom, "더 깊이 팔 수 없다"),
                 (MiningBlocker.NoPickaxe, BlockType.Dirt, "곡괭이 필요"),
                 (MiningBlocker.InventoryFull, BlockType.CopperOre, "인벤토리가 가득 찼다"),
                 (MiningBlocker.None, BlockType.Dirt, ""),

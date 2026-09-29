@@ -13,10 +13,10 @@ namespace ProjectMine.Game
     ///
     ///   F5 → 소지금 +10,000
     ///   F6 → 인벤을 광석으로 가득 채우기
-    ///   F7 → 곡괭이 3티어 전부 지급
+    ///   F7 → 곡괭이 3티어 + 드릴 전부 지급
     ///   F8 → 추출기 3티어 각 5개 + 상자 5개 지급
     ///   F9 → 광산 입구 근처 지표면에 테스트용 광맥 6개 배치
-    ///   1/2/3 → 곡괭이 티어 전환
+    ///   1/2/3/4 → 곡괭이 티어 전환(4 = 드릴, 2e-1)
     ///
     /// cheatsEnabled 하나로 전부 켜고 끈다. 출시 전에는 이 값만 끄면 된다.
     /// 쓸 때마다 콘솔에 로그를 남긴다. 나중에 "왜 돈이 이만큼이지" 하고 헷갈리지 않게.
@@ -89,6 +89,7 @@ namespace ProjectMine.Game
             if (key == Key.Digit1) { EquipTier(PickaxeTier.Wood); return true; }
             if (key == Key.Digit2) { EquipTier(PickaxeTier.Iron); return true; }
             if (key == Key.Digit3) { EquipTier(PickaxeTier.Steel); return true; }
+            if (key == Key.Digit4) { EquipTier(PickaxeTier.Drill); return true; }   // 2e-1
             return false;
         }
 
@@ -131,7 +132,7 @@ namespace ProjectMine.Game
             if (!cheatsEnabled || Pickaxes == null) return;
 
             var sb = new StringBuilder("[치트] 곡괭이 전 티어 지급 —");
-            foreach (var tier in new[] { PickaxeTier.Wood, PickaxeTier.Iron, PickaxeTier.Steel })
+            foreach (var tier in new[] { PickaxeTier.Wood, PickaxeTier.Iron, PickaxeTier.Steel, PickaxeTier.Drill })
             {
                 if (!Pickaxes.Owns(tier)) Pickaxes.Add(tier);
                 sb.Append($" {PriceTable.DisplayName(tier)}");

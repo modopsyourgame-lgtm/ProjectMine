@@ -127,6 +127,8 @@ namespace ProjectMine.World
             foreach (var ore in new[]
                      {
                          ItemType.CopperOre, ItemType.IronOre, ItemType.GoldOre,
+                         // 2e-1: 다이아몬드·에메랄드도 광석이라 BlockOf 로 지층 색을 그대로 따라간다.
+                         ItemType.DiamondOre, ItemType.EmeraldOre,
                          // 2d-2: 주괴·합금도 벨트를 탄다 — 광석 블록이 없는 가공품은 아래에서 직접 색을 준다.
                          ItemType.CopperIngot, ItemType.IronIngot, ItemType.GoldIngot,
                          ItemType.AlloyCopperIron, ItemType.AlloyCopperGold, ItemType.AlloyIronGold,

@@ -17,6 +17,7 @@ namespace ProjectMine.Tests
             Assert.AreEqual(1f, PickaxeTier.Wood.SpeedMultiplier());
             Assert.AreEqual(2f, PickaxeTier.Iron.SpeedMultiplier());
             Assert.AreEqual(4f, PickaxeTier.Steel.SpeedMultiplier());
+            Assert.AreEqual(8f, PickaxeTier.Drill.SpeedMultiplier());
         }
 
         [Test]
@@ -24,7 +25,7 @@ namespace ProjectMine.Tests
         {
             Assert.IsFalse(BlockDatabase.CanBreak(BlockType.BedrockA, PickaxeTier.Wood));
             Assert.IsFalse(BlockDatabase.CanBreak(BlockType.BedrockB, PickaxeTier.Wood));
-            Assert.IsFalse(BlockDatabase.CanBreak(BlockType.BedrockFloor, PickaxeTier.Wood));
+            Assert.IsFalse(BlockDatabase.CanBreak(BlockType.BedrockC, PickaxeTier.Wood));
             Assert.IsTrue(BlockDatabase.CanBreak(BlockType.Dirt, PickaxeTier.Wood));
             Assert.IsTrue(BlockDatabase.CanBreak(BlockType.WeakStone, PickaxeTier.Wood));
         }
@@ -34,23 +35,33 @@ namespace ProjectMine.Tests
         {
             Assert.IsTrue(BlockDatabase.CanBreak(BlockType.BedrockA, PickaxeTier.Iron));
             Assert.IsFalse(BlockDatabase.CanBreak(BlockType.BedrockB, PickaxeTier.Iron));
-            Assert.IsFalse(BlockDatabase.CanBreak(BlockType.BedrockFloor, PickaxeTier.Iron));
+            Assert.IsFalse(BlockDatabase.CanBreak(BlockType.BedrockC, PickaxeTier.Iron));
         }
 
         [Test]
-        public void 강철곡괭이는_암반층B까지_뚫고_바닥암반은_못_뚫는다()
+        public void 강철곡괭이는_암반층B까지_뚫고_옛_바닥암반은_못_뚫는다()
         {
             Assert.IsTrue(BlockDatabase.CanBreak(BlockType.BedrockA, PickaxeTier.Steel));
             Assert.IsTrue(BlockDatabase.CanBreak(BlockType.BedrockB, PickaxeTier.Steel));
-            Assert.IsFalse(BlockDatabase.CanBreak(BlockType.BedrockFloor, PickaxeTier.Steel),
-                "바닥 암반은 2단계 드릴 전용이라 1단계에서는 뚫리면 안 된다");
+            Assert.IsFalse(BlockDatabase.CanBreak(BlockType.BedrockC, PickaxeTier.Steel),
+                "옛 바닥 암반은 2e-1부터 드릴 전용이라 강철 곡괭이로는 뚫리면 안 된다");
+        }
+
+        [Test]
+        public void 드릴은_옛_바닥암반을_뚫지만_맵_최하단은_못_뚫는다()
+        {
+            Assert.IsTrue(BlockDatabase.CanBreak(BlockType.BedrockC, PickaxeTier.Drill),
+                "드릴은 옛 바닥 암반(깊이 38~39)을 뚫을 수 있어야 한다");
+            Assert.IsFalse(BlockDatabase.CanBreak(BlockType.BedrockBottom, PickaxeTier.Drill),
+                "맵 최하단(깊이 62~63)은 드릴로도 못 뚫어야 한다");
         }
 
         [Test]
         public void 티어가_모자라면_파괴시간이_무한대다()
         {
             Assert.AreEqual(float.PositiveInfinity, BlockDatabase.BreakTime(BlockType.BedrockA, PickaxeTier.Wood));
-            Assert.AreEqual(float.PositiveInfinity, BlockDatabase.BreakTime(BlockType.BedrockFloor, PickaxeTier.Steel));
+            Assert.AreEqual(float.PositiveInfinity, BlockDatabase.BreakTime(BlockType.BedrockC, PickaxeTier.Steel));
+            Assert.AreEqual(float.PositiveInfinity, BlockDatabase.BreakTime(BlockType.BedrockBottom, PickaxeTier.Drill));
         }
 
         [Test]
@@ -101,17 +112,19 @@ namespace ProjectMine.Tests
             var types = new[]
             {
                 BlockType.Dirt, BlockType.WeakStone, BlockType.BedrockA,
-                BlockType.HardStone, BlockType.BedrockB, BlockType.DeepStone, BlockType.BedrockFloor
+                BlockType.HardStone, BlockType.BedrockB, BlockType.DeepStone, BlockType.BedrockC,
+                BlockType.Quartzite, BlockType.AbyssalStone, BlockType.BedrockBottom,
             };
 
             var sb = new StringBuilder("[검증] 블록별 파괴 시간 (초)\n");
-            sb.AppendLine($"{"블록",-14}{"경도",6}{"나무",10}{"철",10}{"강철",10}");
+            sb.AppendLine($"{"블록",-14}{"경도",6}{"나무",10}{"철",10}{"강철",10}{"드릴",10}");
             foreach (var t in types)
             {
                 sb.AppendLine($"{t,-14}{BlockDatabase.Hardness(t),6:0.0}" +
                               $"{Fmt(BlockDatabase.BreakTime(t, PickaxeTier.Wood)),10}" +
                               $"{Fmt(BlockDatabase.BreakTime(t, PickaxeTier.Iron)),10}" +
-                              $"{Fmt(BlockDatabase.BreakTime(t, PickaxeTier.Steel)),10}");
+                              $"{Fmt(BlockDatabase.BreakTime(t, PickaxeTier.Steel)),10}" +
+                              $"{Fmt(BlockDatabase.BreakTime(t, PickaxeTier.Drill)),10}");
             }
             Debug.Log(sb.ToString());
             Assert.Pass();

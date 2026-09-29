@@ -150,6 +150,7 @@ namespace ProjectMine.EditorTools
                 CaptureDemolitionMode(cam, outputDir, root);
                 CaptureVendorAndPrecision(cam, outputDir, root);
                 CaptureFurnaceCasterCombiner(cam, outputDir, root);
+                CaptureDeepStrataAndDrill(cam, outputDir, root);
             }
             finally
             {
@@ -859,6 +860,76 @@ namespace ProjectMine.EditorTools
                       new Vector3(combinerCell.x - 3f, 3.5f, combinerCell.z + 3.5f),
                       new Vector3(combinerCell.x + 0.5f, 0.4f, combinerCell.z - 0.5f),
                       "조합기 — 구리 용광로와 철 용광로 사이, 서로 다른 두 금속이라 연결됨(표식 초록)");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                previousRoot.SetActive(true);
+            }
+        }
+
+        /// <summary>
+        /// 2e-1(17장) 검증 — 새 지층(깊이 40~63), 다이아몬드·에메랄드 색, 드릴의 세로 2칸 하이라이트가
+        /// 실제로 화면에 보이는지. 독립된 새 월드에서 깊은 단면을 파서 확인한다.
+        /// </summary>
+        static void CaptureDeepStrataAndDrill(Camera cam, string outputDir, GameObject previousRoot)
+        {
+            previousRoot.SetActive(false);
+
+            var root = new GameObject("DeepStrataDemoWorld");
+            try
+            {
+                var world = root.AddComponent<VoxelWorld>();
+                world.logStatsOnGenerate = false;
+                world.Generate();
+
+                // 깊이 25(암반층 B 근처) ~ 63(맵 최하단) 전부가 한 화면에 보이도록 단면을 낸다.
+                int carved = VoxelEdit.CarveBox(world,
+                    new Vector3Int(24, WorldSettings.YOfDepth(63), 24),
+                    new Vector3Int(16, 63 - 25 + 1, 16));
+                world.FlushDirtyChunks();
+                Debug.Log($"[검증] 2e-1 심연 단면 굴착 {carved:N0}블록 (x 24~39, z 24~39, 깊이 25~63)");
+
+                Shoot(cam, outputDir, "56_deep_strata.png",
+                      new Vector3(6f, WorldSettings.YOfDepth(38) + 4f, 6f),
+                      new Vector3(34f, WorldSettings.YOfDepth(62) - 2f, 34f),
+                      "2e-1 새 지층 — 옛 바닥 암반(드릴 관문) 아래로 심연 규암 / 심연암 / 맵 최하단 순");
+
+                Shoot(cam, outputDir, "57_bedrock_c_gate.png",
+                      new Vector3(32.5f, WorldSettings.YOfDepth(37), 32.5f),
+                      new Vector3(40f, WorldSettings.YOfDepth(39), 32.5f),
+                      "옛 바닥 암반(BedrockC, 거의 검정) — 곡괭이로는 그대로 못 뚫지만 드릴로는 뚫린다");
+
+                Shoot(cam, outputDir, "58_bedrock_bottom.png",
+                      new Vector3(32.5f, WorldSettings.YOfDepth(60), 32.5f),
+                      new Vector3(40f, WorldSettings.YOfDepth(63), 32.5f),
+                      "맵 최하단(BedrockBottom, 거의 순검정) — 드릴로도 못 뚫는 이 게임의 진짜 바닥");
+
+                // 다이아몬드·에메랄드 색 비교용 — 단면 벽(x=40)에 심는다. 대조군으로 금도 함께 심는다.
+                int z = 30;
+                world.SetBlock(40, WorldSettings.YOfDepth(45), z, BlockType.DiamondOre);
+                world.SetBlock(40, WorldSettings.YOfDepth(50), z, BlockType.EmeraldOre);
+                world.SetBlock(40, WorldSettings.YOfDepth(55), z, BlockType.GoldOre);
+                world.FlushDirtyChunks();
+
+                Shoot(cam, outputDir, "59_diamond_emerald_colors.png",
+                      new Vector3(34f, WorldSettings.YOfDepth(50), z + 0.5f),
+                      new Vector3(40f, WorldSettings.YOfDepth(50), z + 0.5f),
+                      "다이아몬드(하늘색) / 에메랄드(초록) 색 — 아래 금(노랑)과 대비, 배경은 심연 규암·심연암");
+
+                // 드릴 하이라이트 — 조준 칸 + 세로 이웃 칸을 나란히 보여준다. 실제로도 둘은 항상 같은 색이다
+                // (BlockHighlight 가 메쉬·머티리얼을 공유한다 — SetSecondary 문서 참고).
+                var drill = Add(root.transform, "Highlight_Drill");
+                var drillColor = Color.Lerp(drill.idleColor, drill.breakingColor, 0.5f);
+                var drillPrimary = new Vector3Int(40, WorldSettings.YOfDepth(43), 34);
+                var drillSecondary = new Vector3Int(40, WorldSettings.YOfDepth(44), 34);
+                drill.SetTarget(drillPrimary, drillColor);
+                drill.SetSecondary(drillSecondary, drillColor);
+
+                Shoot(cam, outputDir, "60_drill_two_cell_highlight.png",
+                      new Vector3(36f, WorldSettings.YOfDepth(43) + 1f, 31f),
+                      new Vector3(40.3f, WorldSettings.YOfDepth(43) - 0.3f, 34f),
+                      "드릴 하이라이트 — 조준 칸 + 세로 이웃 칸을 동시에 표시(항상 같은 진행률 색)");
             }
             finally
             {

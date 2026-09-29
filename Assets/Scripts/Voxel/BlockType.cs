@@ -1,7 +1,7 @@
 namespace ProjectMine.Voxel
 {
     /// <summary>
-    /// SPEC 3장의 지층과 광석.
+    /// SPEC 3장 + 2e-1(17장)의 지층과 광석.
     /// </summary>
     public enum BlockType : byte
     {
@@ -12,7 +12,10 @@ namespace ProjectMine.Voxel
         HardStone = 4,     // 단단한 돌 (깊이 12~24)
         BedrockB = 5,      // 암반층 B  (깊이 25~26) - 강철 곡괭이 필요
         DeepStone = 6,     // 심층암    (깊이 27~37)
-        BedrockFloor = 7,  // 바닥 암반 (깊이 38~39) - 1단계에서는 파괴 불가
+
+        // 옛 "바닥 암반"(깊이 38~39). 2e-1 이전에는 파괴 불가였지만, 이제는 **드릴 전용 관문**이다 —
+        // 곡괭이(강철까지)로는 여전히 못 뚫는다. 맵의 진짜 바닥은 BedrockBottom 이 새로 맡는다.
+        BedrockC = 7,
 
         // SPEC 3장 자원 분포. 광석은 그 깊이의 모암을 대체하며, 경도도 모암을 따른다.
         CopperOre = 8,     // 구리 (깊이 3~)
@@ -24,5 +27,16 @@ namespace ProjectMine.Voxel
         CopperVein = 11,
         IronVein = 12,
         GoldVein = 13,
+
+        // 2e-1(17장) 깊이 40 아래 전용 광석/광맥. 용광로에 못 들어간다(FurnaceSpec.MetalOf 미등록).
+        DiamondOre = 14,
+        EmeraldOre = 15,
+        DiamondVein = 16,
+        EmeraldVein = 17,
+
+        // 2e-1 새 지층 (깊이 40~63). 40~50 규암, 51~61 심연암, 62~63 진짜 바닥(파괴 불가, 드릴도 못 뚫음).
+        Quartzite = 18,      // 심연 규암 (깊이 40~50)
+        AbyssalStone = 19,   // 심연암    (깊이 51~61)
+        BedrockBottom = 20,  // 맵 최하단 바닥 암반 (깊이 62~63) - 드릴로도 파괴 불가
     }
 }

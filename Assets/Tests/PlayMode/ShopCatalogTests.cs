@@ -81,9 +81,9 @@ namespace ProjectMine.Tests
             }
 
             Debug.Log(sb.ToString());
-            Assert.AreEqual(25, ShopCatalog.All.Length,
-                            "카탈로그 항목 수가 바뀌었다. 곡괭이 3 + 수레 1 + 추출기 3 + 용광로·주조기·조합기 3(2d-2) + 상자 1 " +
-                            "+ 컨베이어 8(정밀좌·정밀우 포함) + 레일 2 + 레버 1 + 하역장·적재장 2 + 판매기 1 = 25");
+            Assert.AreEqual(26, ShopCatalog.All.Length,
+                            "카탈로그 항목 수가 바뀌었다. 곡괭이 3 + 드릴 1(2e-1) + 수레 1 + 추출기 3 + 용광로·주조기·조합기 3(2d-2) + 상자 1 " +
+                            "+ 컨베이어 8(정밀좌·정밀우 포함) + 레일 2 + 레버 1 + 하역장·적재장 2 + 판매기 1 = 26");
         }
 
         [UnityTest]
@@ -155,7 +155,7 @@ namespace ProjectMine.Tests
                       $"        패널 {panel.sizeDelta.x:0} x {panel.sizeDelta.y:0}\n" +
                       $"        화면 {Screen.width} x {Screen.height}\n" +
                       $"        차지 범위 x {minX:0}~{maxX:0}, y {minY:0}~{maxY:0}\n" +
-                      $"        카탈로그 {ShopCatalog.All.Length}개 항목 + 판매 4행 + 상환 3버튼");
+                      $"        카탈로그 {ShopCatalog.All.Length}개 항목 + 판매 6행(2e-1: 다이아몬드·에메랄드 추가) + 상환 3버튼");
 
             Assert.GreaterOrEqual(minX, -1f, "패널이 화면 왼쪽으로 넘친다");
             Assert.LessOrEqual(maxX, Screen.width + 1f, "패널이 화면 오른쪽으로 넘친다");

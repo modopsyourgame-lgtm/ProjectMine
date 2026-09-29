@@ -138,13 +138,13 @@ namespace ProjectMine.Tests
                       $"        행 하나당 {perRow:0}px — 빈 칸이 남지 않는다");
 
             Assert.AreEqual(1, oneRowCount);
-            Assert.AreEqual(4, fourRowCount);
+            Assert.AreEqual(6, fourRowCount, "2e-1: 다이아몬드·에메랄드가 늘어 4행이 아니라 6행이다");
             Assert.Less(oneRow, fourRows, "행이 줄었는데 패널 높이가 그대로다");
             Assert.AreEqual(34f, perRow, 0.01f, "높이 차이가 행 높이와 맞지 않는다 — 빈 칸이 남는다");
         }
 
         [UnityTest]
-        public IEnumerator 상자와_수레는_네_행을_그대로_유지한다()
+        public IEnumerator 상자와_수레는_여섯_행을_그대로_유지한다()
         {
             var cart = bootstrap.CartView;
             cart.Open();
@@ -155,14 +155,14 @@ namespace ProjectMine.Tests
             bootstrap.Interactor.SetMachineOpen(true, box, "상자");
             yield return null;
 
-            Debug.Log($"[검증] 여러 종류를 담는 컨테이너는 4행 유지\n" +
+            Debug.Log($"[검증] 여러 종류를 담는 컨테이너는 6행 유지(2e-1: 다이아몬드·에메랄드 추가)\n" +
                       $"        광산수레 {cart.RowCount}행 / 버튼 {cart.ButtonCount}개, 높이 {cart.PanelSize.y:0}px\n" +
                       $"        상자     {view.RowCount}행 / 버튼 {view.ButtonCount}개, 높이 {view.PanelSize.y:0}px");
 
-            Assert.AreEqual(4, cart.RowCount, "수레 행이 줄었다");
-            Assert.AreEqual(16, cart.ButtonCount, "수레 버튼이 줄었다");
-            Assert.AreEqual(4, view.RowCount, "상자 행이 줄었다");
-            Assert.AreEqual(16, view.ButtonCount, "상자 버튼이 줄었다");
+            Assert.AreEqual(6, cart.RowCount, "수레 행이 줄었다");
+            Assert.AreEqual(24, cart.ButtonCount, "수레 버튼이 줄었다");
+            Assert.AreEqual(6, view.RowCount, "상자 행이 줄었다");
+            Assert.AreEqual(24, view.ButtonCount, "상자 버튼이 줄었다");
         }
 
         [UnityTest]
