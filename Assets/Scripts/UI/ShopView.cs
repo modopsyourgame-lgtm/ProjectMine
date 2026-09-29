@@ -56,7 +56,10 @@ namespace ProjectMine.UI
         // 2d-1 에서 컨베이어 2행(정밀좌·정밀우)이 늘고 판매기는 상자 구획에 얹었다(SectionTitle "상자").
         // 그래도 실측 1076px 로 1060 을 넘겨, 이번엔 패널만 키우는 대신 RowHeight(34→30)와 구획 사이
         // 간격(10→6)을 줄여 내용 자체를 줄였다 — 패널을 계속 키우면 언젠가 1080 천장에 막힌다.
-        const float PanelHeight = 1000f;
+        // 2d-2 에서 용광로·주조기·조합기 3행이 늘었다. 새 구획을 열지 않고 "추출기" 구획에 얹었는데도
+        // (ShopCatalog.SectionTitle 주석 참고) 90px 이 늘어 1000 을 다시 넘겼다 — 패널을 1060 으로 올린다.
+        // 실측치는 ConveyorPlacementTests 의 패널 높이 테스트가 재확인한다.
+        const float PanelHeight = 1060f;
 
         static readonly ItemType[] SellableItems =
         {
@@ -342,6 +345,9 @@ namespace ProjectMine.UI
                     ShopGoodKind.Rail => (RailKind)good.Variant == RailKind.Ramp ? "한 칸에 1블록 오름" : "수레 자동 주행",
                     ShopGoodKind.Lever => "수레 출발/호출",
                     ShopGoodKind.Dock => (DockMode)good.Variant == DockMode.Load ? "벨트·상자 → 수레" : "수레 → 벨트·상자",
+                    ShopGoodKind.Furnace => $"초당 {FurnaceSpec.MeltRate:0.#}개 녹임",
+                    ShopGoodKind.Caster => $"초당 {FurnaceSpec.CastRate:0.#}개 주조",
+                    ShopGoodKind.Combiner => $"초당 {FurnaceSpec.CombineRate:0.#}개 조합",
                     _ => "",
                 };
 

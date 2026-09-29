@@ -131,6 +131,26 @@ namespace ProjectMine.Economy
         /// </summary>
         public const int VendorPrice = 300;
 
+        /// <summary>
+        /// 2d-2 용광로 600 — 다음 자동화 계층을 여는 핵심 설치물이라 대형 추출기(6,000)까지는 아니어도
+        /// 지금까지 가장 비싼 "생산" 설치물(추출기 휴대용 300)보다는 확실히 비싸야 한다. 수레(400)
+        /// 다음, 고정형 추출기(1,500) 전 — "자동화를 한 단계 더 깊이 넣는 투자" 로 읽히는 자리.
+        /// </summary>
+        public const int FurnacePrice = 600;
+
+        /// <summary>
+        /// 2d-2 주조기 350 — 하역장·적재장(250, 구간 하나만 자동화)보다 비싸되 용광로(600)보다는 싸다.
+        /// 주조기 혼자서는 아무것도 못 만든다(용광로가 있어야 값어치가 생긴다)는 점이 하역장·적재장이
+        /// "수레 없이는 소용없다" 던 것과 같은 자리다.
+        /// </summary>
+        public const int CasterPrice = 350;
+
+        /// <summary>
+        /// 2d-2 조합기 500 — 주조기보다 비싸다(용광로 두 대가 붙어야 도는 더 까다로운 레시피라서다),
+        /// 그렇다고 용광로 한 대 값(600)을 넘길 이유는 없다.
+        /// </summary>
+        public const int CombinerPrice = 500;
+
         /// <summary>SPEC 7장 장비 판매가 = 구매가의 70%.</summary>
         public static int PickaxeResale(PickaxeTier tier) =>
             Mathf.FloorToInt(PickaxePrice(tier) * EquipmentResaleRate);

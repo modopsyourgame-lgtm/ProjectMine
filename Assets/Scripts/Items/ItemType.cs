@@ -6,7 +6,7 @@ namespace ProjectMine.Items
     /// <summary>
     /// 인벤에 들어가는 모든 것. SPEC 3장 광석 3종 + 6장 사금 + 4장 곡괭이 3종 + 11장 상자·추출기 3종 + 12장 컨베이어 6종
     /// + 14장 레일 2종·레버·하역장 + 4-1 광산수레(레일 전용 설치물 — 인벤 아이템이다) + 15장 판매기·정밀 컨베이어 2종
-    /// (2d-1) — 컨베이어는 이제 8종이다.
+    /// (2d-1) + 16장 주괴 3종·합금 3종·용광로·주조기·조합기 (2d-2) — 컨베이어는 8종, 설치물은 새로 3종 늘었다.
     ///
     /// **값을 바꾸지 마라.** 세이브가 (int) 로 그대로 쓴다. 광석 1~4 는 예전 파일과 같고,
     /// 나머지는 종류별로 10단위 묶음이라 사람이 파일을 읽을 때 무엇인지 보인다.
@@ -46,6 +46,19 @@ namespace ProjectMine.Items
         Vendor = 55,      // 자동 판매기 (2d-1)
 
         Minecart = 60,    // 광산수레 (레일 칸에만 설치, 한 대)
+
+        // 2d-2 가공품 — 새 블록(70대). 설치물이 아니다, 판매기·상점·상자·수레·정밀 컨베이어에서만 다룬다.
+        CopperIngot = 70,
+        IronIngot = 71,
+        GoldIngot = 72,
+        AlloyCopperIron = 73,   // 임시 이름. FurnaceSpec.AlloyOf 가 유일한 원천이다
+        AlloyCopperGold = 74,
+        AlloyIronGold = 75,
+
+        // 2d-2 설치물 — 새 블록(80대).
+        Furnace = 80,
+        Caster = 81,
+        Combiner = 82,
     }
 
     public static class ItemDatabase
@@ -63,24 +76,58 @@ namespace ProjectMine.Items
             ItemType.Rail, ItemType.RailRamp, ItemType.Lever, ItemType.Dock, ItemType.Loader,
             ItemType.Vendor,
             ItemType.Minecart,
+            ItemType.CopperIngot, ItemType.IronIngot, ItemType.GoldIngot,
+            ItemType.AlloyCopperIron, ItemType.AlloyCopperGold, ItemType.AlloyIronGold,
+            ItemType.Furnace, ItemType.Caster, ItemType.Combiner,
         };
 
-        /// <summary>상점에 파는 것 = 광석과 사금뿐. 장비는 별도 경로(구매가의 70%)로 되판다.</summary>
+        /// <summary>상점에 파는 것 = 광석과 사금뿐. 장비는 별도 경로(구매가의 70%)로 되판다. 가공품은 여기 없다 —
+        /// SellEverything·InventoryTransfer.MoveEverything 은 "광석만" 이 그대로 맞다(2d-2 이전부터의 범위).</summary>
         public static readonly ItemType[] Ores =
         {
             ItemType.CopperOre, ItemType.IronOre, ItemType.GoldOre, ItemType.GoldDust,
         };
 
+        /// <summary>2d-2 가공품 — 주괴 3종 + 합금 3종. 설치물이 아니다, 판매기가 광석과 똑같이 판다.</summary>
+        public static readonly ItemType[] Refined =
+        {
+            ItemType.CopperIngot, ItemType.IronIngot, ItemType.GoldIngot,
+            ItemType.AlloyCopperIron, ItemType.AlloyCopperGold, ItemType.AlloyIronGold,
+        };
+
+        /// <summary>
+        /// 정밀 컨베이어가 지정할 수 있는 것, 벨트 위에서 실제로 그려지는 것 — 광석 4종 + 가공품 6종.
+        /// <see cref="Ores"/> 는 일부러 안 건드렸다(상점 일괄 판매·수레↔인벤 일괄 이동은 여전히 광석만이다) —
+        /// 여기(PrecisionConveyorView, ConveyorRenderer)만 가공품까지 넓힌다.
+        /// </summary>
+        public static readonly ItemType[] FilterableItems = BuildFilterableItems();
+
+        static ItemType[] BuildFilterableItems()
+        {
+            var list = new ItemType[Ores.Length + Refined.Length];
+            Ores.CopyTo(list, 0);
+            Refined.CopyTo(list, Ores.Length);
+            return list;
+        }
+
         public static bool IsOre(ItemType type) =>
             type == ItemType.CopperOre || type == ItemType.IronOre
             || type == ItemType.GoldOre || type == ItemType.GoldDust;
 
+        public static bool IsRefined(ItemType type) =>
+            type == ItemType.CopperIngot || type == ItemType.IronIngot || type == ItemType.GoldIngot
+            || type == ItemType.AlloyCopperIron || type == ItemType.AlloyCopperGold || type == ItemType.AlloyIronGold;
+
         public static bool IsPickaxe(ItemType type) =>
             type == ItemType.WoodPickaxe || type == ItemType.IronPickaxe || type == ItemType.SteelPickaxe;
 
+        public static bool IsSmelter(ItemType type) =>
+            type == ItemType.Furnace || type == ItemType.Caster || type == ItemType.Combiner;
+
         public static bool IsPlaceable(ItemType type) =>
             type == ItemType.StorageBox || IsExtractor(type) || IsConveyor(type) || IsRail(type)
-            || type == ItemType.Lever || IsDock(type) || type == ItemType.Minecart || type == ItemType.Vendor;
+            || type == ItemType.Lever || IsDock(type) || type == ItemType.Minecart || type == ItemType.Vendor
+            || IsSmelter(type);
 
         public static bool IsDock(ItemType type) => type == ItemType.Dock || type == ItemType.Loader;
 
@@ -126,6 +173,9 @@ namespace ProjectMine.Items
                 case PlaceableKind.StorageBox: return ItemType.StorageBox;
                 case PlaceableKind.Vendor: return ItemType.Vendor;
                 case PlaceableKind.Minecart: return ItemType.Minecart;
+                case PlaceableKind.Furnace: return ItemType.Furnace;
+                case PlaceableKind.Caster: return ItemType.Caster;
+                case PlaceableKind.Combiner: return ItemType.Combiner;
                 case PlaceableKind.Extractor:
                     switch ((ExtractorTier)p.Variant)
                     {
@@ -159,6 +209,9 @@ namespace ProjectMine.Items
             if (type == ItemType.StorageBox) { placeable = new Placeable(PlaceableKind.StorageBox); return true; }
             if (type == ItemType.Vendor) { placeable = new Placeable(PlaceableKind.Vendor); return true; }
             if (type == ItemType.Minecart) { placeable = new Placeable(PlaceableKind.Minecart); return true; }
+            if (type == ItemType.Furnace) { placeable = new Placeable(PlaceableKind.Furnace); return true; }
+            if (type == ItemType.Caster) { placeable = new Placeable(PlaceableKind.Caster); return true; }
+            if (type == ItemType.Combiner) { placeable = new Placeable(PlaceableKind.Combiner); return true; }
             if (IsExtractor(type))
             {
                 placeable = new Placeable(PlaceableKind.Extractor, (int)type - (int)ItemType.ExtractorPortable);
@@ -214,6 +267,15 @@ namespace ProjectMine.Items
                 case ItemType.Dock: return "하역";
                 case ItemType.Loader: return "적재";
                 case ItemType.Vendor: return "판매";
+                case ItemType.CopperIngot: return "Cu괴";
+                case ItemType.IronIngot: return "Fe괴";
+                case ItemType.GoldIngot: return "Au괴";
+                case ItemType.AlloyCopperIron: return "CuFe합";
+                case ItemType.AlloyCopperGold: return "CuAu합";
+                case ItemType.AlloyIronGold: return "FeAu합";
+                case ItemType.Furnace: return "용광";
+                case ItemType.Caster: return "주조";
+                case ItemType.Combiner: return "조합";
                 default: return "";
             }
         }
@@ -248,6 +310,15 @@ namespace ProjectMine.Items
                 case ItemType.Dock: return "하역장";
                 case ItemType.Loader: return "적재장";
                 case ItemType.Vendor: return "자동 판매기";
+                case ItemType.CopperIngot: return "구리 주괴";
+                case ItemType.IronIngot: return "철 주괴";
+                case ItemType.GoldIngot: return "금 주괴";
+                case ItemType.AlloyCopperIron: return "구리철 합금";
+                case ItemType.AlloyCopperGold: return "구리금 합금";
+                case ItemType.AlloyIronGold: return "철금 합금";
+                case ItemType.Furnace: return "용광로";
+                case ItemType.Caster: return "주조기";
+                case ItemType.Combiner: return "조합기";
                 default: return "없음";
             }
         }
@@ -270,6 +341,16 @@ namespace ProjectMine.Items
         /// 기준가를 올리면 같은 배수가 심층의 금에도 그대로 붙어 후반이 통째로 부풀어 오른다.
         /// 그래서 구리만 1 -> 2 로 올렸다. 철 3 / 금 10 은 SPEC 원래 값 그대로다.
         /// </summary>
+        /// <summary>
+        /// 2d-2 가공품 가격 근거 — "임시값, 광석보다 확실히 비싸게" (SPEC 16장). 이 표(RelativeValue x 35)를
+        /// 그대로 재사용한다. 새 판매가 계산식을 하나 더 만들지 않는다 — PriceTable.SellPrice 는 이미
+        /// RelativeValue 하나만 보므로, 가공품도 여기에 값을 매기는 순간 판매기·상점에서 자동으로 팔린다
+        /// (2d-1 이 판매기를 "판매가가 매겨진 것이면 받는다" 로 설계해 둔 덕이다).
+        ///
+        /// 주괴 = 원광석의 정확히 2배(제련 마진). 합금 = 두 주괴 상대가치의 합에 20%를 얹는다 — 용광로
+        /// 두 대가 붙어야 하는 조합기 레시피가 주괴보다 손이 더 간다는 것을 값으로 반영한다.
+        /// 구리철 12(420) / 구리금 29(1,015) / 철금 31(1,085). 전부 밸런스는 나중에 한 번에 잡는다.
+        /// </summary>
         public static int RelativeValue(ItemType type)
         {
             switch (type)
@@ -277,6 +358,12 @@ namespace ProjectMine.Items
                 case ItemType.CopperOre: return 2;
                 case ItemType.IronOre: return 3;
                 case ItemType.GoldOre: return 10;
+                case ItemType.CopperIngot: return 4;
+                case ItemType.IronIngot: return 6;
+                case ItemType.GoldIngot: return 20;
+                case ItemType.AlloyCopperIron: return 12;
+                case ItemType.AlloyCopperGold: return 29;
+                case ItemType.AlloyIronGold: return 31;
                 // 사금은 SPEC 6장이 절대가(개당 5)를 직접 정하므로 상대 가치 체계에 넣지 않는다.
                 // 장비는 상점 되팔기(구매가의 70%)라 여기 없다.
                 default: return 0;

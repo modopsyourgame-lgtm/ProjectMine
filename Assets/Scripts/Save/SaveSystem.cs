@@ -207,6 +207,7 @@ namespace ProjectMine.Save
             CaptureConveyors(file, yard);
             CaptureRails(file, yard);
             CaptureVendors(file, yard);
+            CaptureSmelters(file, yard);
         }
 
         /// <summary>2d-1 자동 판매기. 상태가 없다 — 자리와 누계뿐.</summary>
@@ -221,6 +222,51 @@ namespace ProjectMine.Save
                         soldCount = v.SoldCount, revenue = v.Revenue,
                     });
             file.machines.vendors = vendors.ToArray();
+        }
+
+        /// <summary>2d-2 용광로/주조기/조합기. 붙은 용광로는 저장하지 않는다(FurnaceSave 주석 참고).</summary>
+        static void CaptureSmelters(SaveFile file, MachineYard yard)
+        {
+            var furnaces = new List<FurnaceSave>();
+            foreach (var f in yard.Furnaces)
+            {
+                if (f == null) continue;
+                var slot = f.OreBuffer.GetSlot(0);
+                furnaces.Add(new FurnaceSave
+                {
+                    cellX = f.Cell.x, cellY = f.Cell.y, cellZ = f.Cell.z,
+                    oreItemType = (int)slot.Type, oreCount = slot.Count,
+                    moltenAmount = f.MoltenAmount,
+                    lockedMetal = f.LockedMetal.HasValue ? (int)f.LockedMetal.Value : -1,
+                });
+            }
+            file.machines.furnaces = furnaces.ToArray();
+
+            var casters = new List<CasterSave>();
+            foreach (var c in yard.Casters)
+            {
+                if (c == null) continue;
+                var slot = c.OutputBuffer.GetSlot(0);
+                casters.Add(new CasterSave
+                {
+                    cellX = c.Cell.x, cellY = c.Cell.y, cellZ = c.Cell.z,
+                    outputItemType = (int)slot.Type, outputCount = slot.Count,
+                });
+            }
+            file.machines.casters = casters.ToArray();
+
+            var combiners = new List<CombinerSave>();
+            foreach (var c in yard.Combiners)
+            {
+                if (c == null) continue;
+                var slot = c.OutputBuffer.GetSlot(0);
+                combiners.Add(new CombinerSave
+                {
+                    cellX = c.Cell.x, cellY = c.Cell.y, cellZ = c.Cell.z,
+                    outputItemType = (int)slot.Type, outputCount = slot.Count,
+                });
+            }
+            file.machines.combiners = combiners.ToArray();
         }
 
         /// <summary>2c 레일·레버·하역장.</summary>
@@ -330,6 +376,19 @@ namespace ProjectMine.Save
             if (file.machines.vendors != null)
                 foreach (var v in file.machines.vendors)
                     yard.RestoreVendor(new Vector3Int(v.cellX, v.cellY, v.cellZ), v.soldCount, v.revenue);
+
+            // 2d-2: 용광로/주조기/조합기도 순서가 상관없다 — 주조기·조합기는 붙은 용광로를 저장하지 않고
+            // 매 프레임 인접 칸에서 다시 찾으므로(FurnaceSave 주석), 용광로가 먼저 복원되지 않아도 된다.
+            if (file.machines.furnaces != null)
+                foreach (var f in file.machines.furnaces)
+                    yard.RestoreFurnace(new Vector3Int(f.cellX, f.cellY, f.cellZ),
+                                        (ItemType)f.oreItemType, f.oreCount, f.moltenAmount, f.lockedMetal);
+            if (file.machines.casters != null)
+                foreach (var c in file.machines.casters)
+                    yard.RestoreCaster(new Vector3Int(c.cellX, c.cellY, c.cellZ), (ItemType)c.outputItemType, c.outputCount);
+            if (file.machines.combiners != null)
+                foreach (var c in file.machines.combiners)
+                    yard.RestoreCombiner(new Vector3Int(c.cellX, c.cellY, c.cellZ), (ItemType)c.outputItemType, c.outputCount);
         }
 
         public static SaveReport Save(VoxelWorld world, Transform player, FirstPersonController controller,

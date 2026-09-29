@@ -130,6 +130,13 @@ namespace ProjectMine.Save
 
         /// <summary>2d-1 (버전 9). 자동 판매기 — 광맥과 달리 결정론적이지 않으므로 저장한다.</summary>
         public VendorSave[] vendors = Array.Empty<VendorSave>();
+
+        /// <summary>2d-2 (버전 10). 용광로/주조기/조합기. 주조기·조합기가 어느 용광로에 붙었는지는
+        /// 저장하지 않는다 — 매 프레임 인접 칸에서 다시 찾으므로(Extractor 의 배출구와 같은 방식)
+        /// 지형(용광로 배치)만 같으면 복원 순서와 무관하게 저절로 다시 이어진다.</summary>
+        public FurnaceSave[] furnaces = Array.Empty<FurnaceSave>();
+        public CasterSave[] casters = Array.Empty<CasterSave>();
+        public CombinerSave[] combiners = Array.Empty<CombinerSave>();
     }
 
     /// <summary>2d-1 자동 판매기. 상태가 없다 — 자리와 누계(팔린 개수·매출)뿐.</summary>
@@ -139,6 +146,40 @@ namespace ProjectMine.Save
         public int cellX, cellY, cellZ;
         public int soldCount;
         public int revenue;
+    }
+
+    /// <summary>2d-2 용광로. 녹은 금속(moltenAmount)은 아이템이 아니라 여기서만 정수로 남는다.</summary>
+    [Serializable]
+    public class FurnaceSave
+    {
+        public int cellX, cellY, cellZ;
+
+        /// <summary>투입 버퍼에 든 광석(ItemType). 없으면 0.</summary>
+        public int oreItemType;
+        public int oreCount;
+
+        public int moltenAmount;
+
+        /// <summary>MetalKind. 잠겨 있지 않으면 -1.</summary>
+        public int lockedMetal = -1;
+    }
+
+    /// <summary>2d-2 주조기. 버퍼(만들어 둔 주괴)만 남는다 — 붙은 용광로는 저장하지 않는다(위 MachineSave 주석 참고).</summary>
+    [Serializable]
+    public class CasterSave
+    {
+        public int cellX, cellY, cellZ;
+        public int outputItemType;
+        public int outputCount;
+    }
+
+    /// <summary>2d-2 조합기. 주조기와 같은 모양(버퍼만 저장).</summary>
+    [Serializable]
+    public class CombinerSave
+    {
+        public int cellX, cellY, cellZ;
+        public int outputItemType;
+        public int outputCount;
     }
 
     /// <summary>2c 레일 한 칸. 표면 추종(kind 2)도 그대로 저장한다 — 복원은 판정 없이 놓으므로 종류를 다시 계산하지 않는다.</summary>
@@ -249,6 +290,8 @@ namespace ProjectMine.Save
         /// <summary>
         /// 형식이 바뀔 때마다 올린다. 저장 대상이 추가되면 반드시 함께 올려야 한다.
         ///
+        /// 10 — 2d-2. 용광로(칸·투입 광석·녹은 금속량·잠긴 금속) / 주조기·조합기(칸·주괴·합금 버퍼) 추가.
+        ///     붙은 용광로는 저장하지 않는다 — 매 프레임 인접 칸에서 다시 찾는다(FurnaceSave 주석 참고).
         /// 9 — 2d-1. 자동 판매기(칸·누적 판매 개수·누적 매출) 추가. ConveyorSave 에 정밀좌·정밀우의
         ///     지정 광종(filterItem) 필드 추가 — 다른 종류는 항상 0.
         /// 8 — 수레가 레일 전용 설치물이 됐다. MinecartSave 의 owned·pos·yaw → placed·cell (복원이 레일 조각에서 정렬한다).
@@ -264,7 +307,7 @@ namespace ProjectMine.Save
         /// 2 — 광산수레(위치 + 인벤 20칸 + 보유 여부) 추가.
         /// 1 — 첫 형식. 플레이어 / 경제 / 인벤 / 곡괭이 / 복셀 델타.
         /// </summary>
-        public const int CurrentVersion = 9;
+        public const int CurrentVersion = 10;
 
         /// <summary>슬롯은 하나면 충분하다 (SPEC 10장).</summary>
         public const string FileName = "save01.json";

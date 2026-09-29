@@ -45,6 +45,19 @@ namespace ProjectMine.World
         public Material dockMaterial;
         public Material vendorMaterial;
 
+        [Header("2d-2 용광로 / 주조기 / 조합기")]
+        public Material furnaceMaterial;
+        public Material casterMaterial;
+        public Material combinerMaterial;
+        /// <summary>표식 색 — 용광로가 지금 녹이는 금속(비었으면 idle). 셋 다 GameBootstrap 이 넣어준다.</summary>
+        public Material furnaceIdleMaterial;
+        public Material furnaceCopperMaterial;
+        public Material furnaceIronMaterial;
+        public Material furnaceGoldMaterial;
+        /// <summary>표식 색 — 주조기·조합기가 용광로에 붙었는가(연결됨=초록 / 안 됨=회색).</summary>
+        public Material linkedMaterial;
+        public Material unlinkedMaterial;
+
         /// <summary>2d-1 판매 크레딧. GameBootstrap 이 Shop 과 같은 인스턴스를 넣어준다 — 소지금은 한 곳뿐이다.</summary>
         public Economy.Finances Finances { get; set; }
 
@@ -152,6 +165,24 @@ namespace ProjectMine.World
         public int VendorCount => vendors.Count;
         public Vendor VendorAtCell(Vector3Int cell) => vendorAt.TryGetValue(cell, out var v) ? v : null;
 
+        // ── 2d-2 용광로·주조기·조합기 ──
+        readonly List<Furnace> furnaces = new List<Furnace>();
+        readonly Dictionary<Vector3Int, Furnace> furnaceAt = new Dictionary<Vector3Int, Furnace>();
+        readonly List<Caster> casters = new List<Caster>();
+        readonly Dictionary<Vector3Int, Caster> casterAt = new Dictionary<Vector3Int, Caster>();
+        readonly List<Combiner> combiners = new List<Combiner>();
+        readonly Dictionary<Vector3Int, Combiner> combinerAt = new Dictionary<Vector3Int, Combiner>();
+
+        public IReadOnlyList<Furnace> Furnaces => furnaces;
+        public IReadOnlyList<Caster> Casters => casters;
+        public IReadOnlyList<Combiner> Combiners => combiners;
+        public int FurnaceCount => furnaces.Count;
+        public int CasterCount => casters.Count;
+        public int CombinerCount => combiners.Count;
+        public Furnace FurnaceAtCell(Vector3Int cell) => furnaceAt.TryGetValue(cell, out var f) ? f : null;
+        public Caster CasterAtCell(Vector3Int cell) => casterAt.TryGetValue(cell, out var c) ? c : null;
+        public Combiner CombinerAtCell(Vector3Int cell) => combinerAt.TryGetValue(cell, out var c) ? c : null;
+
         // ── 2c 레일·레버·하역장 ──
         /// <summary>레일망. 컨베이어망과 같이 여기가 소유한다.</summary>
         public RailNetwork Rails { get; private set; }
@@ -192,7 +223,7 @@ namespace ProjectMine.World
 
         void Awake()
         {
-            Conveyors = new ConveyorNetwork { World = world, SinkAt = SinkAtCell, SellAt = TrySell, OccupiedBy = OccupantOf };
+            Conveyors = new ConveyorNetwork { World = world, SinkAt = SinkAtCell, SellAt = TrySell, MeltAt = TryMelt, OccupiedBy = OccupantOf };
             Rails = new RailNetwork { World = world, OccupiedBy = RailOccupantOf };
         }
 
@@ -203,6 +234,7 @@ namespace ProjectMine.World
             Conveyors.World = world;
             Conveyors.SinkAt = SinkAtCell;
             Conveyors.SellAt = TrySell;
+            Conveyors.MeltAt = TryMelt;
             Conveyors.OccupiedBy = OccupantOf;
             if (Rails == null) Rails = new RailNetwork();
             Rails.World = world;
@@ -236,6 +268,9 @@ namespace ProjectMine.World
             if (leverAt.ContainsKey(cell)) return "레버";
             if (dockAt.ContainsKey(cell)) return "하역장";
             if (vendorAt.ContainsKey(cell)) return "판매기";
+            if (furnaceAt.ContainsKey(cell)) return "용광로";
+            if (casterAt.ContainsKey(cell)) return "주조기";
+            if (combinerAt.ContainsKey(cell)) return "조합기";
             if (Rails != null && Rails.Has(cell)) return "레일";
             return null;
         }
@@ -248,6 +283,9 @@ namespace ProjectMine.World
             if (leverAt.ContainsKey(cell)) return "레버";
             if (dockAt.ContainsKey(cell)) return "하역장";
             if (vendorAt.ContainsKey(cell)) return "판매기";
+            if (furnaceAt.ContainsKey(cell)) return "용광로";
+            if (casterAt.ContainsKey(cell)) return "주조기";
+            if (combinerAt.ContainsKey(cell)) return "조합기";
             if (Conveyors != null && Conveyors.Has(cell)) return "컨베이어";
             return null;
         }
@@ -265,6 +303,15 @@ namespace ProjectMine.World
             vendor.RecordSale(price);
             Finances?.Earn(price);
             return true;
+        }
+
+        /// <summary>
+        /// target 칸에 용광로가 있고 item 이 광석/사금이면 받아 녹이기 시작한다(2d-2). 이미 다른 광종으로
+        /// 잠겨 있거나 버퍼가 가득 찼으면 Furnace.TryAcceptOre 자체가 거부한다 — 그때는 벨트가 역압으로 멈춘다.
+        /// </summary>
+        bool TryMelt(Vector3Int target, Items.ItemType item)
+        {
+            return furnaceAt.TryGetValue(target, out var furnace) && furnace.TryAcceptOre(item);
         }
 
         public IReadOnlyCollection<Extractor> Extractors => byVein.Values;
@@ -549,6 +596,198 @@ namespace ProjectMine.World
             return vendor;
         }
 
+        // ═══════════════════════════════════════════════════════════════════
+        // 2d-2 — 용광로 / 주조기 / 조합기
+        // ═══════════════════════════════════════════════════════════════════
+        //
+        // 셋 다 Vendor 와 같은 모양(List + Dictionary<Vector3Int,T>, Spawn/Install/Remove/Restore)을
+        // 그대로 따른다. **위치 제한은 없다** — Vendor 의 "지상만" 검사(CanInstallVendor 맨 앞줄)는
+        // 여기 옮기지 않는다(SPEC 16장 "설치 위치 제한을 두지 않는다").
+
+        public bool CanInstallFurnace(Vector3Int cell, out string reason) => CanInstallSmelter(cell, "용광로", out reason);
+        public bool CanInstallCaster(Vector3Int cell, out string reason) => CanInstallSmelter(cell, "주조기", out reason);
+        public bool CanInstallCombiner(Vector3Int cell, out string reason) => CanInstallSmelter(cell, "조합기", out reason);
+
+        /// <summary>용광로·주조기·조합기 공통 자리 판정 — 상자와 같은 규칙(위치 제한 없음).</summary>
+        bool CanInstallSmelter(Vector3Int cell, string displayName, out string reason)
+        {
+            if (furnaceAt.ContainsKey(cell) || casterAt.ContainsKey(cell) || combinerAt.ContainsKey(cell))
+            { reason = $"이미 {Korean.Subject(displayName)} 있다"; return false; }
+            if (Conveyors == null) { reason = null; return true; }
+
+            if (cell.y == 0 && SurfaceWorld.IsGroundPlaneCell(cell) && SurfaceWorld.IsPondCell(cell)) { reason = ConveyorNetwork.PondReason; return false; }
+            if (!ConveyorSettings.InBoundsWithSurface(cell)) { reason = "여기엔 놓을 수 없다"; return false; }
+            if (SurfaceWorld.IsBlockedByStructure(cell, out reason)) return false;
+            if (!Conveyors.IsCellFree(cell)) { reason = "블록 안에는 놓을 수 없다"; return false; }
+            if (extractorCells.Contains(cell)) { reason = "추출기가 있는 칸이다"; return false; }
+            string occupant = OccupantOf(cell);
+            if (occupant != null) { reason = $"{Korean.Subject(occupant)} 있는 칸이다"; return false; }
+            if (!Conveyors.HasSupport(cell)) { reason = "바닥이 필요하다 (고체 블록 위에만)"; return false; }
+
+            reason = null;
+            return true;
+        }
+
+        public Furnace InstallFurnace(Vector3Int cell, int fromSlot = -1)
+        {
+            if (!CanInstallFurnace(cell, out _)) return null;
+            if (!Consume(Items.ItemType.Furnace, fromSlot)) return null;
+            var furnace = SpawnFurnace(cell);
+            Debug.Log($"[용광로] 설치 @ 칸 {cell} — 설치된 용광로 {furnaces.Count}대");
+            return furnace;
+        }
+
+        public Caster InstallCaster(Vector3Int cell, int fromSlot = -1)
+        {
+            if (!CanInstallCaster(cell, out _)) return null;
+            if (!Consume(Items.ItemType.Caster, fromSlot)) return null;
+            var caster = SpawnCaster(cell);
+            Debug.Log($"[주조기] 설치 @ 칸 {cell} — 설치된 주조기 {casters.Count}대");
+            return caster;
+        }
+
+        public Combiner InstallCombiner(Vector3Int cell, int fromSlot = -1)
+        {
+            if (!CanInstallCombiner(cell, out _)) return null;
+            if (!Consume(Items.ItemType.Combiner, fromSlot)) return null;
+            var combiner = SpawnCombiner(cell);
+            Debug.Log($"[조합기] 설치 @ 칸 {cell} — 설치된 조합기 {combiners.Count}대");
+            return combiner;
+        }
+
+        Furnace SpawnFurnace(Vector3Int cell)
+        {
+            var go = new GameObject($"Furnace_{cell.x}_{cell.y}_{cell.z}");
+            go.transform.SetParent(transform, false);
+            go.transform.position = new Vector3(cell.x + 0.5f, cell.y, cell.z + 0.5f);
+
+            var furnace = go.AddComponent<Furnace>();
+            furnace.Bind(cell);
+            furnace.BuildBody(furnaceMaterial != null ? furnaceMaterial : boxMaterial);
+            furnace.SetIndicatorMaterial(furnaceIdleMaterial != null ? furnaceIdleMaterial : furnaceMaterial);
+
+            furnaces.Add(furnace);
+            furnaceAt[cell] = furnace;
+            return furnace;
+        }
+
+        Caster SpawnCaster(Vector3Int cell)
+        {
+            var go = new GameObject($"Caster_{cell.x}_{cell.y}_{cell.z}");
+            go.transform.SetParent(transform, false);
+            go.transform.position = new Vector3(cell.x + 0.5f, cell.y, cell.z + 0.5f);
+
+            var caster = go.AddComponent<Caster>();
+            caster.Bind(cell);
+            caster.BuildBody(casterMaterial != null ? casterMaterial : boxMaterial);
+            caster.SetLinkColor(unlinkedMaterial != null ? unlinkedMaterial : casterMaterial);
+
+            casters.Add(caster);
+            casterAt[cell] = caster;
+            return caster;
+        }
+
+        Combiner SpawnCombiner(Vector3Int cell)
+        {
+            var go = new GameObject($"Combiner_{cell.x}_{cell.y}_{cell.z}");
+            go.transform.SetParent(transform, false);
+            go.transform.position = new Vector3(cell.x + 0.5f, cell.y, cell.z + 0.5f);
+
+            var combiner = go.AddComponent<Combiner>();
+            combiner.Bind(cell);
+            combiner.BuildBody(combinerMaterial != null ? combinerMaterial : boxMaterial);
+            combiner.SetLinkColor(unlinkedMaterial != null ? unlinkedMaterial : combinerMaterial);
+
+            combiners.Add(combiner);
+            combinerAt[cell] = combiner;
+            return combiner;
+        }
+
+        /// <summary>
+        /// 철거. 안 녹은 광석(OreBuffer)은 다른 설치물과 같은 규칙으로 인벤에 돌아온다. **녹은 금속은
+        /// 아이템이 아니라 돌려줄 방법이 없다** — 그대로 사라진다(SPEC 16장이 명시한 전제를 그대로 따른다).
+        /// </summary>
+        public bool RemoveFurnace(Furnace furnace)
+        {
+            if (furnace == null || !furnaces.Contains(furnace)) return false;
+            if (!CanTakeBackWithContents(Items.ItemType.Furnace, furnace.OreBuffer)) return false;
+            if (!MoveContentsToPlayer(furnace.OreBuffer, out int moved)) return false;
+
+            int lostMolten = furnace.MoltenAmount;
+            furnaces.Remove(furnace);
+            furnaceAt.Remove(furnace.Cell);
+            PlayerInventory?.Add(Items.ItemType.Furnace, 1);
+            Debug.Log($"[용광로] 철거" + (moved > 0 ? $" — 안 녹은 광석 {moved}개도 인벤으로" : "") +
+                      (lostMolten > 0 ? $", 녹은 금속 {lostMolten}은 아이템이 아니라 사라졌다" : ""));
+
+            Destroy(furnace.gameObject);
+            return true;
+        }
+
+        public bool RemoveCaster(Caster caster)
+        {
+            if (caster == null || !casters.Contains(caster)) return false;
+            if (!CanTakeBackWithContents(Items.ItemType.Caster, caster.OutputBuffer)) return false;
+            if (!MoveContentsToPlayer(caster.OutputBuffer, out int moved)) return false;
+
+            casters.Remove(caster);
+            casterAt.Remove(caster.Cell);
+            PlayerInventory?.Add(Items.ItemType.Caster, 1);
+            Debug.Log($"[주조기] 철거" + (moved > 0 ? $" — 만든 주괴 {moved}개도 인벤으로" : ""));
+
+            Destroy(caster.gameObject);
+            return true;
+        }
+
+        public bool RemoveCombiner(Combiner combiner)
+        {
+            if (combiner == null || !combiners.Contains(combiner)) return false;
+            if (!CanTakeBackWithContents(Items.ItemType.Combiner, combiner.OutputBuffer)) return false;
+            if (!MoveContentsToPlayer(combiner.OutputBuffer, out int moved)) return false;
+
+            combiners.Remove(combiner);
+            combinerAt.Remove(combiner.Cell);
+            PlayerInventory?.Add(Items.ItemType.Combiner, 1);
+            Debug.Log($"[조합기] 철거" + (moved > 0 ? $" — 만든 합금 {moved}개도 인벤으로" : ""));
+
+            Destroy(combiner.gameObject);
+            return true;
+        }
+
+        /// <summary>세이브 복원 전용 — 재고 검사 없이 놓는다.</summary>
+        public Furnace RestoreFurnace(Vector3Int cell, Items.ItemType oreType, int oreCount, int moltenAmount, int lockedMetal)
+        {
+            if (furnaceAt.ContainsKey(cell)) return null;
+            var furnace = SpawnFurnace(cell);
+            furnace.Restore(oreType, oreCount, moltenAmount, lockedMetal);
+            return furnace;
+        }
+
+        public Caster RestoreCaster(Vector3Int cell, Items.ItemType outputType, int outputCount)
+        {
+            if (casterAt.ContainsKey(cell)) return null;
+            var caster = SpawnCaster(cell);
+            caster.Restore(outputType, outputCount);
+            return caster;
+        }
+
+        public Combiner RestoreCombiner(Vector3Int cell, Items.ItemType outputType, int outputCount)
+        {
+            if (combinerAt.ContainsKey(cell)) return null;
+            var combiner = SpawnCombiner(cell);
+            combiner.Restore(outputType, outputCount);
+            return combiner;
+        }
+
+        /// <summary>cell 의 4방위 이웃 중 용광로가 있는 것들. 조합기 판정과 주조기·조합기의 연결 표식이 같이 쓴다.</summary>
+        public int AdjacentFurnaces(Vector3Int cell, Furnace[] buffer)
+        {
+            int n = 0;
+            for (int k = 0; k < 4 && n < buffer.Length; k++)
+                if (furnaceAt.TryGetValue(cell + ((Facing)k).Delta(), out var f)) buffer[n++] = f;
+            return n;
+        }
+
         // --- 찾기 ---
 
         /// <summary>이 지점에서 가장 가까운 설치물. 추출기와 상자를 함께 본다.</summary>
@@ -586,6 +825,24 @@ namespace ProjectMine.World
                 if (v == null) continue;
                 float d = Flat(v.transform.position, point);
                 if (d < bestDistance) { bestDistance = d; best = v; }
+            }
+            foreach (var f in furnaces)
+            {
+                if (f == null) continue;
+                float d = Flat(f.transform.position, point);
+                if (d < bestDistance) { bestDistance = d; best = f; }
+            }
+            foreach (var c in casters)
+            {
+                if (c == null) continue;
+                float d = Flat(c.transform.position, point);
+                if (d < bestDistance) { bestDistance = d; best = c; }
+            }
+            foreach (var c in combiners)
+            {
+                if (c == null) continue;
+                float d = Flat(c.transform.position, point);
+                if (d < bestDistance) { bestDistance = d; best = c; }
             }
             return best;
         }
@@ -654,6 +911,39 @@ namespace ProjectMine.World
             }
 
             Conveyors?.Tick(dt);
+
+            // 2d-2: 벨트가 이번 프레임에 막 넣어준 광석까지 같은 프레임에 녹이도록 Conveyors.Tick 뒤에 둔다
+            // (광석 투입은 Conveyors.Tick 안의 Deliver → MeltAt 경로다 — 추출기처럼 스스로 만들어내지 않는다).
+            foreach (var f in furnaces)
+            {
+                if (f == null) continue;
+                f.Tick(dt);
+                f.SetIndicatorMaterial(FurnaceIndicatorMaterial(f.LockedMetal));
+            }
+
+            foreach (var c in casters)
+            {
+                if (c == null) continue;
+                RefreshFurnaceLinks(c.Cell, out int linkedN);
+                c.SetLinkedFurnaces(furnaceLinkBuffer, linkedN);
+                c.SetLinkColor(linkedN > 0 ? linkedMaterial : unlinkedMaterial);
+                RefreshCasterOutlet(c);
+                DrainCasterOutput(c);
+                c.Tick(dt);
+                DrainCasterOutput(c);
+            }
+
+            foreach (var c in combiners)
+            {
+                if (c == null) continue;
+                RefreshFurnaceLinks(c.Cell, out int linkedN);
+                c.SetLinkedFurnaces(furnaceLinkBuffer, linkedN);
+                c.SetLinkColor(c.TryGetActiveMetals(out _, out _) ? linkedMaterial : unlinkedMaterial);
+                RefreshCombinerOutlet(c);
+                DrainCombinerOutput(c);
+                c.Tick(dt);
+                DrainCombinerOutput(c);
+            }
 
             // 2c: 수레 주행은 여기서 굴린다 — Minecart 에는 Update 가 없다. 테스트가 Step 하나로 전부 굴린다.
             if (Cart != null && Cart.IsTraveling) Cart.TickTravel(dt);
@@ -760,6 +1050,93 @@ namespace ProjectMine.World
             }
         }
 
+        // ═══════════════════════════════════════════════════════════════════
+        // 2d-2 — 용광로 표식 / 주조기·조합기 배출 (Extractor 의 RefreshOutlet/DrainToConveyor 와 같은 방식)
+        // ═══════════════════════════════════════════════════════════════════
+
+        Material FurnaceIndicatorMaterial(MetalKind? locked)
+        {
+            if (!locked.HasValue) return furnaceIdleMaterial != null ? furnaceIdleMaterial : furnaceMaterial;
+            switch (locked.Value)
+            {
+                case MetalKind.Copper: return furnaceCopperMaterial != null ? furnaceCopperMaterial : furnaceMaterial;
+                case MetalKind.Iron: return furnaceIronMaterial != null ? furnaceIronMaterial : furnaceMaterial;
+                case MetalKind.Gold: return furnaceGoldMaterial != null ? furnaceGoldMaterial : furnaceMaterial;
+                default: return furnaceMaterial;
+            }
+        }
+
+        readonly Furnace[] furnaceLinkBuffer = new Furnace[4];
+
+        /// <summary>cell 에 인접한 용광로를 furnaceLinkBuffer 에 채운다. 매 Step 다시 계산한다 — 저장하지 않는다.</summary>
+        void RefreshFurnaceLinks(Vector3Int cell, out int n) => n = AdjacentFurnaces(cell, furnaceLinkBuffer);
+
+        void RefreshCasterOutlet(Caster c)
+        {
+            int n = 0;
+            if (Conveyors != null && Conveyors.Count > 0) n = Conveyors.GetOutlets(c.Cell, outletBuffer);
+            c.SetOutlets(outletBuffer, n);
+        }
+
+        void DrainCasterOutput(Caster c)
+        {
+            if (Conveyors == null || Conveyors.Count == 0) return;
+            int n = c.OutletCount;
+            if (n <= 0) return;
+            var slot = c.OutputBuffer.GetSlot(0);
+            if (!slot.HasItem) return;
+            var produced = slot.Type;
+
+            for (int guard = 0; guard < 4; guard++)
+            {
+                if (c.OutputBuffer.TotalCount(produced) <= 0) return;
+                int start = c.OutletCursor % n;
+                bool sent = false;
+                for (int k = 0; k < n && !sent; k++)
+                {
+                    int b = (start + k) % n;
+                    if (!Conveyors.TryInjectInto(c.Cell + c.OutletAt(b), c.Cell, produced)) continue;
+                    c.OutputBuffer.Remove(produced, 1);
+                    c.OutletCursor = (b + 1) % n;
+                    sent = true;
+                }
+                if (!sent) return;
+            }
+        }
+
+        void RefreshCombinerOutlet(Combiner c)
+        {
+            int n = 0;
+            if (Conveyors != null && Conveyors.Count > 0) n = Conveyors.GetOutlets(c.Cell, outletBuffer);
+            c.SetOutlets(outletBuffer, n);
+        }
+
+        void DrainCombinerOutput(Combiner c)
+        {
+            if (Conveyors == null || Conveyors.Count == 0) return;
+            int n = c.OutletCount;
+            if (n <= 0) return;
+            var slot = c.OutputBuffer.GetSlot(0);
+            if (!slot.HasItem) return;
+            var produced = slot.Type;
+
+            for (int guard = 0; guard < 4; guard++)
+            {
+                if (c.OutputBuffer.TotalCount(produced) <= 0) return;
+                int start = c.OutletCursor % n;
+                bool sent = false;
+                for (int k = 0; k < n && !sent; k++)
+                {
+                    int b = (start + k) % n;
+                    if (!Conveyors.TryInjectInto(c.Cell + c.OutletAt(b), c.Cell, produced)) continue;
+                    c.OutputBuffer.Remove(produced, 1);
+                    c.OutletCursor = (b + 1) % n;
+                    sent = true;
+                }
+                if (!sent) return;
+            }
+        }
+
         void LateUpdate()
         {
             conveyorRenderer.Render(Conveyors);
@@ -793,6 +1170,19 @@ namespace ProjectMine.World
                 if (v != null) Destroy(v.gameObject);
             vendors.Clear();
             vendorAt.Clear();
+
+            foreach (var f in furnaces)
+                if (f != null) Destroy(f.gameObject);
+            furnaces.Clear();
+            furnaceAt.Clear();
+            foreach (var c in casters)
+                if (c != null) Destroy(c.gameObject);
+            casters.Clear();
+            casterAt.Clear();
+            foreach (var c in combiners)
+                if (c != null) Destroy(c.gameObject);
+            combiners.Clear();
+            combinerAt.Clear();
 
             Rails?.Clear();
             if (Cart != null)
@@ -1318,6 +1708,41 @@ namespace ProjectMine.World
         /// <summary>판매기 UI 용 상태 한 줄. 꾸미지 않는다 — 누적 판매 개수와 매출뿐(SPEC 15장).</summary>
         public string VendorStatus(Vendor v) => v == null ? "" : $"누적 판매 {v.SoldCount}개 · 매출 {v.Revenue:N0}원";
 
+        /// <summary>용광로 UI 용 상태. 꾸미지 않는다 — 녹이는 금속·저장량·진행률뿐(SPEC 16장).</summary>
+        public string FurnaceStatus(Furnace f)
+        {
+            if (f == null) return "";
+            string metal = f.LockedMetal.HasValue ? FurnaceSpec.DisplayName(f.LockedMetal.Value) : "비어 있음";
+            return $"녹이는 금속: {metal}\n" +
+                   $"광석 버퍼: {f.OreBuffer.TotalCount()}/{FurnaceSpec.OreCapacity}\n" +
+                   $"녹은 금속: {f.MoltenAmount}/{FurnaceSpec.MoltenCapacity} (진행 {f.Progress01 * 100f:F0}%)";
+        }
+
+        /// <summary>주조기 UI 용 상태. 만드는 금속·주괴 버퍼·연결 상태(SPEC 16장).</summary>
+        public string CasterStatus(Caster c)
+        {
+            if (c == null) return "";
+            string metal = c.TargetMetal.HasValue ? FurnaceSpec.DisplayName(c.TargetMetal.Value) : "미정";
+            string link = c.LinkedCount > 0 ? $"용광로 {c.LinkedCount}대와 연결됨" : "연결 안 됨 — 용광로가 옆에 없다";
+            return $"만드는 금속: {metal}\n" +
+                   $"주괴 버퍼: {c.OutputBuffer.TotalCount()}/{FurnaceSpec.OutputCapacity}\n" +
+                   link;
+        }
+
+        /// <summary>조합기 UI 용 상태. 합금 버퍼·연결 상태(SPEC 16장) — 조합기는 항상 정확히 두 금속이 있어야 돈다.</summary>
+        public string CombinerStatus(Combiner c)
+        {
+            if (c == null) return "";
+            string link;
+            if (c.TryGetActiveMetals(out var a, out var b))
+                link = $"연결됨 — {FurnaceSpec.DisplayName(a)} + {FurnaceSpec.DisplayName(b)}";
+            else if (c.LinkedCount <= 0)
+                link = "연결 안 됨 — 용광로가 옆에 없다";
+            else
+                link = "연결 안 됨 — 서로 다른 금속 두 종류가 필요하다";
+            return $"합금 버퍼: {c.OutputBuffer.TotalCount()}/{FurnaceSpec.OutputCapacity}\n" + link;
+        }
+
         /// <summary>하역장 UI 용 상태 한 줄.</summary>
         public string DockStatus(Dock d)
         {
@@ -1357,6 +1782,7 @@ namespace ProjectMine.World
 
         public override string ToString() =>
             $"추출기 {byVein.Count}대 / 상자 {boxes.Count}개 / 컨베이어 {(Conveyors != null ? Conveyors.Count : 0)}개" +
-            $" / 레일 {(Rails != null ? Rails.Count : 0)}개 / 레버 {levers.Count} / 하역장 {docks.Count} / 판매기 {vendors.Count}";
+            $" / 레일 {(Rails != null ? Rails.Count : 0)}개 / 레버 {levers.Count} / 하역장 {docks.Count} / 판매기 {vendors.Count}" +
+            $" / 용광로 {furnaces.Count} / 주조기 {casters.Count} / 조합기 {combiners.Count}";
     }
 }

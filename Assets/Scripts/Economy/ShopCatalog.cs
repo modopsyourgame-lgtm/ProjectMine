@@ -14,6 +14,9 @@ namespace ProjectMine.Economy
         Lever,
         Dock,      // Variant = DockMode (Unload 하역장 / Load 적재장)
         Vendor,    // 자동 판매기 (2d-1)
+        Furnace,   // 용광로 (2d-2)
+        Caster,    // 주조기 (2d-2)
+        Combiner,  // 조합기 (2d-2)
     }
 
     /// <summary>
@@ -57,6 +60,9 @@ namespace ProjectMine.Economy
             ShopGoodKind.Lever => "레버",
             ShopGoodKind.Dock => (DockMode)Variant == DockMode.Load ? "적재장" : "하역장",
             ShopGoodKind.Vendor => "자동 판매기",
+            ShopGoodKind.Furnace => "용광로",
+            ShopGoodKind.Caster => "주조기",
+            ShopGoodKind.Combiner => "조합기",
             _ => Kind.ToString(),
         };
 
@@ -71,6 +77,9 @@ namespace ProjectMine.Economy
             ShopGoodKind.Lever => PriceTable.LeverPrice,
             ShopGoodKind.Dock => PriceTable.DockPrice,
             ShopGoodKind.Vendor => PriceTable.VendorPrice,
+            ShopGoodKind.Furnace => PriceTable.FurnacePrice,
+            ShopGoodKind.Caster => PriceTable.CasterPrice,
+            ShopGoodKind.Combiner => PriceTable.CombinerPrice,
             _ => 0,
         };
 
@@ -87,7 +96,10 @@ namespace ProjectMine.Economy
                                  || Kind == ShopGoodKind.Rail
                                  || Kind == ShopGoodKind.Lever
                                  || Kind == ShopGoodKind.Dock
-                                 || Kind == ShopGoodKind.Vendor;
+                                 || Kind == ShopGoodKind.Vendor
+                                 || Kind == ShopGoodKind.Furnace
+                                 || Kind == ShopGoodKind.Caster
+                                 || Kind == ShopGoodKind.Combiner;
 
         /// <summary>
         /// 한 번에 여러 개 사는 버튼을 붙일 것인가.
@@ -113,6 +125,12 @@ namespace ProjectMine.Economy
             // "레일" 구획에 얹혀가는 것과 같은 이유로 상자 구획에 함께 둔다(둘 다 "벨트 끝에 놓는
             // 고정 설치물"이라 어색하지 않다). ShopView 패널 높이를 아껴야 했다(2d-1).
             ShopGoodKind.Vendor => "상자",
+            // 용광로·주조기·조합기도 같은 이유로 새 구획을 열지 않는다 — "추출기" 구획에 얹는다
+            // (둘 다 "자원을 자동으로 만들어 내는 생산 설치물"이라 어색하지 않다). 새 구획을 열면
+            // 제목+3행(약 128px)이 늘어 1080 캔버스 천장을 넘겼다 — 기존 구획에 얹으면 행 3개(90px)만 는다(2d-2).
+            ShopGoodKind.Furnace => "추출기",
+            ShopGoodKind.Caster => "추출기",
+            ShopGoodKind.Combiner => "추출기",
             _ => Kind.ToString(),
         };
 
@@ -142,6 +160,9 @@ namespace ProjectMine.Economy
             new ShopGood(ShopGoodKind.Extractor, (int)ExtractorTier.Portable),
             new ShopGood(ShopGoodKind.Extractor, (int)ExtractorTier.Fixed),
             new ShopGood(ShopGoodKind.Extractor, (int)ExtractorTier.Large),
+            new ShopGood(ShopGoodKind.Furnace),
+            new ShopGood(ShopGoodKind.Caster),
+            new ShopGood(ShopGoodKind.Combiner),
 
             new ShopGood(ShopGoodKind.StorageBox),
 

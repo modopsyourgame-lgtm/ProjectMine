@@ -15,10 +15,13 @@ namespace ProjectMine.UI
         const int TitleFont = 28;
         const int RowFont = 20;
         const float PanelWidth = 560f;
-        const float PanelHeight = 460f;
+        // 2d-2: 지정 가능한 항목이 광석 4종에서 광석 4 + 가공품 6 = 10종으로 늘었다(해제·닫기까지 버튼 12개).
+        // 460 은 광종 4개 시절 값이다 — 버튼이 늘어난 만큼(6개 x 48px) 키운다.
+        const float PanelHeight = 760f;
         const float ButtonHeight = 42f;
 
-        static readonly ItemType[] Ores = ItemDatabase.Ores;
+        // 2d-2: 광석 4종 + 가공품 6종 — 벨트를 타는 것이면 정밀 컨베이어가 지정할 수 있어야 한다.
+        static readonly ItemType[] Ores = ItemDatabase.FilterableItems;
 
         Canvas canvas;
         RectTransform panel;

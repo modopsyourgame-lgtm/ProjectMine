@@ -218,6 +218,51 @@ namespace ProjectMine.World
                  Quaternion.identity, Vendor.BodySize);
         }
 
+        /// <summary>용광로 미리보기. 실물 몸통(Furnace.BodySize) 그대로.</summary>
+        public void ShowFurnace(Vector3Int cell, bool allowed, string reason, Vector3 shake = default)
+        {
+            Visible = true;
+            Cell = cell;
+            Allowed = allowed;
+            Reason = reason;
+
+            if (!Begin()) return;
+
+            Draw(cube, allowed ? okPlate : blockedPlate,
+                 ConveyorShape.FloorCenter(cell) + new Vector3(0f, Furnace.BodySize.y * 0.5f, 0f) + shake,
+                 Quaternion.identity, Furnace.BodySize);
+        }
+
+        /// <summary>주조기 미리보기. 실물 몸통(Caster.BodySize) 그대로.</summary>
+        public void ShowCaster(Vector3Int cell, bool allowed, string reason, Vector3 shake = default)
+        {
+            Visible = true;
+            Cell = cell;
+            Allowed = allowed;
+            Reason = reason;
+
+            if (!Begin()) return;
+
+            Draw(cube, allowed ? okPlate : blockedPlate,
+                 ConveyorShape.FloorCenter(cell) + new Vector3(0f, Caster.BodySize.y * 0.5f, 0f) + shake,
+                 Quaternion.identity, Caster.BodySize);
+        }
+
+        /// <summary>조합기 미리보기. 실물 몸통(Combiner.BodySize) 그대로.</summary>
+        public void ShowCombiner(Vector3Int cell, bool allowed, string reason, Vector3 shake = default)
+        {
+            Visible = true;
+            Cell = cell;
+            Allowed = allowed;
+            Reason = reason;
+
+            if (!Begin()) return;
+
+            Draw(cube, allowed ? okPlate : blockedPlate,
+                 ConveyorShape.FloorCenter(cell) + new Vector3(0f, Combiner.BodySize.y * 0.5f, 0f) + shake,
+                 Quaternion.identity, Combiner.BodySize);
+        }
+
         /// <summary>
         /// 추출기 미리보기. 실물과 같은 칸(광맥 윗면의 한 칸) 한가운데에 등급 크기 그대로 세운다 —
         /// Extractor.FootOf / BodySize 를 그대로 읽으므로 MachineYard.InstallExtractor 와 어긋날 수 없다.

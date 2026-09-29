@@ -21,6 +21,9 @@ namespace ProjectMine.World
         Lever,
         Dock,      // Variant = DockMode (Unload 하역장 / Load 적재장)
         Vendor,    // 자동 판매기 (2d-1) — 지상에만
+        Furnace,   // 용광로 (2d-2) — 위치 제한 없음
+        Caster,    // 주조기 (2d-2)
+        Combiner,  // 조합기 (2d-2)
         Minecart,  // 레일 칸에만, 한 대 (SPEC 4-1)
     }
 
@@ -63,6 +66,9 @@ namespace ProjectMine.World
             PlaceableKind.Lever => "레버",
             PlaceableKind.Dock => (DockMode)Variant == DockMode.Load ? "적재장" : "하역장",
             PlaceableKind.Vendor => "자동 판매기",
+            PlaceableKind.Furnace => "용광로",
+            PlaceableKind.Caster => "주조기",
+            PlaceableKind.Combiner => "조합기",
             PlaceableKind.Minecart => "광산수레",
             _ => Kind.ToString(),
         };
@@ -77,6 +83,9 @@ namespace ProjectMine.World
             PlaceableKind.Lever => "레버",
             PlaceableKind.Dock => "하역장",
             PlaceableKind.Vendor => "판매기",
+            PlaceableKind.Furnace => "용광로",
+            PlaceableKind.Caster => "주조기",
+            PlaceableKind.Combiner => "조합기",
             PlaceableKind.Minecart => "수레",
             _ => Kind.ToString(),
         };
@@ -128,6 +137,10 @@ namespace ProjectMine.World
             new Placeable(PlaceableKind.Dock, (int)DockMode.Unload),
             new Placeable(PlaceableKind.Dock, (int)DockMode.Load),
             new Placeable(PlaceableKind.Vendor),
+
+            new Placeable(PlaceableKind.Furnace),
+            new Placeable(PlaceableKind.Caster),
+            new Placeable(PlaceableKind.Combiner),
 
             new Placeable(PlaceableKind.Minecart),
         };

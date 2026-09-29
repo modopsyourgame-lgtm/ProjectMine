@@ -81,9 +81,9 @@ namespace ProjectMine.Tests
             }
 
             Debug.Log(sb.ToString());
-            Assert.AreEqual(22, ShopCatalog.All.Length,
-                            "카탈로그 항목 수가 바뀌었다. 곡괭이 3 + 수레 1 + 추출기 3 + 상자 1 + 컨베이어 8(정밀좌·정밀우 포함) " +
-                            "+ 레일 2 + 레버 1 + 하역장·적재장 2 + 판매기 1 = 22");
+            Assert.AreEqual(25, ShopCatalog.All.Length,
+                            "카탈로그 항목 수가 바뀌었다. 곡괭이 3 + 수레 1 + 추출기 3 + 용광로·주조기·조합기 3(2d-2) + 상자 1 " +
+                            "+ 컨베이어 8(정밀좌·정밀우 포함) + 레일 2 + 레버 1 + 하역장·적재장 2 + 판매기 1 = 25");
         }
 
         [UnityTest]

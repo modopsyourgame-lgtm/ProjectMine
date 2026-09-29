@@ -176,6 +176,9 @@ namespace ProjectMine.Economy
                 case ShopGoodKind.Lever: return ItemType.Lever;
                 case ShopGoodKind.Dock: return ItemDatabase.ItemOf((DockMode)good.Variant);
                 case ShopGoodKind.Vendor: return ItemType.Vendor;
+                case ShopGoodKind.Furnace: return ItemType.Furnace;
+                case ShopGoodKind.Caster: return ItemType.Caster;
+                case ShopGoodKind.Combiner: return ItemType.Combiner;
                 case ShopGoodKind.Minecart: return ItemType.Minecart;
                 default: return ItemType.None;
             }
@@ -197,6 +200,9 @@ namespace ProjectMine.Economy
                 case ShopGoodKind.Lever:
                 case ShopGoodKind.Dock:
                 case ShopGoodKind.Vendor:
+                case ShopGoodKind.Furnace:
+                case ShopGoodKind.Caster:
+                case ShopGoodKind.Combiner:
                     return inventory.TotalCount(ItemOf(good));
                 default:
                     UnityEngine.Debug.LogError($"[상점] {good.Kind} 의 보유 수를 셀 줄 모른다 — OwnedCount 에 case 를 빠뜨렸다.");
@@ -260,6 +266,9 @@ namespace ProjectMine.Economy
                     case ShopGoodKind.Lever:
                     case ShopGoodKind.Dock:
                     case ShopGoodKind.Vendor:
+                    case ShopGoodKind.Furnace:
+                    case ShopGoodKind.Caster:
+                    case ShopGoodKind.Combiner:
                         delivered = inventory.Add(ItemOf(good), 1) == 1;
                         break;
                     default:
@@ -307,6 +316,9 @@ namespace ProjectMine.Economy
                 case ShopGoodKind.Lever:
                 case ShopGoodKind.Dock:
                 case ShopGoodKind.Vendor:
+                case ShopGoodKind.Furnace:
+                case ShopGoodKind.Caster:
+                case ShopGoodKind.Combiner:
                     if (inventory.Remove(ItemOf(good), 1) <= 0) return 0;
                     break;
                 default:

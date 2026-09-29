@@ -149,6 +149,7 @@ namespace ProjectMine.EditorTools
                 CaptureRails(cam, outputDir, root);
                 CaptureDemolitionMode(cam, outputDir, root);
                 CaptureVendorAndPrecision(cam, outputDir, root);
+                CaptureFurnaceCasterCombiner(cam, outputDir, root);
             }
             finally
             {
@@ -771,6 +772,93 @@ namespace ProjectMine.EditorTools
 
                 Debug.Log($"[검증] 판매기 자리 판정 — 광산 안(y={mineCell.y}) 허용={mineOk} \"{mineWhy}\", " +
                           $"지상 허용={groundOk} \"{groundWhy ?? "-"}\"");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                previousRoot.SetActive(true);
+            }
+        }
+
+        /// <summary>
+        /// 2d-2 — 용광로가 녹이는 금속으로 표식 색이 바뀌는지, 주조기·조합기가 용광로에 붙었을 때(초록)와
+        /// 안 붙었을 때(회색) 연결 표식이 실제로 갈리는지. 연결됨/안 됨 둘 다 한 화면에서 비교되게 배치한다.
+        /// </summary>
+        static void CaptureFurnaceCasterCombiner(Camera cam, string outputDir, GameObject previousRoot)
+        {
+            previousRoot.SetActive(false);
+
+            var root = new GameObject("SmelterDemoWorld");
+            try
+            {
+                var world = root.AddComponent<VoxelWorld>();
+                world.logStatsOnGenerate = false;
+                world.Generate();
+
+                var surfaceGo = new GameObject("SurfaceWorld");
+                surfaceGo.transform.SetParent(root.transform, false);
+                var surface = surfaceGo.AddComponent<SurfaceWorld>();
+                surface.Build(world);
+
+                var yardGo = new GameObject("MachineYard");
+                yardGo.transform.SetParent(root.transform, false);
+                var yard = yardGo.AddComponent<MachineYard>();
+                yard.world = world;
+                yard.furnaceMaterial = surface.CreateUnlitMaterial(new Color(0.34f, 0.30f, 0.28f));
+                yard.casterMaterial = surface.CreateUnlitMaterial(new Color(0.40f, 0.36f, 0.30f));
+                yard.combinerMaterial = surface.CreateUnlitMaterial(new Color(0.36f, 0.32f, 0.38f));
+                yard.furnaceIdleMaterial = surface.CreateUnlitMaterial(new Color(0.5f, 0.5f, 0.5f));
+                yard.furnaceCopperMaterial = surface.CreateUnlitMaterial(new Color(0.878f, 0.541f, 0.235f));
+                yard.furnaceIronMaterial = surface.CreateUnlitMaterial(new Color(0.784f, 0.784f, 0.808f));
+                yard.furnaceGoldMaterial = surface.CreateUnlitMaterial(new Color(0.941f, 0.769f, 0.188f));
+                yard.linkedMaterial = surface.CreateUnlitMaterial(new Color(0.30f, 0.80f, 0.35f));
+                yard.unlinkedMaterial = surface.CreateUnlitMaterial(new Color(0.55f, 0.55f, 0.55f));
+                yard.BindConveyors(surface);
+
+                // ── 용광로(구리 잠김) + 붙은 주조기(연결됨=초록) + 안 붙은 주조기(연결 안 됨=회색) ──
+                var furnaceCell = new Vector3Int(60, 0, 60);
+                var furnace = yard.InstallFurnace(furnaceCell);
+                furnace.TryAcceptOre(ItemType.CopperOre);   // 표식이 구리색으로 바뀌는 것까지 보여준다
+
+                var casterConnectedCell = furnaceCell + Facing.East.Delta();
+                var casterConnected = yard.InstallCaster(casterConnectedCell);
+
+                var casterAloneCell = furnaceCell + new Vector3Int(0, 0, -10);   // 용광로와 충분히 떨어졌지만 여전히 유효한 지상 좌표
+                var casterAlone = yard.InstallCaster(casterAloneCell);
+
+                // ── 조합기 — 처음 놓은 구리 용광로 바로 옆(남쪽) + 새 철 용광로(그 남쪽) 사이.
+                //     연결됨=초록, 서로 다른 두 금속이 조합기 양옆에서 면으로 맞닿아야 한다 ──
+                var combinerCell = furnaceCell + Facing.South.Delta();
+                var furnaceIronCell = combinerCell + Facing.South.Delta();
+                var furnaceIron = yard.InstallFurnace(furnaceIronCell);
+                furnaceIron.TryAcceptOre(ItemType.IronOre);
+                var combiner = yard.InstallCombiner(combinerCell);
+
+                // Step 한 번으로 인접 링크·표식 색을 실제 경로(MachineYard.Step)를 통해 갱신시킨다 —
+                // 데모 코드가 직접 색을 칠하면 실물이 진짜 그 색으로 나오는지 확인하는 의미가 없다.
+                yard.Step(0.05f);
+
+                Debug.Log($"[검증] 용광로/주조기/조합기 데모 — 용광로 {yard.FurnaceCount}대(구리 잠김={furnace.LockedMetal}), " +
+                          $"주조기 {yard.CasterCount}대(연결 {casterConnected.LinkedCount} / 고립 {casterAlone.LinkedCount}), " +
+                          $"조합기 연결={combiner.TryGetActiveMetals(out var ma, out var mb)} ({ma}+{mb})");
+
+                var renderer2 = yard.ConveyorRenderer;   // 컨베이어가 없어도 Render 는 안전하다(Count==0 이면 반환)
+                renderer2.Render(yard.Conveyors);
+
+                Shoot(cam, outputDir, "53_furnace_caster_link.png",
+                      new Vector3(furnaceCell.x - 3f, 3.5f, furnaceCell.z - 3.5f),
+                      new Vector3(furnaceCell.x + 0.5f, 0.4f, furnaceCell.z + 0.5f),
+                      "용광로(구리 잠김 — 위 작은 표식이 구리색) + 바로 옆 주조기(연결됨, 표식 초록)");
+
+                Shoot(cam, outputDir, "54_caster_not_linked.png",
+                      new Vector3(casterAloneCell.x - 2f, 1.8f, casterAloneCell.z - 2.5f),
+                      new Vector3(casterAloneCell.x + 0.5f, 0.4f, casterAloneCell.z + 0.5f),
+                      "주조기 — 용광로 옆이 아니라 연결 안 됨(표식 회색). 53번의 초록 표식과 대비된다");
+
+                Shoot(cam, outputDir, "55_combiner_two_metals.png",
+                      new Vector3(combinerCell.x - 3f, 3.5f, combinerCell.z + 3.5f),
+                      new Vector3(combinerCell.x + 0.5f, 0.4f, combinerCell.z - 0.5f),
+                      "조합기 — 구리 용광로와 철 용광로 사이, 서로 다른 두 금속이라 연결됨(표식 초록)");
             }
             finally
             {

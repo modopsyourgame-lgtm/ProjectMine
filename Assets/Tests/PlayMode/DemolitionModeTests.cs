@@ -383,6 +383,73 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
+        public IEnumerator 용광로는_E로_상태를_보여주고_철거_모드로_걷힌다()
+        {
+            var p = Cell(52, TestDepth, 5);
+            Carve(p);
+            Inv.Add(ItemType.Furnace, 1);
+            var furnace = Yard.InstallFurnace(p);
+            Assert.IsNotNull(furnace, "무대: 용광로를 못 놓았다");
+
+            AimRig.AimAtFloor(bootstrap, p, Facing.North);
+            string hint = Interactor.InteractHint();
+            Interactor.HandleInteract(); yield return null;
+            bool opened = bootstrap.FurnaceView.IsOpen;
+            string status = bootstrap.FurnaceView.StatusText;
+            Interactor.SetFurnaceOpen(null); yield return null;
+
+            Debug.Log($"[검증] 용광로 E 안내 + 철거\n" +
+                      $"        조준: 안내 \"{hint}\" → E: 열림={opened}, 상태 \"{status}\"");
+
+            StringAssert.Contains("[E]", hint); StringAssert.Contains("용광로", hint);
+            Assert.IsTrue(opened, "E 로 용광로 UI 가 안 열렸다");
+            StringAssert.Contains("비어 있음", status, "갓 설치한 용광로의 상태가 비어 있음이 아니다");
+
+            Interactor.ToggleDemolitionMode();
+            Assert.IsTrue(Interactor.TryGetRemovalTarget(out var target), "철거 대상을 못 찾았다");
+            Assert.AreEqual(ProjectMine.Player.SurfaceInteractor.RemovalKind.Furnace, target.Kind);
+            Interactor.HandleDemolitionClick();
+            yield return AdvancePastDemolitionDelay();
+
+            Debug.Log($"        철거 후 용광로 {Yard.FurnaceCount}개, 인벤 용광로 {Inv.TotalCount(ItemType.Furnace)}개");
+            Assert.AreEqual(0, Yard.FurnaceCount, "용광로가 철거되지 않았다");
+            Assert.AreEqual(1, Inv.TotalCount(ItemType.Furnace), "철거한 용광로가 인벤으로 안 돌아왔다");
+        }
+
+        [UnityTest]
+        public IEnumerator 용광로를_수레_3미터_안에_두면_조준으로_수레_대신_용광로가_열린다()
+        {
+            // 판매기가 겪은 것과 같은 함정 — 용광로도 하역장 옆(수레 3m 안)에 놓일 수 있다.
+            // TryGetAimFurnace 가 같은 우선순위를 가졌는지 확인한다.
+            var railCell = new Vector3Int(60, 0, 60);
+            Assert.IsTrue(Rails.Place(railCell, RailKind.Flat, Facing.East), "무대: 레일을 못 놓았다");
+            PlaceCartOn(railCell);
+
+            var dock = PutDock(railCell, Facing.East, DockMode.Unload);
+            var furnaceCell = dock.Cell + Facing.East.Delta();
+            Inv.Add(ItemType.Furnace, 1);
+            var furnace = Yard.InstallFurnace(furnaceCell);
+            Assert.IsNotNull(furnace, "무대: 용광로를 못 놓았다");
+
+            float toCart = Vector3.Distance(new Vector3(furnaceCell.x, 0f, furnaceCell.z),
+                                            new Vector3(railCell.x, 0f, railCell.z));
+            Assert.LessOrEqual(toCart, Cart.interactRange, "무대 오류 — 용광로가 수레 3m 안에 있어야 이 버그를 재현한다");
+
+            AimRig.AimAtFloor(bootstrap, furnaceCell, Facing.North);
+            string hint = Interactor.InteractHint();
+            Interactor.HandleInteract(); yield return null;
+            bool furnaceOpened = bootstrap.FurnaceView.IsOpen;
+            bool cartOpened = bootstrap.CartView.IsOpen;
+
+            Debug.Log($"[검증] 수레 3m 안의 용광로 — 조준하면 수레 대신 용광로가 열려야 한다\n" +
+                      $"        용광로↔수레 거리 {toCart:0.0}m, 안내 \"{hint}\" → E: 용광로 열림={furnaceOpened}, 수레 열림={cartOpened}");
+
+            StringAssert.Contains("용광로", hint, "안내가 여전히 수레를 가리킨다");
+            Assert.IsTrue(furnaceOpened, "조준했는데 용광로가 안 열렸다 — 수레가 가로챘을 수 있다");
+            Assert.IsFalse(cartOpened, "용광로를 조준했는데 수레 인벤이 열렸다");
+        }
+
+        [UnityTest]
         public IEnumerator 상호작용_안내는_사금_홀드를_안내하고_수레가_달리는_중엔_아무것도_안내하지_않는다()
         {
             Teleport(bootstrap.PlayerController.transform, new Vector3(SurfaceWorld.ValleyX, 0.2f, SurfaceWorld.LaneZ));

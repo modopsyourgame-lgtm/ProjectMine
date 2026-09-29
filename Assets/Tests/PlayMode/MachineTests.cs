@@ -523,10 +523,10 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 버전을_9로_올렸고_구버전_파일을_거부한다()
+        public IEnumerator 버전을_10으로_올렸고_구버전_파일을_거부한다()
         {
-            Assert.AreEqual(9, SaveFormat.CurrentVersion,
-                            "판매기 + 정밀 컨베이어 지정 광종이 늘었으면 버전이 9여야 한다");
+            Assert.AreEqual(10, SaveFormat.CurrentVersion,
+                            "용광로/주조기/조합기가 늘었으면 버전이 10이어야 한다");
 
             var save = SaveSystem.Save(bootstrap.World, bootstrap.PlayerController.transform,
                                        bootstrap.PlayerController, bootstrap.Inventory,

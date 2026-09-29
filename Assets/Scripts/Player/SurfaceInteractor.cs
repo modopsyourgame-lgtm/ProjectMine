@@ -49,6 +49,12 @@ namespace ProjectMine.Player
         public DockView vendorView;
         public PrecisionConveyorView precisionView;
 
+        [Header("2d-2 용광로 / 주조기 / 조합기")]
+        /// <summary>셋 다 "제목 + 상태(여러 줄) + 닫기" 뿐인 읽기 전용 창이라 DockView 를 그대로 다른 인스턴스로 쓴다.</summary>
+        public DockView furnaceView;
+        public DockView casterView;
+        public DockView combinerView;
+
         /// <summary>진단용 누계. 레일 홀드가 실제로 반복됐는지 테스트가 센다.</summary>
         public int placedRails;
         public int removedRails;
@@ -57,6 +63,9 @@ namespace ProjectMine.Player
         Dock openDock;
         Vendor openVendor;
         Vector3Int openPrecisionCell;
+        Furnace openFurnace;
+        Caster openCaster;
+        Combiner openCombiner;
 
         /// <summary>설치물 UI 가 열릴 때 플레이어 쪽 인벤으로 쓴다.</summary>
         public Inventory playerInventory;
@@ -273,6 +282,12 @@ namespace ProjectMine.Player
             // 2d-1: 조준한 판매기 (HandleInteract 와 같은 순서 — 수레 3m 판정보다 먼저다).
             if (TryGetAimVendor(out _)) return "[E] 판매기";
 
+            // 2d-2: 조준한 용광로·주조기·조합기 — 판매기와 같은 자리(수레 3m 판정보다 먼저다). 셋 다
+            // 다른 설치물과 면으로 맞닿아 있는 것이 정상 배치라 판매기가 겪은 것과 같은 함정을 피해야 한다.
+            if (TryGetAimFurnace(out _)) return "[E] 용광로";
+            if (TryGetAimCaster(out _)) return "[E] 주조기";
+            if (TryGetAimCombiner(out _)) return "[E] 조합기";
+
             if (NearShop) return "[E] 상점";
 
             // F(탑승)는 3m 안이거나 조준 중이면 뜬다 — E(수레 인벤)보다 범위가 넓다(조준은 사거리까지).
@@ -288,6 +303,9 @@ namespace ProjectMine.Player
             if (nearest is Lever) return "[E] 레버";
             if (nearest is Dock nearDock) return $"[E] {DockDisplayName(nearDock)}";
             if (nearest is Vendor) return "[E] 판매기";
+            if (nearest is Furnace) return "[E] 용광로";
+            if (nearest is Caster) return "[E] 주조기";
+            if (nearest is Combiner) return "[E] 조합기";
 
             // 사금은 E 로 여는 패널이 아니라 홀드다 — "누르면 무엇" 은 같은 자리에서 알려주고,
             // 진행률(홀드 바)은 따로다(UpdateHoldBar). 이미 진행 중이면 여기서 또 말하지 않는다.
@@ -578,6 +596,25 @@ namespace ProjectMine.Player
                     return true;
                 }
 
+                case PlaceableKind.Furnace:
+                case PlaceableKind.Caster:
+                case PlaceableKind.Combiner:
+                {
+                    if (!TryGetAimCell(out plan.Cell))
+                    {
+                        plan.Allowed = false;
+                        plan.Reason = AimReason;
+                        return true;
+                    }
+                    plan.HasCell = true;
+                    bool ok = pick.Kind == PlaceableKind.Furnace ? yard.CanInstallFurnace(plan.Cell, out string why)
+                            : pick.Kind == PlaceableKind.Caster ? yard.CanInstallCaster(plan.Cell, out why)
+                            : yard.CanInstallCombiner(plan.Cell, out why);
+                    plan.Allowed = ok && plan.Stock > 0;
+                    plan.Reason = why;
+                    return true;
+                }
+
                 default:   // 상자
                 {
                     if (!TryGetAimCell(out plan.Cell))
@@ -660,6 +697,15 @@ namespace ProjectMine.Player
                 }
                 case PlaceableKind.Vendor:
                     ghost.ShowVendor(plan.Cell, plan.Allowed, reason);
+                    break;
+                case PlaceableKind.Furnace:
+                    ghost.ShowFurnace(plan.Cell, plan.Allowed, reason);
+                    break;
+                case PlaceableKind.Caster:
+                    ghost.ShowCaster(plan.Cell, plan.Allowed, reason);
+                    break;
+                case PlaceableKind.Combiner:
+                    ghost.ShowCombiner(plan.Cell, plan.Allowed, reason);
                     break;
                 default:
                     ghost.ShowBox(plan.Cell, plan.Allowed, reason);
@@ -792,17 +838,20 @@ namespace ProjectMine.Player
         }
 
         /// <summary>
-        /// E 키 하나로 상점 / 레버·하역장 / 정밀 컨베이어 / 판매기 / 수레 인벤 / 상자·추출기를 모두 다룬다.
-        /// 우선순위를 한 곳에서 정한다 — 아래 순서는 실제 코드 순서와 같다(InteractHint 의 화면 안내도 같은 순서).
+        /// E 키 하나로 상점 / 레버·하역장 / 정밀 컨베이어 / 판매기 / 용광로·주조기·조합기 / 수레 인벤 /
+        /// 상자·추출기를 모두 다룬다. 우선순위를 한 곳에서 정한다 — 아래 순서는 실제 코드 순서와 같다
+        /// (InteractHint 의 화면 안내도 같은 순서).
         ///
         /// 1. 열려 있는 패널이 있으면 닫는다
         /// 2. 조준선이 지나는 레버·하역장이 있으면 그것을 연다
         /// 3. 조준한 벨트가 정밀 컨베이어면 지정 광종 선택 UI 를 연다
         /// 4. 조준한 판매기가 있으면 그것을 연다 (레버·하역장·정밀 컨베이어처럼 수레 3m 판정보다 먼저다 —
         ///    안 그러면 SPEC 15장이 권한 자리(하역장 옆)에 놓은 판매기가 수레에 항상 가려진다)
-        /// 5. 상점 앞이면 상점을 연다
-        /// 6. 설치된 수레가 3m 안이면 수레 인벤을 연다 (달리는 중이면 거부)
-        /// 7. 가장 가까운 상자·추출기·레버·하역장·판매기
+        /// 5. 조준한 용광로·주조기·조합기가 있으면 그것을 연다 (판매기와 같은 이유 — 셋 다 서로 면에
+        ///    맞닿는 배치가 정상이라 아이밍 우선순위가 없으면 이웃 기계·수레에 가려진다, SPEC 16장)
+        /// 6. 상점 앞이면 상점을 연다
+        /// 7. 설치된 수레가 3m 안이면 수레 인벤을 연다 (달리는 중이면 거부)
+        /// 8. 가장 가까운 상자·추출기·레버·하역장·판매기·용광로·주조기·조합기
         ///
         /// 수레 밀기는 없다 — 수레는 레일 전용 설치물이다 (SPEC 4-1). 테스트에서 키보드 없이 부를 수 있게 입력에서 분리해 뒀다.
         /// </summary>
@@ -817,6 +866,9 @@ namespace ProjectMine.Player
             if (dockView != null && dockView.IsOpen) { SetDockOpen(null); return; }
             if (vendorView != null && vendorView.IsOpen) { SetVendorOpen(null); return; }
             if (precisionView != null && precisionView.IsOpen) { SetPrecisionOpen(false); return; }
+            if (furnaceView != null && furnaceView.IsOpen) { SetFurnaceOpen(null); return; }
+            if (casterView != null && casterView.IsOpen) { SetCasterOpen(null); return; }
+            if (combinerView != null && combinerView.IsOpen) { SetCombinerOpen(null); return; }
 
             // 모달은 한 번에 하나다. 인벤(TAB)·ESC 메뉴가 열려 있으면 E 는 아무것도 열지 않는다 —
             // 예전엔 인벤 위에서 E 를 누르면 상점이 인벤 차단판 아래에 열려 마우스가 닿지 않는 채 겹쳤다.
@@ -847,6 +899,13 @@ namespace ProjectMine.Player
             // 2d-1: 조준한 판매기 — 레버·하역장과 같은 이유로 수레 3m 판정보다 먼저다(TryGetAimVendor 주석 참고).
             if (TryGetAimVendor(out var aimVendor)) { SetVendorOpen(aimVendor); return; }
 
+            // 2d-2: 조준한 용광로·주조기·조합기 — 판매기와 같은 자리·같은 이유. 주조기·조합기는 SPEC 이
+            // 요구하는 배치(용광로에 면으로 붙는다)가 곧 다른 설치물 옆이라, 우선순위를 놓치면 판매기가
+            // 겪은 것과 같은 "영원히 못 연다" 버그가 재현된다.
+            if (TryGetAimFurnace(out var aimFurnace)) { SetFurnaceOpen(aimFurnace); return; }
+            if (TryGetAimCaster(out var aimCaster)) { SetCasterOpen(aimCaster); return; }
+            if (TryGetAimCombiner(out var aimCombiner)) { SetCombinerOpen(aimCombiner); return; }
+
             if (NearShop) { SetShopOpen(true); return; }
 
             // 달리는 수레는 열 수 없다 — 주행이 끝나면 다시. 설치돼 있고 손닿는 거리(3m)일 때만 — 멀리서 달리는 수레가
@@ -873,6 +932,12 @@ namespace ProjectMine.Player
                 SetDockOpen(nearDock);
             else if (nearest is Vendor nearVendor)
                 SetVendorOpen(nearVendor);
+            else if (nearest is Furnace nearFurnace)
+                SetFurnaceOpen(nearFurnace);
+            else if (nearest is Caster nearCaster)
+                SetCasterOpen(nearCaster);
+            else if (nearest is Combiner nearCombiner)
+                SetCombinerOpen(nearCombiner);
         }
 
         /// <summary>
@@ -995,6 +1060,18 @@ namespace ProjectMine.Player
 
                 case PlaceableKind.Vendor:
                     yard.InstallVendor(plan.Cell, heldSlot);
+                    break;
+
+                case PlaceableKind.Furnace:
+                    yard.InstallFurnace(plan.Cell, heldSlot);
+                    break;
+
+                case PlaceableKind.Caster:
+                    yard.InstallCaster(plan.Cell, heldSlot);
+                    break;
+
+                case PlaceableKind.Combiner:
+                    yard.InstallCombiner(plan.Cell, heldSlot);
                     break;
 
                 default:
@@ -1226,7 +1303,7 @@ namespace ProjectMine.Player
         // 다시 보는 것으로 충분하다고 판단했다(9절 "안 만든 것"). Q 홀드의 보간은 그대로다(placeSeed 등, 아래).
 
         /// <summary>철거 대상 종류. 하이라이트·안내·실제 철거가 모두 이 하나로 나뉜다.</summary>
-        public enum RemovalKind { Cart, Conveyor, Rail, Extractor, Box, Lever, Dock, Vendor }
+        public enum RemovalKind { Cart, Conveyor, Rail, Extractor, Box, Lever, Dock, Vendor, Furnace, Caster, Combiner }
 
         /// <summary>
         /// 철거 대상 하나. Cell 은 늘 있다(칸이 곧 자리인 물건들의 정체성 — 수레는 서 있는 레일 칸). Object 는
@@ -1350,6 +1427,16 @@ namespace ProjectMine.Player
                 return true;
             }
 
+            // 2d-2: 조준한 용광로·주조기·조합기는 아이밍 우선순위로 걷는다 — 셋 다 서로 면에 맞닿는 배치가
+            // 정상이라(SPEC 16장), 유클리드 거리로만 고르면 조준한 것과 다른(더 가까운) 이웃 기계가
+            // 대신 철거될 수 있다. HandleInteract 가 판매기에 아이밍 우선순위를 준 것과 같은 이유다.
+            if (TryGetAimFurnace(out var aimFurnace))
+            { target = new RemovalTarget(RemovalKind.Furnace, aimFurnace.Cell, aimFurnace, "용광로"); return true; }
+            if (TryGetAimCaster(out var aimCaster))
+            { target = new RemovalTarget(RemovalKind.Caster, aimCaster.Cell, aimCaster, "주조기"); return true; }
+            if (TryGetAimCombiner(out var aimCombiner))
+            { target = new RemovalTarget(RemovalKind.Combiner, aimCombiner.Cell, aimCombiner, "조합기"); return true; }
+
             var nearest = yard.NearestPlaceable(transform.position, placeableRange);
             if (nearest is Extractor extractor)
             { target = new RemovalTarget(RemovalKind.Extractor, Extractor.CellOf(extractor.VeinOrigin), extractor, ExtractorSpec.DisplayName(extractor.Tier)); return true; }
@@ -1361,6 +1448,12 @@ namespace ProjectMine.Player
             { target = new RemovalTarget(RemovalKind.Dock, dock.Cell, dock, DockDisplayName(dock)); return true; }
             if (nearest is Vendor vendor)
             { target = new RemovalTarget(RemovalKind.Vendor, vendor.Cell, vendor, "자동 판매기"); return true; }
+            if (nearest is Furnace furnace)
+            { target = new RemovalTarget(RemovalKind.Furnace, furnace.Cell, furnace, "용광로"); return true; }
+            if (nearest is Caster caster)
+            { target = new RemovalTarget(RemovalKind.Caster, caster.Cell, caster, "주조기"); return true; }
+            if (nearest is Combiner combiner)
+            { target = new RemovalTarget(RemovalKind.Combiner, combiner.Cell, combiner, "조합기"); return true; }
 
             return false;
         }
@@ -1494,6 +1587,21 @@ namespace ProjectMine.Player
                     if (notifyOnFail) Notice(FullInventoryReason);
                     return false;
 
+                case RemovalKind.Furnace:
+                    if (target.Object is Furnace furnace && yard.RemoveFurnace(furnace)) return true;
+                    if (notifyOnFail) Notice(FullInventoryReason);
+                    return false;
+
+                case RemovalKind.Caster:
+                    if (target.Object is Caster caster && yard.RemoveCaster(caster)) return true;
+                    if (notifyOnFail) Notice(FullInventoryReason);
+                    return false;
+
+                case RemovalKind.Combiner:
+                    if (target.Object is Combiner combiner && yard.RemoveCombiner(combiner)) return true;
+                    if (notifyOnFail) Notice(FullInventoryReason);
+                    return false;
+
                 default:
                     return false;
             }
@@ -1595,6 +1703,15 @@ namespace ProjectMine.Player
                     return;
                 case RemovalKind.Vendor:
                     ghost.ShowVendor(target.Cell, false, target.DisplayName, shake);
+                    return;
+                case RemovalKind.Furnace:
+                    ghost.ShowFurnace(target.Cell, false, target.DisplayName, shake);
+                    return;
+                case RemovalKind.Caster:
+                    ghost.ShowCaster(target.Cell, false, target.DisplayName, shake);
+                    return;
+                case RemovalKind.Combiner:
+                    ghost.ShowCombiner(target.Cell, false, target.DisplayName, shake);
                     return;
             }
         }
@@ -1856,6 +1973,95 @@ namespace ProjectMine.Player
             var f = yard.Conveyors.FilterOf(i);
             return f == ItemType.None ? "지정 없음 — 전부 직진" : $"지정: {ItemDatabase.DisplayName(f)} (그쪽으로 갈라진다)";
         }
+
+        // ── 2d-2 용광로 / 주조기 / 조합기 ──
+
+        /// <summary>조준 칸(설치와 같은 계산)에 용광로가 있으면 그것. 판매기와 같은 이유로 TryGetAimCell 하나로 된다.</summary>
+        public bool TryGetAimFurnace(out Furnace furnace)
+        {
+            furnace = null;
+            if (yard == null) return false;
+            if (!TryGetAimCell(out var cell)) return false;
+            furnace = yard.FurnaceAtCell(cell);
+            return furnace != null;
+        }
+
+        public bool TryGetAimCaster(out Caster caster)
+        {
+            caster = null;
+            if (yard == null) return false;
+            if (!TryGetAimCell(out var cell)) return false;
+            caster = yard.CasterAtCell(cell);
+            return caster != null;
+        }
+
+        public bool TryGetAimCombiner(out Combiner combiner)
+        {
+            combiner = null;
+            if (yard == null) return false;
+            if (!TryGetAimCell(out var cell)) return false;
+            combiner = yard.CombinerAtCell(cell);
+            return combiner != null;
+        }
+
+        /// <summary>용광로 UI. 상태를 읽기만 하는 창이라 DockView 를 그대로 다른 인스턴스로 쓴다(판매기와 같은 방식).</summary>
+        public void SetFurnaceOpen(Furnace furnace)
+        {
+            if (furnaceView == null) return;
+            if (furnace != null)
+            {
+                if (gate != null && gate.AnyOpen && !furnaceView.IsOpen) return;
+                openFurnace = furnace;
+                furnaceView.Bind("용광로", () => yard != null ? yard.FurnaceStatus(openFurnace) : "");
+                furnaceView.OnClose = () => SetFurnaceOpen(null);
+                ShowModal(furnaceView, true);
+            }
+            else
+            {
+                ShowModal(furnaceView, false);
+                openFurnace = null;
+            }
+        }
+
+        public void SetCasterOpen(Caster caster)
+        {
+            if (casterView == null) return;
+            if (caster != null)
+            {
+                if (gate != null && gate.AnyOpen && !casterView.IsOpen) return;
+                openCaster = caster;
+                casterView.Bind("주조기", () => yard != null ? yard.CasterStatus(openCaster) : "");
+                casterView.OnClose = () => SetCasterOpen(null);
+                ShowModal(casterView, true);
+            }
+            else
+            {
+                ShowModal(casterView, false);
+                openCaster = null;
+            }
+        }
+
+        public void SetCombinerOpen(Combiner combiner)
+        {
+            if (combinerView == null) return;
+            if (combiner != null)
+            {
+                if (gate != null && gate.AnyOpen && !combinerView.IsOpen) return;
+                openCombiner = combiner;
+                combinerView.Bind("조합기", () => yard != null ? yard.CombinerStatus(openCombiner) : "");
+                combinerView.OnClose = () => SetCombinerOpen(null);
+                ShowModal(combinerView, true);
+            }
+            else
+            {
+                ShowModal(combinerView, false);
+                openCombiner = null;
+            }
+        }
+
+        public Furnace OpenFurnace => openFurnace;
+        public Caster OpenCaster => openCaster;
+        public Combiner OpenCombiner => openCombiner;
 
         /// <summary>레버 UI 의 마지막 거부 사유 (창 안에 표시). 열 때·성공하면 지운다.</summary>
         string leverError;

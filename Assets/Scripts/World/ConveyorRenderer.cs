@@ -86,6 +86,25 @@ namespace ProjectMine.World
         public static Color StripeColorOf(ConveyorKind kind) => Color.Lerp(ColorOf(kind), Color.white, 0.45f);
 
         /// <summary>
+        /// 벨트 위 아이템·정밀 컨베이어 표식에 쓰는 색. 광석은 지층 블록 색과 맞춘다(같은 광종이 벨트
+        /// 위와 지층에서 다르게 보이면 안 된다). 사금·주괴·합금(2d-2)은 광석 블록이 없어 직접 정한다.
+        /// </summary>
+        static Color32 BeltItemColor(ItemType item)
+        {
+            switch (item)
+            {
+                case ItemType.GoldDust: return new Color32(0xC9, 0xA8, 0x3A, 0xFF);
+                case ItemType.CopperIngot: return new Color32(0xE0, 0x8A, 0x3C, 0xFF);
+                case ItemType.IronIngot: return new Color32(0xC8, 0xC8, 0xCE, 0xFF);
+                case ItemType.GoldIngot: return new Color32(0xF0, 0xC4, 0x30, 0xFF);
+                case ItemType.AlloyCopperIron: return new Color32(0xA8, 0x7A, 0x4A, 0xFF);
+                case ItemType.AlloyCopperGold: return new Color32(0xE0, 0xA0, 0x50, 0xFF);
+                case ItemType.AlloyIronGold: return new Color32(0xD8, 0xC8, 0x80, 0xFF);
+                default: return BlockDatabase.Color(ItemDatabase.BlockOf(item));
+            }
+        }
+
+        /// <summary>
         /// 머티리얼과 메쉬를 만든다. SurfaceWorld 가 Unlit 셰이더를 쥐고 있어서 그쪽을 거친다.
         /// 조명이 없는 씬이라 Unlit 이어야 색이 보인다.
         /// </summary>
@@ -105,20 +124,24 @@ namespace ProjectMine.World
             if (chevronMaterial == null)
                 chevronMaterial = surface.CreateUnlitMaterial(ChevronColor, instanced: true);
 
-            foreach (var ore in new[] { ItemType.CopperOre, ItemType.IronOre, ItemType.GoldOre })
+            foreach (var ore in new[]
+                     {
+                         ItemType.CopperOre, ItemType.IronOre, ItemType.GoldOre,
+                         // 2d-2: 주괴·합금도 벨트를 탄다 — 광석 블록이 없는 가공품은 아래에서 직접 색을 준다.
+                         ItemType.CopperIngot, ItemType.IronIngot, ItemType.GoldIngot,
+                         ItemType.AlloyCopperIron, ItemType.AlloyCopperGold, ItemType.AlloyIronGold,
+                     })
             {
                 if (itemMaterials.ContainsKey(ore)) continue;
-                Color32 c = BlockDatabase.Color(ItemDatabase.BlockOf(ore));
+                Color32 c = BeltItemColor(ore);
                 itemMaterials[ore] = surface.CreateUnlitMaterial(c, instanced: true);
                 itemBatches[ore] = new List<Matrix4x4>(64);
             }
 
-            foreach (var ore in ItemDatabase.Ores)
+            foreach (var ore in ItemDatabase.FilterableItems)
             {
                 if (markerMaterials.ContainsKey(ore)) continue;
-                Color32 c = ore == ItemType.GoldDust
-                    ? new Color32(0xC9, 0xA8, 0x3A, 0xFF)   // 광석 블록 색이 없는 사금은 표식만의 색을 쓴다
-                    : BlockDatabase.Color(ItemDatabase.BlockOf(ore));
+                Color32 c = BeltItemColor(ore);
                 markerMaterials[ore] = surface.CreateUnlitMaterial(c, instanced: true);
                 markerBatches[ore] = new List<Matrix4x4>(16);
             }

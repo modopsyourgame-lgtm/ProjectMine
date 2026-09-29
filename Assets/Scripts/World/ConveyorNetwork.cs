@@ -47,6 +47,13 @@ namespace ProjectMine.World
         public System.Func<Vector3Int, ItemType, bool> SellAt { get; set; }
 
         /// <summary>
+        /// 용광로 판정(2d-2). target 칸에 용광로가 있고 item 이 광석/사금이면 받아 녹이기 시작하고 true.
+        /// SellAt 과 같은 자리 — 용광로도 아무것도 "쌓아 두는 인벤"을 흉내 내지 않는다(잠금·버퍼는
+        /// Furnace 가 직접 관리하고, 여기서는 판정 결과만 받는다). MachineYard 가 물린다.
+        /// </summary>
+        public System.Func<Vector3Int, ItemType, bool> MeltAt { get; set; }
+
+        /// <summary>
         /// 이 칸을 설치물(상자·추출기)이 차지하고 있는가. MachineYard 가 넣어준다.
         /// 벨트 설치 판정(CanPlace)이 이걸 보지 않으면 상자 안·추출기 몸통 밑에 벨트가 놓인다 —
         /// 상자는 GameObject 라 복셀 레이캐스트에 안 잡혀 조준으로 걸러지지 않는다.
@@ -381,6 +388,13 @@ namespace ProjectMine.World
             }
 
             if (SellAt != null && SellAt(target, item[i]))
+            {
+                item[i] = ItemType.None;
+                progress[i] = 0f;
+                return true;
+            }
+
+            if (MeltAt != null && MeltAt(target, item[i]))
             {
                 item[i] = ItemType.None;
                 progress[i] = 0f;

@@ -57,6 +57,9 @@ namespace ProjectMine.Game
         public DockView DockView { get; private set; }
         public DockView VendorView { get; private set; }
         public PrecisionConveyorView PrecisionView { get; private set; }
+        public DockView FurnaceView { get; private set; }
+        public DockView CasterView { get; private set; }
+        public DockView CombinerView { get; private set; }
 
         /// <summary>지금 무엇을 설치할지. TAB 패널·R 순환·조준 안내가 모두 이걸 본다.</summary>
         /// <summary>화면 하단 빠른 선택. 무엇을 설치할지의 **유일한** 원천이다.</summary>
@@ -217,6 +220,19 @@ namespace ProjectMine.Game
                 Yard.leverMaterial = surface.CreateUnlitMaterial(new Color(0.70f, 0.20f, 0.18f));   // 빨간 레버
                 Yard.dockMaterial = surface.CreateUnlitMaterial(new Color(0.30f, 0.34f, 0.40f));    // 회색 하역장
                 Yard.vendorMaterial = surface.CreateUnlitMaterial(new Color(0.20f, 0.46f, 0.28f));  // 초록 판매기
+
+                // 2d-2 용광로/주조기/조합기 몸통 — 중립 회갈색 셋, 서로 살짝만 다르게(형태로 이미 구분된다).
+                Yard.furnaceMaterial = surface.CreateUnlitMaterial(new Color(0.34f, 0.30f, 0.28f));
+                Yard.casterMaterial = surface.CreateUnlitMaterial(new Color(0.40f, 0.36f, 0.30f));
+                Yard.combinerMaterial = surface.CreateUnlitMaterial(new Color(0.36f, 0.32f, 0.38f));
+                // 용광로 표식 — 지금 녹이는 금속 색(비었으면 무채색). 광석 지층 색과 맞춰 같은 금속임을 알 수 있게.
+                Yard.furnaceIdleMaterial = surface.CreateUnlitMaterial(new Color(0.5f, 0.5f, 0.5f));
+                Yard.furnaceCopperMaterial = surface.CreateUnlitMaterial(new Color(0.878f, 0.541f, 0.235f));
+                Yard.furnaceIronMaterial = surface.CreateUnlitMaterial(new Color(0.784f, 0.784f, 0.808f));
+                Yard.furnaceGoldMaterial = surface.CreateUnlitMaterial(new Color(0.941f, 0.769f, 0.188f));
+                // 주조기·조합기 표식 — 용광로에 붙었는가(초록/회색). 정밀 컨베이어의 지정 광종 표식과 같은 발상.
+                Yard.linkedMaterial = surface.CreateUnlitMaterial(new Color(0.30f, 0.80f, 0.35f));
+                Yard.unlinkedMaterial = surface.CreateUnlitMaterial(new Color(0.55f, 0.55f, 0.55f));
             }
             Yard.Cart = Cart;   // 레일 주행·하역장 판정이 수레를 본다
 
@@ -338,6 +354,17 @@ namespace ProjectMine.Game
             precisionGo.transform.SetParent(transform, false);
             PrecisionView = precisionGo.AddComponent<PrecisionConveyorView>();
 
+            // 2d-2 용광로/주조기/조합기 UI. 셋 다 DockView 와 모양이 같아(제목+상태+닫기) 같은 클래스를 쓴다.
+            var furnaceGo = new GameObject("FurnaceUI");
+            furnaceGo.transform.SetParent(transform, false);
+            FurnaceView = furnaceGo.AddComponent<DockView>();
+            var casterGo = new GameObject("CasterUI");
+            casterGo.transform.SetParent(transform, false);
+            CasterView = casterGo.AddComponent<DockView>();
+            var combinerGo = new GameObject("CombinerUI");
+            combinerGo.transform.SetParent(transform, false);
+            CombinerView = combinerGo.AddComponent<DockView>();
+
             // TAB 재고 패널. 상점/보관(10) 위, ESC 메뉴(20) 아래에 뜬다.
             var gateGo = new GameObject("UiGate");
             gateGo.transform.SetParent(transform, false);
@@ -421,6 +448,9 @@ namespace ProjectMine.Game
             Interactor.dockView = DockView;
             Interactor.vendorView = VendorView;
             Interactor.precisionView = PrecisionView;
+            Interactor.furnaceView = FurnaceView;
+            Interactor.casterView = CasterView;
+            Interactor.combinerView = CombinerView;
 
             // 2c: 수레와 플레이어 캡슐은 서로 충돌하지 않는다 — 1칸 갱도에서 플레이어가 레일 위에 서 있어도 수레가 지나가고,
             // 타는 동안 겹쳐도 된다. CC 를 껐다 켜면 풀리므로 수레가 스스로 다시 건다.
@@ -457,6 +487,9 @@ namespace ProjectMine.Game
             Gate.Register(DockView);
             Gate.Register(VendorView);
             Gate.Register(PrecisionView);
+            Gate.Register(FurnaceView);
+            Gate.Register(CasterView);
+            Gate.Register(CombinerView);
             Gate.Register(PauseMenu, pausesTime: true);   // ESC 메뉴만 게임 시간까지 멈춘다
 
             // 상점 앞 레일에 설치한 수레의 아이템도 판매 대상에 들어간다 (SPEC 4-1). 상자도 같은 규칙, 같은 거리(2a).
