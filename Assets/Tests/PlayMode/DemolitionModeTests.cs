@@ -844,14 +844,13 @@ namespace ProjectMine.Tests
             yield return null;
         }
 
-        // ── 8. 철거 모드 자동 해제: 다른 행동을 시작하면 풀린다 ──────────────────
+        // ── 8. 철거 모드 자동 해제: 다른 행동을 시작하면 풀린다 (굴착 시작은 더 이상 여기 없다) ──────
 
         [UnityTest]
-        public IEnumerator 철거_모드는_핫바_선택_Q_설치_굴착_시작_E_상호작용에_자동으로_풀리고_선택도_비워진다()
+        public IEnumerator 철거_모드는_핫바_선택_Q_설치_E_상호작용에_자동으로_풀리고_선택도_비워진다()
         {
             var line = Line(Cell(20, TestDepth, 58), Facing.East, 3);
             var ground = Cell(30, TestDepth, 58); Carve2(ground);
-            var farGround = Cell(40, TestDepth, 58); Carve2(farGround);
             Inv.SetSlot(0, ItemType.StorageBox, 5); bootstrap.Hotbar.Select(0);
 
             // (a) 숫자키 선택 — 모드 해제 + 선택 비워짐 + "철거 모드 해제" 안내
@@ -871,15 +870,9 @@ namespace ProjectMine.Tests
             Interactor.StepHotbar(1);
             bool offAfterWheel = !Interactor.DemolitionMode;
 
-            // (d) 굴착 시작(철거 대상이 하나도 없는 자리, 좌클릭) — 모드 해제
-            AimRig.Stand(bootstrap, farGround + Facing.South.Delta(), Facing.North); Carve2(farGround + Facing.South.Delta());
-            bootstrap.PlayerController.RestoreLook(0f, 89f); bootstrap.Miner.Tick(false, 0f);   // 하늘 — 철거 대상 없음
-            Interactor.ToggleDemolitionMode();
-            Interactor.HandleDemolitionClick();
-            bool offAfterEmptyClick = !Interactor.DemolitionMode;
-
             // (e) E 상호작용(하늘을 보는 채라 아무것도 안 열려도) — 모드 해제
             Interactor.ToggleDemolitionMode();
+            bootstrap.PlayerController.RestoreLook(0f, 89f); bootstrap.Miner.Tick(false, 0f);   // 하늘
             Interactor.HandleInteract();
             bool offAfterE = !Interactor.DemolitionMode;
 
@@ -897,7 +890,6 @@ namespace ProjectMine.Tests
                       $"        (a) 숫자키 선택: 선택 {selectedBeforeA}개 → 해제={offAfterHotbarKey}, 선택 {selectedAfterA}개, 안내 \"{noticeAfterA}\"\n" +
                       $"        (b) 휠: 해제={offAfterWheel}\n" +
                       $"        (c) Q: 해제={offAfterQ}, 상자 {boxesBeforeC}→{boxesAfterC}개 (같은 키로 설치까지 이어짐)\n" +
-                      $"        (d) 굴착 시작(대상 없이 좌클릭): 해제={offAfterEmptyClick}\n" +
                       $"        (e) E 상호작용: 해제={offAfterE}");
 
             Assert.AreEqual(1, selectedBeforeA, "무대: 스윕으로 하나를 선택해 뒀어야 한다");
@@ -905,10 +897,52 @@ namespace ProjectMine.Tests
             Assert.AreEqual(0, selectedAfterA, "모드가 풀렸는데 선택이 안 비워졌다");
             StringAssert.Contains("철거 모드 해제", noticeAfterA);
             Assert.IsTrue(offAfterWheel, "휠을 굴렸는데 철거 모드가 안 풀렸다");
-            Assert.IsTrue(offAfterEmptyClick, "대상 없이 좌클릭했는데 철거 모드가 안 풀렸다");
             Assert.IsTrue(offAfterE, "E 를 눌렀는데 철거 모드가 안 풀렸다");
             Assert.IsTrue(offAfterQ, "Q 를 눌렀는데 철거 모드가 안 풀렸다");
             Assert.AreEqual(boxesBeforeC + 1, boxesAfterC, "Q 가 모드만 풀고 실제로는 안 놓았다");
+            yield return null;
+        }
+
+        /// <summary>
+        /// 새 규칙: 철거 대상이 없는 곳(흙·돌·광석 등)을 철거 모드에서 좌클릭해도 더 이상 굴착으로
+        /// 넘어가지 않는다 — 모드가 그대로 유지되고, 블록도 그대로다. 예전엔 이 클릭이 모드를 끄고
+        /// 그다음 프레임부터 좌클릭 홀드가 굴착으로 먹혔다(위 테스트가 예전엔 그걸 "정상 해제"로 검사했다).
+        /// </summary>
+        [UnityTest]
+        public IEnumerator 철거_모드에서_대상_없는_곳을_좌클릭_홀드해도_블록이_그대로고_모드가_유지된다()
+        {
+            var target = Cell(45, TestDepth, 45);
+            var stand = target + Facing.South.Delta();
+            Carve2(stand);
+            var originalBlock = World.GetBlock(target.x, target.y, target.z);
+            Assert.AreNotEqual(BlockType.Air, originalBlock, "무대: 조준 블록이 이미 비어 있다");
+
+            bootstrap.Miner.pickaxe = PickaxeTier.Wood;   // 곡괭이가 없어서 안 캐진 것과 헷갈리지 않게 장착해 둔다
+            AimRig.Stand(bootstrap, stand, Facing.North);
+            AimRig.LookAtFloor(bootstrap, target);
+
+            Interactor.ToggleDemolitionMode();
+            Assert.IsTrue(Interactor.DemolitionMode, "무대: 철거 모드가 안 켜졌다");
+
+            // 실제 좌클릭 "홀드" 를 흉내 낸다 — Miner.Update() 가 프레임마다 mineHeld 를 InputLocked 로
+            // 거르는 것과 같은 식으로 직접 여러 프레임 Tick 한다(이 리그는 Miner.enabled=false 라 직접 민다).
+            bool mineHeld = !(bootstrap.Miner.InputLocked != null && bootstrap.Miner.InputLocked());
+            for (int i = 0; i < 30; i++) bootstrap.Miner.Tick(mineHeld, Dt);
+
+            // 좌클릭 자체(HandleDemolitionClick)도 여러 번 눌러 본다 — 대상이 없으니 아무 일도 없어야 한다.
+            Interactor.HandleDemolitionClick();
+            Interactor.HandleDemolitionClick();
+
+            var blockAfter = World.GetBlock(target.x, target.y, target.z);
+
+            Debug.Log($"[검증] 철거 모드 — 대상 없는 곳 좌클릭 홀드\n" +
+                      $"        블록 {originalBlock} → {blockAfter} (그대로여야 한다)\n" +
+                      $"        굴착 진행도 {bootstrap.Miner.Progress01:0.00} (0 이어야 한다)\n" +
+                      $"        철거 모드 유지={Interactor.DemolitionMode}");
+
+            Assert.AreEqual(originalBlock, blockAfter, "대상 없는 곳을 철거 모드에서 눌렀는데 블록이 캐졌다");
+            Assert.AreEqual(0f, bootstrap.Miner.Progress01, "굴착 진행도가 올랐다 — 철거 모드에서 굴착이 새고 있다");
+            Assert.IsTrue(Interactor.DemolitionMode, "대상 없는 곳을 눌렀는데 철거 모드가 풀렸다");
             yield return null;
         }
 

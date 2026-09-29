@@ -187,7 +187,7 @@ namespace ProjectMine.Player
                 {
                     bool shiftHeld = keyboard != null && (keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed);
                     if (shiftHeld) HandleDemolitionSweep();
-                    if (mouse.leftButton.wasPressedThisFrame) HandleDemolitionClick();   // 대상이 없으면 모드를 끄고 굴착으로 넘긴다
+                    if (mouse.leftButton.wasPressedThisFrame) HandleDemolitionClick();   // 대상이 없으면 아무 일도 없다 — 모드도 굴착도 그대로다
                     if (mouse.rightButton.wasPressedThisFrame) HandleDemolitionCancel();
                 }
             }
@@ -1486,9 +1486,10 @@ namespace ProjectMine.Player
                 return;
             }
 
-            // 철거할 게 없다 — 굴착을 시작한 것으로 본다. 모드를 끈다(주의 항목); 좌클릭이 곧바로 굴착을 시작하진
-            // 않지만(굴착은 PlayerMiner 가 다음 프레임부터 스스로 본다), 잠금은 이미 풀렸다.
-            SetDemolitionMode(false);
+            // 철거할 게 없다 — 아무 일도 안 한다. 모드는 그대로 켜져 있고(주의 항목에서 뺐다),
+            // 굴착도 그대로 막혀 있다(Miner.InputLocked 는 DemolitionMode 를 그대로 본다) —
+            // 예전엔 여기서 모드를 끄고 그다음 프레임부터 굴착이 먹었지만, 그러면 철거 모드에서
+            // 땅을 잘못 눌렀을 때 실수로 굴착이 시작될 수 있었다.
         }
 
         /// <summary>이미 흔들리는 중인 대상인가 — 같은 것을 두 번 예약하면 먼저 것이 걷힌 뒤 나중 잡이 "이미 없다" 로 실패한다.</summary>
