@@ -35,12 +35,22 @@ namespace ProjectMine.World
         readonly Dictionary<ItemType, Material> itemMaterials = new Dictionary<ItemType, Material>();
         Material chevronMaterial;
 
+        /// <summary>2d-1 정밀 컨베이어의 지정 광종 표식용. 실제로 벨트를 타는 아이템(itemMaterials)과
+        /// 달리 사금까지 4종 전부 만든다 — 표식은 "무엇을 갈라내는가" 를 보여주는 것이라 사금도 지정할
+        /// 수 있어야 한다(SPEC 15장). 실제로 벨트 위를 흐르는 사금이 안 보이는 것은 별개의 기존 문제다.</summary>
+        readonly Dictionary<ItemType, Material> markerMaterials = new Dictionary<ItemType, Material>();
+
+        public const float MarkerSize = 0.16f;
+        static readonly Vector3 MarkerScale = new Vector3(MarkerSize, MarkerSize, MarkerSize);
+
         readonly Dictionary<ConveyorKind, List<Matrix4x4>> plateBatches =
             new Dictionary<ConveyorKind, List<Matrix4x4>>();
         readonly Dictionary<ConveyorKind, List<Matrix4x4>> stripeBatches =
             new Dictionary<ConveyorKind, List<Matrix4x4>>();
         readonly List<Matrix4x4> chevronBatch = new List<Matrix4x4>(256);
         readonly Dictionary<ItemType, List<Matrix4x4>> itemBatches =
+            new Dictionary<ItemType, List<Matrix4x4>>();
+        readonly Dictionary<ItemType, List<Matrix4x4>> markerBatches =
             new Dictionary<ItemType, List<Matrix4x4>>();
 
         Mesh cube;
@@ -66,6 +76,8 @@ namespace ProjectMine.World
                 case ConveyorKind.Vertical: return new Color(0.30f, 0.44f, 0.58f);
                 case ConveyorKind.Merge: return new Color(0.50f, 0.32f, 0.30f);
                 case ConveyorKind.Split: return new Color(0.42f, 0.30f, 0.50f);
+                case ConveyorKind.PrecisionLeft: return new Color(0.24f, 0.46f, 0.50f);
+                case ConveyorKind.PrecisionRight: return new Color(0.50f, 0.40f, 0.22f);
                 default: return Color.magenta;
             }
         }
@@ -101,6 +113,16 @@ namespace ProjectMine.World
                 itemBatches[ore] = new List<Matrix4x4>(64);
             }
 
+            foreach (var ore in ItemDatabase.Ores)
+            {
+                if (markerMaterials.ContainsKey(ore)) continue;
+                Color32 c = ore == ItemType.GoldDust
+                    ? new Color32(0xC9, 0xA8, 0x3A, 0xFF)   // 광석 블록 색이 없는 사금은 표식만의 색을 쓴다
+                    : BlockDatabase.Color(ItemDatabase.BlockOf(ore));
+                markerMaterials[ore] = surface.CreateUnlitMaterial(c, instanced: true);
+                markerBatches[ore] = new List<Matrix4x4>(16);
+            }
+
             EnsureCube();
         }
 
@@ -133,6 +155,7 @@ namespace ProjectMine.World
             foreach (var list in plateBatches.Values) list.Clear();
             foreach (var list in stripeBatches.Values) list.Clear();
             foreach (var list in itemBatches.Values) list.Clear();
+            foreach (var list in markerBatches.Values) list.Clear();
             chevronBatch.Clear();
 
             foreach (int i in net.AliveIndices())
@@ -143,15 +166,23 @@ namespace ProjectMine.World
                 Vector3Int c = net.CellOf(i);
                 Facing facing = net.FacingOf(i);
                 bool up = net.LiftsUp(i);
+                var carried = net.ItemOn(i);
+                var filter = net.FilterOf(i);
 
                 ConveyorShape.Emit(kind, facing, up, c, plates, stripeBatches[kind], chevronBatch);
 
-                var carried = net.ItemOn(i);
+                if ((kind == ConveyorKind.PrecisionLeft || kind == ConveyorKind.PrecisionRight)
+                    && filter != ItemType.None && markerBatches.TryGetValue(filter, out var markers))
+                {
+                    markers.Add(Matrix4x4.TRS(ConveyorShape.MarkerPosition(kind, facing, c, MarkerSize),
+                                              Quaternion.identity, MarkerScale));
+                }
+
                 if (carried == ItemType.None) continue;
                 if (!itemBatches.TryGetValue(carried, out var items)) continue;
 
                 items.Add(Matrix4x4.TRS(
-                    ConveyorShape.ItemPosition(kind, facing, up, c, net.ProgressOf(i), ItemSize),
+                    ConveyorShape.ItemPosition(kind, facing, up, c, net.ProgressOf(i), ItemSize, carried, filter),
                     Quaternion.identity, ItemScale));
             }
 
@@ -159,6 +190,7 @@ namespace ProjectMine.World
             foreach (var pair in stripeBatches) Draw(stripeMaterials[pair.Key], pair.Value);
             Draw(chevronMaterial, chevronBatch);
             foreach (var pair in itemBatches) Draw(itemMaterials[pair.Key], pair.Value);
+            foreach (var pair in markerBatches) Draw(markerMaterials[pair.Key], pair.Value);
         }
 
         void Draw(Material material, List<Matrix4x4> matrices)

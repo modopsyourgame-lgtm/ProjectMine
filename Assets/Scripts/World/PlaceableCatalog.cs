@@ -20,6 +20,7 @@ namespace ProjectMine.World
         Rail,      // Variant = RailKind (Flat / Ramp)
         Lever,
         Dock,      // Variant = DockMode (Unload 하역장 / Load 적재장)
+        Vendor,    // 자동 판매기 (2d-1) — 지상에만
         Minecart,  // 레일 칸에만, 한 대 (SPEC 4-1)
     }
 
@@ -61,6 +62,7 @@ namespace ProjectMine.World
             PlaceableKind.Rail => (RailKind)Variant == RailKind.Ramp ? "경사 레일" : "레일",
             PlaceableKind.Lever => "레버",
             PlaceableKind.Dock => (DockMode)Variant == DockMode.Load ? "적재장" : "하역장",
+            PlaceableKind.Vendor => "자동 판매기",
             PlaceableKind.Minecart => "광산수레",
             _ => Kind.ToString(),
         };
@@ -74,6 +76,7 @@ namespace ProjectMine.World
             PlaceableKind.Rail => "레일",
             PlaceableKind.Lever => "레버",
             PlaceableKind.Dock => "하역장",
+            PlaceableKind.Vendor => "판매기",
             PlaceableKind.Minecart => "수레",
             _ => Kind.ToString(),
         };
@@ -116,19 +119,22 @@ namespace ProjectMine.World
             new Placeable(PlaceableKind.Conveyor, (int)ConveyorKind.Vertical),
             new Placeable(PlaceableKind.Conveyor, (int)ConveyorKind.Merge),
             new Placeable(PlaceableKind.Conveyor, (int)ConveyorKind.Split),
+            new Placeable(PlaceableKind.Conveyor, (int)ConveyorKind.PrecisionLeft),
+            new Placeable(PlaceableKind.Conveyor, (int)ConveyorKind.PrecisionRight),
 
             new Placeable(PlaceableKind.Rail, (int)RailKind.Flat),
             new Placeable(PlaceableKind.Rail, (int)RailKind.Ramp),
             new Placeable(PlaceableKind.Lever),
             new Placeable(PlaceableKind.Dock, (int)DockMode.Unload),
             new Placeable(PlaceableKind.Dock, (int)DockMode.Load),
+            new Placeable(PlaceableKind.Vendor),
 
             new Placeable(PlaceableKind.Minecart),
         };
 
         /// <summary>
         /// 광맥에 붙이는 것(추출기)이 아니라 **바닥에 까는 것**. Q 는 광맥을 조준 중이 아니면 이 중 하나를 놓는다.
-        /// 순서가 곧 R 순환 순서다 — 상자 다음에 컨베이어 6종.
+        /// 순서가 곧 R 순환 순서다 — 상자 다음에 컨베이어 8종(정밀좌·정밀우 포함, 2d-1).
         /// </summary>
         public static IEnumerable<Placeable> Ground()
         {

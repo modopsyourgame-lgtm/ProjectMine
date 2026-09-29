@@ -5,7 +5,8 @@ namespace ProjectMine.Items
 {
     /// <summary>
     /// 인벤에 들어가는 모든 것. SPEC 3장 광석 3종 + 6장 사금 + 4장 곡괭이 3종 + 11장 상자·추출기 3종 + 12장 컨베이어 6종
-    /// + 14장 레일 2종·레버·하역장 + 4-1 광산수레(레일 전용 설치물 — 인벤 아이템이다).
+    /// + 14장 레일 2종·레버·하역장 + 4-1 광산수레(레일 전용 설치물 — 인벤 아이템이다) + 15장 판매기·정밀 컨베이어 2종
+    /// (2d-1) — 컨베이어는 이제 8종이다.
     ///
     /// **값을 바꾸지 마라.** 세이브가 (int) 로 그대로 쓴다. 광석 1~4 는 예전 파일과 같고,
     /// 나머지는 종류별로 10단위 묶음이라 사람이 파일을 읽을 때 무엇인지 보인다.
@@ -34,12 +35,16 @@ namespace ProjectMine.Items
         ConveyorVertical = 43,
         ConveyorMerge = 44,
         ConveyorSplit = 45,
+        ConveyorPrecisionLeft = 46,   // 정밀좌 (2d-1)
+        ConveyorPrecisionRight = 47,  // 정밀우 (2d-1)
 
         Rail = 50,        // 평 레일 (RailKind.Flat)
         RailRamp = 51,    // 경사 레일 (RailKind.Ramp)
         Lever = 52,
         Dock = 53,        // 하역장 (수레 → 벨트/상자, DockMode.Unload)
         Loader = 54,      // 적재장 (벨트/상자 → 수레, DockMode.Load)
+        Vendor = 55,      // 자동 판매기 (2d-1)
+
         Minecart = 60,    // 광산수레 (레일 칸에만 설치, 한 대)
     }
 
@@ -54,7 +59,9 @@ namespace ProjectMine.Items
             ItemType.ExtractorPortable, ItemType.ExtractorFixed, ItemType.ExtractorLarge,
             ItemType.ConveyorStraight, ItemType.ConveyorTurnLeft, ItemType.ConveyorTurnRight,
             ItemType.ConveyorVertical, ItemType.ConveyorMerge, ItemType.ConveyorSplit,
+            ItemType.ConveyorPrecisionLeft, ItemType.ConveyorPrecisionRight,
             ItemType.Rail, ItemType.RailRamp, ItemType.Lever, ItemType.Dock, ItemType.Loader,
+            ItemType.Vendor,
             ItemType.Minecart,
         };
 
@@ -73,7 +80,7 @@ namespace ProjectMine.Items
 
         public static bool IsPlaceable(ItemType type) =>
             type == ItemType.StorageBox || IsExtractor(type) || IsConveyor(type) || IsRail(type)
-            || type == ItemType.Lever || IsDock(type) || type == ItemType.Minecart;
+            || type == ItemType.Lever || IsDock(type) || type == ItemType.Minecart || type == ItemType.Vendor;
 
         public static bool IsDock(ItemType type) => type == ItemType.Dock || type == ItemType.Loader;
 
@@ -83,7 +90,7 @@ namespace ProjectMine.Items
             type == ItemType.ExtractorPortable || type == ItemType.ExtractorFixed || type == ItemType.ExtractorLarge;
 
         public static bool IsConveyor(ItemType type) =>
-            (int)type >= (int)ItemType.ConveyorStraight && (int)type <= (int)ItemType.ConveyorSplit;
+            (int)type >= (int)ItemType.ConveyorStraight && (int)type <= (int)ItemType.ConveyorPrecisionRight;
 
         // ── 곡괭이 ↔ 아이템 ──
 
@@ -117,6 +124,7 @@ namespace ProjectMine.Items
             switch (p.Kind)
             {
                 case PlaceableKind.StorageBox: return ItemType.StorageBox;
+                case PlaceableKind.Vendor: return ItemType.Vendor;
                 case PlaceableKind.Minecart: return ItemType.Minecart;
                 case PlaceableKind.Extractor:
                     switch ((ExtractorTier)p.Variant)
@@ -128,7 +136,7 @@ namespace ProjectMine.Items
                     }
                 case PlaceableKind.Conveyor:
                     int k = p.Variant;
-                    return k >= 0 && k <= (int)ConveyorKind.Split
+                    return k >= 0 && k <= (int)ConveyorKind.PrecisionRight
                         ? (ItemType)((int)ItemType.ConveyorStraight + k)
                         : ItemType.None;
                 case PlaceableKind.Rail:
@@ -149,6 +157,7 @@ namespace ProjectMine.Items
         public static bool TryGetPlaceable(ItemType type, out Placeable placeable)
         {
             if (type == ItemType.StorageBox) { placeable = new Placeable(PlaceableKind.StorageBox); return true; }
+            if (type == ItemType.Vendor) { placeable = new Placeable(PlaceableKind.Vendor); return true; }
             if (type == ItemType.Minecart) { placeable = new Placeable(PlaceableKind.Minecart); return true; }
             if (IsExtractor(type))
             {
@@ -173,7 +182,7 @@ namespace ProjectMine.Items
 
         /// <summary>
         /// 칸에 찍을 약자. 아이콘 에셋이 없어서 글자가 아이콘 노릇을 한다.
-        /// 컨베이어 여섯 종류는 방향까지 한눈에 갈려야 하므로 흐름 모양을 글자로 그린다.
+        /// 컨베이어 여덟 종류(정밀좌·정밀우 포함, 2d-1)는 방향까지 한눈에 갈려야 하므로 흐름 모양을 글자로 그린다.
         /// </summary>
         public static string ShortName(ItemType type)
         {
@@ -197,11 +206,14 @@ namespace ProjectMine.Items
                 case ItemType.ConveyorVertical: return "⇕수직";
                 case ItemType.ConveyorMerge: return "Y병합";
                 case ItemType.ConveyorSplit: return "人분산";
+                case ItemType.ConveyorPrecisionLeft: return "↰|정밀좌";
+                case ItemType.ConveyorPrecisionRight: return "↱|정밀우";
                 case ItemType.Rail: return "═레일";
                 case ItemType.RailRamp: return "⟋경사";
                 case ItemType.Lever: return "레버";
                 case ItemType.Dock: return "하역";
                 case ItemType.Loader: return "적재";
+                case ItemType.Vendor: return "판매";
                 default: return "";
             }
         }
@@ -228,11 +240,14 @@ namespace ProjectMine.Items
                 case ItemType.ConveyorVertical: return "수직 컨베이어";
                 case ItemType.ConveyorMerge: return "병합 컨베이어";
                 case ItemType.ConveyorSplit: return "분산 컨베이어";
+                case ItemType.ConveyorPrecisionLeft: return "정밀 컨베이어 (좌)";
+                case ItemType.ConveyorPrecisionRight: return "정밀 컨베이어 (우)";
                 case ItemType.Rail: return "레일";
                 case ItemType.RailRamp: return "경사 레일";
                 case ItemType.Lever: return "레버";
                 case ItemType.Dock: return "하역장";
                 case ItemType.Loader: return "적재장";
+                case ItemType.Vendor: return "자동 판매기";
                 default: return "없음";
             }
         }

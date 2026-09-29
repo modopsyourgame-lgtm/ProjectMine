@@ -44,12 +44,19 @@ namespace ProjectMine.Player
         public LeverView leverView;
         public DockView dockView;
 
+        [Header("2d-1 자동 판매기 / 정밀 컨베이어")]
+        /// <summary>판매기는 DockView 와 똑같이 "제목 + 상태 한 줄 + 닫기" 뿐이라 같은 뷰 클래스를 다른 인스턴스로 쓴다.</summary>
+        public DockView vendorView;
+        public PrecisionConveyorView precisionView;
+
         /// <summary>진단용 누계. 레일 홀드가 실제로 반복됐는지 테스트가 센다.</summary>
         public int placedRails;
         public int removedRails;
 
         Lever openLever;
         Dock openDock;
+        Vendor openVendor;
+        Vector3Int openPrecisionCell;
 
         /// <summary>설치물 UI 가 열릴 때 플레이어 쪽 인벤으로 쓴다.</summary>
         public Inventory playerInventory;
@@ -260,6 +267,12 @@ namespace ProjectMine.Player
             if (TryGetAimStation(out var aimLever, out var aimDock))
                 return aimLever != null ? "[E] 레버" : $"[E] {DockDisplayName(aimDock)}";
 
+            // 2d-1: 조준한 벨트가 정밀 컨베이어면 (HandleInteract 와 같은 순서).
+            if (TryGetAimPrecisionConveyor(out _)) return "[E] 정밀 컨베이어";
+
+            // 2d-1: 조준한 판매기 (HandleInteract 와 같은 순서 — 수레 3m 판정보다 먼저다).
+            if (TryGetAimVendor(out _)) return "[E] 판매기";
+
             if (NearShop) return "[E] 상점";
 
             // F(탑승)는 3m 안이거나 조준 중이면 뜬다 — E(수레 인벤)보다 범위가 넓다(조준은 사거리까지).
@@ -274,6 +287,7 @@ namespace ProjectMine.Player
             if (nearest is StorageBox) return "[E] 상자";
             if (nearest is Lever) return "[E] 레버";
             if (nearest is Dock nearDock) return $"[E] {DockDisplayName(nearDock)}";
+            if (nearest is Vendor) return "[E] 판매기";
 
             // 사금은 E 로 여는 패널이 아니라 홀드다 — "누르면 무엇" 은 같은 자리에서 알려주고,
             // 진행률(홀드 바)은 따로다(UpdateHoldBar). 이미 진행 중이면 여기서 또 말하지 않는다.
@@ -550,6 +564,20 @@ namespace ProjectMine.Player
                     return true;
                 }
 
+                case PlaceableKind.Vendor:
+                {
+                    if (!TryGetAimCell(out plan.Cell))
+                    {
+                        plan.Allowed = false;
+                        plan.Reason = AimReason;
+                        return true;
+                    }
+                    plan.HasCell = true;
+                    plan.Allowed = yard.CanInstallVendor(plan.Cell, out string why) && plan.Stock > 0;
+                    plan.Reason = why;
+                    return true;
+                }
+
                 default:   // 상자
                 {
                     if (!TryGetAimCell(out plan.Cell))
@@ -630,6 +658,9 @@ namespace ProjectMine.Player
                     ghost.ShowCart(key, foot, plan.Allowed, reason);
                     break;
                 }
+                case PlaceableKind.Vendor:
+                    ghost.ShowVendor(plan.Cell, plan.Allowed, reason);
+                    break;
                 default:
                     ghost.ShowBox(plan.Cell, plan.Allowed, reason);
                     break;
@@ -761,13 +792,17 @@ namespace ProjectMine.Player
         }
 
         /// <summary>
-        /// E 키 하나로 상점 / 레버·하역장 / 수레 인벤 / 상자·추출기를 모두 다룬다. 우선순위를 한 곳에서 정한다.
+        /// E 키 하나로 상점 / 레버·하역장 / 정밀 컨베이어 / 판매기 / 수레 인벤 / 상자·추출기를 모두 다룬다.
+        /// 우선순위를 한 곳에서 정한다 — 아래 순서는 실제 코드 순서와 같다(InteractHint 의 화면 안내도 같은 순서).
         ///
         /// 1. 열려 있는 패널이 있으면 닫는다
-        /// 2. 상점 앞이면 상점을 연다
-        /// 3. 조준선이 지나는 레버·하역장이 있으면 그것을 연다
-        /// 4. 설치된 수레가 3m 안이면 수레 인벤을 연다 (달리는 중이면 거부)
-        /// 5. 가장 가까운 상자·추출기·레버·하역장
+        /// 2. 조준선이 지나는 레버·하역장이 있으면 그것을 연다
+        /// 3. 조준한 벨트가 정밀 컨베이어면 지정 광종 선택 UI 를 연다
+        /// 4. 조준한 판매기가 있으면 그것을 연다 (레버·하역장·정밀 컨베이어처럼 수레 3m 판정보다 먼저다 —
+        ///    안 그러면 SPEC 15장이 권한 자리(하역장 옆)에 놓은 판매기가 수레에 항상 가려진다)
+        /// 5. 상점 앞이면 상점을 연다
+        /// 6. 설치된 수레가 3m 안이면 수레 인벤을 연다 (달리는 중이면 거부)
+        /// 7. 가장 가까운 상자·추출기·레버·하역장·판매기
         ///
         /// 수레 밀기는 없다 — 수레는 레일 전용 설치물이다 (SPEC 4-1). 테스트에서 키보드 없이 부를 수 있게 입력에서 분리해 뒀다.
         /// </summary>
@@ -780,6 +815,8 @@ namespace ProjectMine.Player
             if (machineView != null && machineView.IsOpen) { SetMachineOpen(false, null); return; }
             if (leverView != null && leverView.IsOpen) { SetLeverOpen(null); return; }
             if (dockView != null && dockView.IsOpen) { SetDockOpen(null); return; }
+            if (vendorView != null && vendorView.IsOpen) { SetVendorOpen(null); return; }
+            if (precisionView != null && precisionView.IsOpen) { SetPrecisionOpen(false); return; }
 
             // 모달은 한 번에 하나다. 인벤(TAB)·ESC 메뉴가 열려 있으면 E 는 아무것도 열지 않는다 —
             // 예전엔 인벤 위에서 E 를 누르면 상점이 인벤 차단판 아래에 열려 마우스가 닿지 않는 채 겹쳤다.
@@ -803,6 +840,12 @@ namespace ProjectMine.Player
                 if (aimLever != null) { SetLeverOpen(aimLever); return; }
                 SetDockOpen(aimDock); return;
             }
+
+            // 2d-1: 조준한 벨트가 정밀 컨베이어면 지정 광종 선택 UI. 다른 종류의 벨트는 E 로 열 것이 없다.
+            if (TryGetAimPrecisionConveyor(out var precisionCell)) { SetPrecisionOpen(true, precisionCell); return; }
+
+            // 2d-1: 조준한 판매기 — 레버·하역장과 같은 이유로 수레 3m 판정보다 먼저다(TryGetAimVendor 주석 참고).
+            if (TryGetAimVendor(out var aimVendor)) { SetVendorOpen(aimVendor); return; }
 
             if (NearShop) { SetShopOpen(true); return; }
 
@@ -828,6 +871,8 @@ namespace ProjectMine.Player
                 SetLeverOpen(nearLever);
             else if (nearest is Dock nearDock)
                 SetDockOpen(nearDock);
+            else if (nearest is Vendor nearVendor)
+                SetVendorOpen(nearVendor);
         }
 
         /// <summary>
@@ -946,6 +991,10 @@ namespace ProjectMine.Player
 
                 case PlaceableKind.Minecart:
                     yard.InstallCart(plan.Cell, heldSlot);
+                    break;
+
+                case PlaceableKind.Vendor:
+                    yard.InstallVendor(plan.Cell, heldSlot);
                     break;
 
                 default:
@@ -1177,7 +1226,7 @@ namespace ProjectMine.Player
         // 다시 보는 것으로 충분하다고 판단했다(9절 "안 만든 것"). Q 홀드의 보간은 그대로다(placeSeed 등, 아래).
 
         /// <summary>철거 대상 종류. 하이라이트·안내·실제 철거가 모두 이 하나로 나뉜다.</summary>
-        public enum RemovalKind { Cart, Conveyor, Rail, Extractor, Box, Lever, Dock }
+        public enum RemovalKind { Cart, Conveyor, Rail, Extractor, Box, Lever, Dock, Vendor }
 
         /// <summary>
         /// 철거 대상 하나. Cell 은 늘 있다(칸이 곧 자리인 물건들의 정체성 — 수레는 서 있는 레일 칸). Object 는
@@ -1310,6 +1359,8 @@ namespace ProjectMine.Player
             { target = new RemovalTarget(RemovalKind.Lever, lever.Cell, lever, "레버"); return true; }
             if (nearest is Dock dock)
             { target = new RemovalTarget(RemovalKind.Dock, dock.Cell, dock, DockDisplayName(dock)); return true; }
+            if (nearest is Vendor vendor)
+            { target = new RemovalTarget(RemovalKind.Vendor, vendor.Cell, vendor, "자동 판매기"); return true; }
 
             return false;
         }
@@ -1438,6 +1489,11 @@ namespace ProjectMine.Player
                     if (notifyOnFail) Notice(FullInventoryReason);
                     return false;
 
+                case RemovalKind.Vendor:
+                    if (target.Object is Vendor vendor && yard.RemoveVendor(vendor)) return true;
+                    if (notifyOnFail) Notice(FullInventoryReason);
+                    return false;
+
                 default:
                     return false;
             }
@@ -1536,6 +1592,9 @@ namespace ProjectMine.Player
                     return;
                 case RemovalKind.Dock:
                     ghost.ShowDock(target.Cell, false, target.DisplayName, shake);
+                    return;
+                case RemovalKind.Vendor:
+                    ghost.ShowVendor(target.Cell, false, target.DisplayName, shake);
                     return;
             }
         }
@@ -1712,6 +1771,91 @@ namespace ProjectMine.Player
 
         public Lever OpenLever => openLever;
         public Dock OpenDock => openDock;
+
+        // ── 2d-1 자동 판매기 / 정밀 컨베이어 ──
+
+        /// <summary>판매기 UI. 상태를 읽기만 하는 창이라 DockView 를 그대로 다른 인스턴스로 쓴다.</summary>
+        public void SetVendorOpen(Vendor vendor)
+        {
+            if (vendorView == null) return;
+            if (vendor != null)
+            {
+                if (gate != null && gate.AnyOpen && !vendorView.IsOpen) return;
+                openVendor = vendor;
+                vendorView.Bind("자동 판매기", () => yard != null ? yard.VendorStatus(openVendor) : "");
+                vendorView.OnClose = () => SetVendorOpen(null);
+                ShowModal(vendorView, true);
+            }
+            else
+            {
+                ShowModal(vendorView, false);
+                openVendor = null;
+            }
+        }
+
+        public Vendor OpenVendor => openVendor;
+
+        /// <summary>
+        /// 조준 칸(설치와 같은 계산)에 정밀 컨베이어가 있으면 그 칸. 벨트는 콜라이더가 없어 조준 레이가
+        /// 그대로 바닥을 맞히므로, 설치 자리 계산(TryGetAimCell)이 곧 "지금 서 있는 벨트 칸" 이기도 하다.
+        /// </summary>
+        public bool TryGetAimPrecisionConveyor(out Vector3Int cell)
+        {
+            cell = default;
+            if (yard == null || yard.Conveyors == null) return false;
+            if (!TryGetAimCell(out cell)) return false;
+            int i = yard.Conveyors.IndexAt(cell);
+            if (i < 0) return false;
+            var kind = yard.Conveyors.KindOf(i);
+            return kind == ConveyorKind.PrecisionLeft || kind == ConveyorKind.PrecisionRight;
+        }
+
+        /// <summary>
+        /// 조준 칸(설치와 같은 계산)에 판매기가 있으면 그것. 판매기도 벨트·레버·하역장처럼 몸통에
+        /// 콜라이더가 없어 조준 레이가 그대로 바닥(=판매기가 선 칸)에 맞으므로 TryGetAimCell 하나로 된다.
+        ///
+        /// **왜 필요한가.** 판매기를 SPEC 15장이 권한 자리(하역장 바로 옆)에 두면 수레가 파킹하는
+        /// 레일 칸에서 2m 안이라, 판매기 쪽으로 걸어가도 대부분 수레의 3m 안에도 함께 든다. HandleInteract
+        /// 는 "3m 안이면 수레가 이긴다" 를 조준 우선순위(레버·하역장·정밀 컨베이어)보다 뒤에 두므로,
+        /// 판매기가 그 순위에 없으면 E 는 항상 수레 인벤을 연다 — 판매기 쪽을 똑바로 조준해도 마찬가지다.
+        /// 레버·하역장이 이미 "조준하면 수레보다 이긴다" 로 풀어 둔 것과 같은 길을 판매기에도 낸다.
+        /// </summary>
+        public bool TryGetAimVendor(out Vendor vendor)
+        {
+            vendor = null;
+            if (yard == null) return false;
+            if (!TryGetAimCell(out var cell)) return false;
+            vendor = yard.VendorAtCell(cell);
+            return vendor != null;
+        }
+
+        /// <summary>정밀 컨베이어의 지정 광종 선택 UI. E 로 열고 닫는다.</summary>
+        public void SetPrecisionOpen(bool open, Vector3Int cell = default)
+        {
+            if (precisionView == null) return;
+            if (open)
+            {
+                if (gate != null && gate.AnyOpen && !precisionView.IsOpen) return;
+                openPrecisionCell = cell;
+                precisionView.Status = () => PrecisionStatus(openPrecisionCell);
+                precisionView.OnPick = ore => yard?.Conveyors?.SetFilter(openPrecisionCell, ore);
+                precisionView.OnClear = () => yard?.Conveyors?.SetFilter(openPrecisionCell, ItemType.None);
+                precisionView.OnClose = () => SetPrecisionOpen(false);
+            }
+            ShowModal(precisionView, open);
+        }
+
+        public bool PrecisionOpen => precisionView != null && precisionView.IsOpen;
+        public Vector3Int OpenPrecisionCell => openPrecisionCell;
+
+        string PrecisionStatus(Vector3Int cell)
+        {
+            if (yard == null || yard.Conveyors == null) return "";
+            int i = yard.Conveyors.IndexAt(cell);
+            if (i < 0) return "";
+            var f = yard.Conveyors.FilterOf(i);
+            return f == ItemType.None ? "지정 없음 — 전부 직진" : $"지정: {ItemDatabase.DisplayName(f)} (그쪽으로 갈라진다)";
+        }
 
         /// <summary>레버 UI 의 마지막 거부 사유 (창 안에 표시). 열 때·성공하면 지운다.</summary>
         string leverError;

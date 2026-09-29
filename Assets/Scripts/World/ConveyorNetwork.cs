@@ -39,6 +39,14 @@ namespace ProjectMine.World
         public System.Func<Vector3Int, Items.Inventory> SinkAt { get; set; }
 
         /// <summary>
+        /// 판매기 판정(2d-1). target 칸에 판매기가 있고 type 을 받아 주면 즉시 팔고 true.
+        /// MachineYard 가 물린다. SinkAt 과 달리 실제 저장소를 흉내 낸 가짜 Inventory 를 만들지 않는다 —
+        /// 판매기는 아무것도 담아 두지 않고 그 자리에서 소지금으로 바뀌므로, RoomFor·CanAcceptAll 같은
+        /// 진짜 재고 질의를 오답하게 만드는 가짜 인벤보다 전용 델리게이트가 맞다.
+        /// </summary>
+        public System.Func<Vector3Int, ItemType, bool> SellAt { get; set; }
+
+        /// <summary>
         /// 이 칸을 설치물(상자·추출기)이 차지하고 있는가. MachineYard 가 넣어준다.
         /// 벨트 설치 판정(CanPlace)이 이걸 보지 않으면 상자 안·추출기 몸통 밑에 벨트가 놓인다 —
         /// 상자는 GameObject 라 복셀 레이캐스트에 안 잡혀 조준으로 걸러지지 않는다.
@@ -54,6 +62,7 @@ namespace ProjectMine.World
         ItemType[] item = new ItemType[64];
         float[] progress = new float[64];
         byte[] cursor = new byte[64];        // 분산의 출력 순서 / 병합의 입력 순서
+        ItemType[] filter = new ItemType[64]; // 정밀좌·정밀우 전용. None = 미지정(전부 직진)
         int count;                           // 배열에서 실제로 쓴 길이 (죽은 슬롯 포함)
 
         readonly List<int> freeSlots = new List<int>();
@@ -115,6 +124,21 @@ namespace ProjectMine.World
         public bool LiftsUp(int i) => liftUp[i];
         public ItemType ItemOn(int i) => item[i];
         public float ProgressOf(int i) => progress[i];
+
+        /// <summary>정밀좌·정밀우가 갈라내는 광종. None 이면 미지정(전부 직진). 다른 종류는 늘 None.</summary>
+        public ItemType FilterOf(int i) => filter[i];
+
+        /// <summary>
+        /// 정밀좌·정밀우의 지정 광종을 바꾼다. 그 칸이 정밀 컨베이어가 아니면 아무 일도 없다 —
+        /// E 뷰가 종류를 다시 확인하지 않고 칸만 넘겨도 안전하다.
+        /// </summary>
+        public void SetFilter(Vector3Int cell, ItemType newFilter)
+        {
+            int i = IndexAt(cell);
+            if (i < 0) return;
+            if (kind[i] != ConveyorKind.PrecisionLeft && kind[i] != ConveyorKind.PrecisionRight) return;
+            filter[i] = newFilter;
+        }
 
         public ItemType ItemAt(Vector3Int c)
         {
@@ -198,6 +222,7 @@ namespace ProjectMine.World
             item[i] = ItemType.None;
             progress[i] = 0f;
             cursor[i] = 0;
+            filter[i] = ItemType.None;
 
             cellToIndex[c] = i;
             Count++;
@@ -230,6 +255,7 @@ namespace ProjectMine.World
             System.Array.Resize(ref item, n);
             System.Array.Resize(ref progress, n);
             System.Array.Resize(ref cursor, n);
+            System.Array.Resize(ref filter, n);
         }
 
         public void Clear()
@@ -267,7 +293,7 @@ namespace ProjectMine.World
         /// <summary>이 벨트의 b 번째 출력 칸. 없으면 false.</summary>
         public bool OutputCell(int i, int branch, out Vector3Int target)
         {
-            ConveyorSpec.Outputs(kind[i], facing[i], cell[i], liftUp[i], portBuffer, out int n);
+            ConveyorSpec.Outputs(kind[i], facing[i], cell[i], liftUp[i], item[i], filter[i], portBuffer, out int n);
             if (branch < 0 || branch >= n) { target = default; return false; }
             target = portBuffer[branch];
             return true;
@@ -275,7 +301,7 @@ namespace ProjectMine.World
 
         public int OutputCount(int i)
         {
-            ConveyorSpec.Outputs(kind[i], facing[i], cell[i], liftUp[i], portBuffer, out int n);
+            ConveyorSpec.Outputs(kind[i], facing[i], cell[i], liftUp[i], item[i], filter[i], portBuffer, out int n);
             return n;
         }
 
@@ -315,7 +341,7 @@ namespace ProjectMine.World
         /// </summary>
         bool TryHandOff(int i)
         {
-            ConveyorSpec.Outputs(kind[i], facing[i], cell[i], liftUp[i], portBuffer, out int n);
+            ConveyorSpec.Outputs(kind[i], facing[i], cell[i], liftUp[i], item[i], filter[i], portBuffer, out int n);
             if (n <= 0) return false;
 
             int start = n > 1 ? cursor[i] % n : 0;
@@ -330,7 +356,7 @@ namespace ProjectMine.World
             return false;
         }
 
-        /// <summary>한 칸으로 실제로 넘긴다. 벨트면 자리를, 상자면 인벤을 본다.</summary>
+        /// <summary>한 칸으로 실제로 넘긴다. 벨트면 자리를, 상자면 인벤을, 판매기면 소지금을 본다.</summary>
         bool Deliver(int i, Vector3Int target)
         {
             int dst = IndexAt(target);
@@ -346,12 +372,22 @@ namespace ProjectMine.World
             }
 
             var box = SinkAt?.Invoke(target);
-            if (box == null) return false;
-            if (box.Add(item[i], 1) <= 0) return false;   // 가득 참 — 역압
+            if (box != null)
+            {
+                if (box.Add(item[i], 1) <= 0) return false;   // 가득 참 — 역압
+                item[i] = ItemType.None;
+                progress[i] = 0f;
+                return true;
+            }
 
-            item[i] = ItemType.None;
-            progress[i] = 0f;
-            return true;
+            if (SellAt != null && SellAt(target, item[i]))
+            {
+                item[i] = ItemType.None;
+                progress[i] = 0f;
+                return true;
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -386,7 +422,7 @@ namespace ProjectMine.World
 
         bool PointsAt(int src, Vector3Int target)
         {
-            ConveyorSpec.Outputs(kind[src], facing[src], cell[src], liftUp[src], portBuffer, out int n);
+            ConveyorSpec.Outputs(kind[src], facing[src], cell[src], liftUp[src], item[src], filter[src], portBuffer, out int n);
             for (int k = 0; k < n; k++)
                 if (portBuffer[k] == target) return true;
             return false;
@@ -566,7 +602,8 @@ namespace ProjectMine.World
         }
 
         /// <summary>세이브 복원 전용. 재고를 건드리지 않고 실린 아이템까지 그대로 놓는다.</summary>
-        public int Restore(Vector3Int c, ConveyorKind k, Facing f, bool up, ItemType carried, float prog)
+        public int Restore(Vector3Int c, ConveyorKind k, Facing f, bool up, ItemType carried, float prog,
+                            ItemType filterItem = default)
         {
             if (!ConveyorSettings.InBoundsWithSurface(c)) return -1;
             if (cellToIndex.ContainsKey(c)) return -1;
@@ -591,6 +628,7 @@ namespace ProjectMine.World
             item[i] = carried;
             progress[i] = Mathf.Clamp01(prog);
             cursor[i] = 0;
+            filter[i] = filterItem;
 
             cellToIndex[c] = i;
             Count++;

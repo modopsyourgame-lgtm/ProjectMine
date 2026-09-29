@@ -127,6 +127,18 @@ namespace ProjectMine.Save
         public RailSave[] rails = Array.Empty<RailSave>();
         public LeverSave[] levers = Array.Empty<LeverSave>();
         public DockSave[] docks = Array.Empty<DockSave>();
+
+        /// <summary>2d-1 (버전 9). 자동 판매기 — 광맥과 달리 결정론적이지 않으므로 저장한다.</summary>
+        public VendorSave[] vendors = Array.Empty<VendorSave>();
+    }
+
+    /// <summary>2d-1 자동 판매기. 상태가 없다 — 자리와 누계(팔린 개수·매출)뿐.</summary>
+    [Serializable]
+    public class VendorSave
+    {
+        public int cellX, cellY, cellZ;
+        public int soldCount;
+        public int revenue;
     }
 
     /// <summary>2c 레일 한 칸. 표면 추종(kind 2)도 그대로 저장한다 — 복원은 판정 없이 놓으므로 종류를 다시 계산하지 않는다.</summary>
@@ -214,6 +226,12 @@ namespace ProjectMine.Save
 
         /// <summary>칸 안에서의 진행도 0~1.</summary>
         public float progress;
+
+        /// <summary>
+        /// 2d-1 (버전 9). 정밀좌·정밀우가 갈라내는 광종(ItemType). 없으면 0 — 미지정(전부 직진).
+        /// 다른 종류는 항상 0이다.
+        /// </summary>
+        public int filterItem;
     }
 
     /// <summary>
@@ -231,6 +249,8 @@ namespace ProjectMine.Save
         /// <summary>
         /// 형식이 바뀔 때마다 올린다. 저장 대상이 추가되면 반드시 함께 올려야 한다.
         ///
+        /// 9 — 2d-1. 자동 판매기(칸·누적 판매 개수·누적 매출) 추가. ConveyorSave 에 정밀좌·정밀우의
+        ///     지정 광종(filterItem) 필드 추가 — 다른 종류는 항상 0.
         /// 8 — 수레가 레일 전용 설치물이 됐다. MinecartSave 의 owned·pos·yaw → placed·cell (복원이 레일 조각에서 정렬한다).
         ///     인벤에 든 수레는 InventorySave 의 ItemType.Minecart(60) 한 개. 밀기 삭제.
         /// 7 — 2c. 레일(칸·종류·방향) / 레버(칸·방향) / 하역장·적재장(칸·방향·모드) 추가. 수레는 그대로 —
@@ -244,7 +264,7 @@ namespace ProjectMine.Save
         /// 2 — 광산수레(위치 + 인벤 20칸 + 보유 여부) 추가.
         /// 1 — 첫 형식. 플레이어 / 경제 / 인벤 / 곡괭이 / 복셀 델타.
         /// </summary>
-        public const int CurrentVersion = 8;
+        public const int CurrentVersion = 9;
 
         /// <summary>슬롯은 하나면 충분하다 (SPEC 10장).</summary>
         public const string FileName = "save01.json";

@@ -203,6 +203,21 @@ namespace ProjectMine.World
                  Quaternion.identity, new Vector3(0.8f, 0.6f, 0.8f));
         }
 
+        /// <summary>판매기 미리보기. 실물 몸통(Vendor.BodySize) 그대로.</summary>
+        public void ShowVendor(Vector3Int cell, bool allowed, string reason, Vector3 shake = default)
+        {
+            Visible = true;
+            Cell = cell;
+            Allowed = allowed;
+            Reason = reason;
+
+            if (!Begin()) return;
+
+            Draw(cube, allowed ? okPlate : blockedPlate,
+                 ConveyorShape.FloorCenter(cell) + new Vector3(0f, Vendor.BodySize.y * 0.5f, 0f) + shake,
+                 Quaternion.identity, Vendor.BodySize);
+        }
+
         /// <summary>
         /// 추출기 미리보기. 실물과 같은 칸(광맥 윗면의 한 칸) 한가운데에 등급 크기 그대로 세운다 —
         /// Extractor.FootOf / BodySize 를 그대로 읽으므로 MachineYard.InstallExtractor 와 어긋날 수 없다.

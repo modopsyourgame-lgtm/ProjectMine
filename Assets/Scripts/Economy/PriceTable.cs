@@ -123,6 +123,14 @@ namespace ProjectMine.Economy
         /// </summary>
         public const int DockPrice = 250;
 
+        /// <summary>
+        /// 2d-1 자동 판매기 300 — 상자(200)에 "상점까지 걸어가지 않아도 된다" 값을 얹되, 하역장·적재장(250,
+        /// 수레 ↔ 벨트 구간 하나만 자동화)보다는 비싸야 한다 — 판매기는 그 구간에 더해 상점 왕복 전체를 지운다.
+        /// 그렇다고 수레(400, 자동화 전체의 시작 투자)보다 비쌀 이유는 없다. 250과 400 사이, 추출기 휴대용(300)과
+        /// 같은 자리로 잡았다.
+        /// </summary>
+        public const int VendorPrice = 300;
+
         /// <summary>SPEC 7장 장비 판매가 = 구매가의 70%.</summary>
         public static int PickaxeResale(PickaxeTier tier) =>
             Mathf.FloorToInt(PickaxePrice(tier) * EquipmentResaleRate);

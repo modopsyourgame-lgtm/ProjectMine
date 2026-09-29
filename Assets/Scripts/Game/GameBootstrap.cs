@@ -55,6 +55,8 @@ namespace ProjectMine.Game
         public InventoryPanelView InventoryPanel { get; private set; }
         public LeverView LeverView { get; private set; }
         public DockView DockView { get; private set; }
+        public DockView VendorView { get; private set; }
+        public PrecisionConveyorView PrecisionView { get; private set; }
 
         /// <summary>지금 무엇을 설치할지. TAB 패널·R 순환·조준 안내가 모두 이걸 본다.</summary>
         /// <summary>화면 하단 빠른 선택. 무엇을 설치할지의 **유일한** 원천이다.</summary>
@@ -205,6 +207,7 @@ namespace ProjectMine.Game
             Yard = go.AddComponent<MachineYard>();
             Yard.world = World;
             Yard.PlayerInventory = Inventory;   // 철거한 것이 돌아갈 곳
+            Yard.Finances = Finances;           // 2d-1 판매기가 파는 순간 여기로 적립한다 — Shop 과 같은 인스턴스
             Hotbar = new Hotbar(Inventory);
 
             if (surface != null)
@@ -213,6 +216,7 @@ namespace ProjectMine.Game
                 Yard.boxMaterial = surface.CreateUnlitMaterial(new Color(0.52f, 0.40f, 0.24f));
                 Yard.leverMaterial = surface.CreateUnlitMaterial(new Color(0.70f, 0.20f, 0.18f));   // 빨간 레버
                 Yard.dockMaterial = surface.CreateUnlitMaterial(new Color(0.30f, 0.34f, 0.40f));    // 회색 하역장
+                Yard.vendorMaterial = surface.CreateUnlitMaterial(new Color(0.20f, 0.46f, 0.28f));  // 초록 판매기
             }
             Yard.Cart = Cart;   // 레일 주행·하역장 판정이 수레를 본다
 
@@ -326,6 +330,14 @@ namespace ProjectMine.Game
             dockGo.transform.SetParent(transform, false);
             DockView = dockGo.AddComponent<DockView>();
 
+            // 2d-1 판매기 / 정밀 컨베이어 UI. 판매기는 DockView 와 모양이 같아 같은 클래스를 다른 GameObject 로 쓴다.
+            var vendorGo = new GameObject("VendorUI");
+            vendorGo.transform.SetParent(transform, false);
+            VendorView = vendorGo.AddComponent<DockView>();
+            var precisionGo = new GameObject("PrecisionConveyorUI");
+            precisionGo.transform.SetParent(transform, false);
+            PrecisionView = precisionGo.AddComponent<PrecisionConveyorView>();
+
             // TAB 재고 패널. 상점/보관(10) 위, ESC 메뉴(20) 아래에 뜬다.
             var gateGo = new GameObject("UiGate");
             gateGo.transform.SetParent(transform, false);
@@ -407,6 +419,8 @@ namespace ProjectMine.Game
             Interactor.surface = Surface;
             Interactor.leverView = LeverView;
             Interactor.dockView = DockView;
+            Interactor.vendorView = VendorView;
+            Interactor.precisionView = PrecisionView;
 
             // 2c: 수레와 플레이어 캡슐은 서로 충돌하지 않는다 — 1칸 갱도에서 플레이어가 레일 위에 서 있어도 수레가 지나가고,
             // 타는 동안 겹쳐도 된다. CC 를 껐다 켜면 풀리므로 수레가 스스로 다시 건다.
@@ -441,6 +455,8 @@ namespace ProjectMine.Game
             Gate.Register(InventoryPanel);
             Gate.Register(LeverView);
             Gate.Register(DockView);
+            Gate.Register(VendorView);
+            Gate.Register(PrecisionView);
             Gate.Register(PauseMenu, pausesTime: true);   // ESC 메뉴만 게임 시간까지 멈춘다
 
             // 상점 앞 레일에 설치한 수레의 아이템도 판매 대상에 들어간다 (SPEC 4-1). 상자도 같은 규칙, 같은 거리(2a).

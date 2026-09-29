@@ -43,6 +43,10 @@ namespace ProjectMine.World
         public Material boxMaterial;
         public Material leverMaterial;
         public Material dockMaterial;
+        public Material vendorMaterial;
+
+        /// <summary>2d-1 판매 크레딧. GameBootstrap 이 Shop 과 같은 인스턴스를 넣어준다 — 소지금은 한 곳뿐이다.</summary>
+        public Economy.Finances Finances { get; set; }
 
         /// <summary>2c 광산수레. 레일 주행·하역장 판정이 본다. GameBootstrap 이 넣어준다 (없는 리그면 null).</summary>
         public Minecart Cart { get; set; }
@@ -140,6 +144,14 @@ namespace ProjectMine.World
         /// <summary>칸 → 상자. 벨트 끝이 어느 상자로 넣을지 O(1)로 찾는다.</summary>
         readonly Dictionary<Vector3Int, StorageBox> boxAt = new Dictionary<Vector3Int, StorageBox>();
 
+        // ── 2d-1 자동 판매기 ──
+        readonly List<Vendor> vendors = new List<Vendor>();
+        readonly Dictionary<Vector3Int, Vendor> vendorAt = new Dictionary<Vector3Int, Vendor>();
+
+        public IReadOnlyList<Vendor> Vendors => vendors;
+        public int VendorCount => vendors.Count;
+        public Vendor VendorAtCell(Vector3Int cell) => vendorAt.TryGetValue(cell, out var v) ? v : null;
+
         // ── 2c 레일·레버·하역장 ──
         /// <summary>레일망. 컨베이어망과 같이 여기가 소유한다.</summary>
         public RailNetwork Rails { get; private set; }
@@ -180,7 +192,7 @@ namespace ProjectMine.World
 
         void Awake()
         {
-            Conveyors = new ConveyorNetwork { World = world, SinkAt = SinkAtCell, OccupiedBy = OccupantOf };
+            Conveyors = new ConveyorNetwork { World = world, SinkAt = SinkAtCell, SellAt = TrySell, OccupiedBy = OccupantOf };
             Rails = new RailNetwork { World = world, OccupiedBy = RailOccupantOf };
         }
 
@@ -190,6 +202,7 @@ namespace ProjectMine.World
             if (Conveyors == null) Conveyors = new ConveyorNetwork();
             Conveyors.World = world;
             Conveyors.SinkAt = SinkAtCell;
+            Conveyors.SellAt = TrySell;
             Conveyors.OccupiedBy = OccupantOf;
             if (Rails == null) Rails = new RailNetwork();
             Rails.World = world;
@@ -222,6 +235,7 @@ namespace ProjectMine.World
             if (extractorCells.Contains(cell)) return "추출기";
             if (leverAt.ContainsKey(cell)) return "레버";
             if (dockAt.ContainsKey(cell)) return "하역장";
+            if (vendorAt.ContainsKey(cell)) return "판매기";
             if (Rails != null && Rails.Has(cell)) return "레일";
             return null;
         }
@@ -233,8 +247,24 @@ namespace ProjectMine.World
             if (extractorCells.Contains(cell)) return "추출기";
             if (leverAt.ContainsKey(cell)) return "레버";
             if (dockAt.ContainsKey(cell)) return "하역장";
+            if (vendorAt.ContainsKey(cell)) return "판매기";
             if (Conveyors != null && Conveyors.Has(cell)) return "컨베이어";
             return null;
+        }
+
+        /// <summary>
+        /// target 칸에 판매기가 있고 item 이 판매가 매겨진 것이면 즉시 팔고 true.
+        /// 컨베이어(ConveyorNetwork.SellAt)와 하역장(UnloadOne) 양쪽이 이 하나만 부른다 —
+        /// "설치물은 판매가가 없어 거부된다" 규칙과 판매 기록이 두 곳에서 갈라지지 않게.
+        /// </summary>
+        bool TrySell(Vector3Int target, Items.ItemType item)
+        {
+            if (!vendorAt.TryGetValue(target, out var vendor)) return false;
+            int price = Economy.PriceTable.SellPrice(item);
+            if (price <= 0) return false;   // 설치물 등 판매가 없는 것은 거부 — 벨트가 역압으로 멈춘다
+            vendor.RecordSale(price);
+            Finances?.Earn(price);
+            return true;
         }
 
         public IReadOnlyCollection<Extractor> Extractors => byVein.Values;
@@ -445,6 +475,80 @@ namespace ProjectMine.World
             return true;
         }
 
+        /// <summary>
+        /// 판매기를 놓을 수 있는가. **지상(y ≥ 0)** 인지부터 본다 — 광산 안이면 다른 사유(블록 안·바닥
+        /// 없음 등)가 먼저 통과해 버릴 수 있어서, 이 검사가 나머지보다 앞서야 한다(SPEC 15장).
+        /// 그 외 규칙은 상자와 같다(상점 건물 안·웅덩이 거부, 고체 블록 위에만).
+        /// </summary>
+        public const string VendorGroundOnlyReason = "지상에만 놓을 수 있다";
+
+        public bool CanInstallVendor(Vector3Int cell, out string reason)
+        {
+            if (cell.y < 0) { reason = VendorGroundOnlyReason; return false; }
+            if (vendorAt.ContainsKey(cell)) { reason = "이미 판매기가 있다"; return false; }
+            if (Conveyors == null) { reason = null; return true; }
+
+            if (cell.y == 0 && SurfaceWorld.IsGroundPlaneCell(cell) && SurfaceWorld.IsPondCell(cell)) { reason = ConveyorNetwork.PondReason; return false; }
+            if (!ConveyorSettings.InBoundsWithSurface(cell)) { reason = "여기엔 놓을 수 없다"; return false; }
+            if (SurfaceWorld.IsBlockedByStructure(cell, out reason)) return false;
+            if (!Conveyors.IsCellFree(cell)) { reason = "블록 안에는 놓을 수 없다"; return false; }
+            if (extractorCells.Contains(cell)) { reason = "추출기가 있는 칸이다"; return false; }
+            string occupant = OccupantOf(cell);
+            if (occupant != null) { reason = $"{Korean.Subject(occupant)} 있는 칸이다"; return false; }
+            if (!Conveyors.HasSupport(cell)) { reason = "바닥이 필요하다 (고체 블록 위에만)"; return false; }
+
+            reason = null;
+            return true;
+        }
+
+        public Vendor InstallVendor(Vector3Int cell, int fromSlot = -1)
+        {
+            if (!CanInstallVendor(cell, out _)) return null;
+            if (!Consume(Items.ItemType.Vendor, fromSlot)) return null;
+
+            var vendor = SpawnVendor(cell);
+            Debug.Log($"[판매기] 설치 @ 칸 {cell} — 설치된 판매기 {vendors.Count}개");
+            return vendor;
+        }
+
+        Vendor SpawnVendor(Vector3Int cell)
+        {
+            var go = new GameObject($"Vendor_{cell.x}_{cell.y}_{cell.z}");
+            go.transform.SetParent(transform, false);
+            go.transform.position = new Vector3(cell.x + 0.5f, cell.y, cell.z + 0.5f);
+
+            var vendor = go.AddComponent<Vendor>();
+            vendor.Bind(cell);
+            vendor.BuildBody(vendorMaterial != null ? vendorMaterial : boxMaterial);
+
+            vendors.Add(vendor);
+            vendorAt[cell] = vendor;
+            return vendor;
+        }
+
+        public bool RemoveVendor(Vendor vendor)
+        {
+            if (vendor == null || !vendors.Contains(vendor)) return false;
+            if (!CanTakeBack(Items.ItemType.Vendor)) return false;
+
+            vendors.Remove(vendor);
+            vendorAt.Remove(vendor.Cell);
+            PlayerInventory?.Add(Items.ItemType.Vendor, 1);
+            Debug.Log($"[판매기] 철거 — 누적 {vendor.SoldCount}개 / {vendor.Revenue:N0}원은 기록에서도 사라진다");
+
+            Destroy(vendor.gameObject);
+            return true;
+        }
+
+        /// <summary>세이브 복원 전용 — 재고 검사 없이 놓고 누계를 되돌린다.</summary>
+        public Vendor RestoreVendor(Vector3Int cell, int soldCount, int revenue)
+        {
+            if (vendorAt.ContainsKey(cell)) return null;
+            var vendor = SpawnVendor(cell);
+            vendor.Restore(soldCount, revenue);
+            return vendor;
+        }
+
         // --- 찾기 ---
 
         /// <summary>이 지점에서 가장 가까운 설치물. 추출기와 상자를 함께 본다.</summary>
@@ -476,6 +580,12 @@ namespace ProjectMine.World
                 if (k == null) continue;
                 float d = Flat(k.transform.position, point);
                 if (d < bestDistance) { bestDistance = d; best = k; }
+            }
+            foreach (var v in vendors)
+            {
+                if (v == null) continue;
+                float d = Flat(v.transform.position, point);
+                if (d < bestDistance) { bestDistance = d; best = v; }
             }
             return best;
         }
@@ -678,6 +788,12 @@ namespace ProjectMine.World
                 if (d != null) Destroy(d.gameObject);
             docks.Clear();
             dockAt.Clear();
+
+            foreach (var v in vendors)
+                if (v != null) Destroy(v.gameObject);
+            vendors.Clear();
+            vendorAt.Clear();
+
             Rails?.Clear();
             if (Cart != null)
             {
@@ -1171,6 +1287,13 @@ namespace ProjectMine.World
                     cart.Remove(item, 1);
                     return true;
                 }
+                // 3) 인접 판매기 (2d-1) — 벨트를 거치지 않고 바로 옆이어도 팔린다
+                for (int k = 0; k < 4; k++)
+                {
+                    if (!TrySell(d.Cell + ((Facing)k).Delta(), item)) continue;
+                    cart.Remove(item, 1);
+                    return true;
+                }
             }
             return false;
         }
@@ -1191,6 +1314,9 @@ namespace ProjectMine.World
             }
             return false;
         }
+
+        /// <summary>판매기 UI 용 상태 한 줄. 꾸미지 않는다 — 누적 판매 개수와 매출뿐(SPEC 15장).</summary>
+        public string VendorStatus(Vendor v) => v == null ? "" : $"누적 판매 {v.SoldCount}개 · 매출 {v.Revenue:N0}원";
 
         /// <summary>하역장 UI 용 상태 한 줄.</summary>
         public string DockStatus(Dock d)
@@ -1231,6 +1357,6 @@ namespace ProjectMine.World
 
         public override string ToString() =>
             $"추출기 {byVein.Count}대 / 상자 {boxes.Count}개 / 컨베이어 {(Conveyors != null ? Conveyors.Count : 0)}개" +
-            $" / 레일 {(Rails != null ? Rails.Count : 0)}개 / 레버 {levers.Count} / 하역장 {docks.Count}";
+            $" / 레일 {(Rails != null ? Rails.Count : 0)}개 / 레버 {levers.Count} / 하역장 {docks.Count} / 판매기 {vendors.Count}";
     }
 }

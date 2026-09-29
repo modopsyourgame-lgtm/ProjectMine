@@ -523,10 +523,10 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 버전을_8로_올렸고_구버전_파일을_거부한다()
+        public IEnumerator 버전을_9로_올렸고_구버전_파일을_거부한다()
         {
-            Assert.AreEqual(8, SaveFormat.CurrentVersion,
-                            "수레가 레일 전용 설치물(placed·cell)이 됐으면 버전이 8 이어야 한다");
+            Assert.AreEqual(9, SaveFormat.CurrentVersion,
+                            "판매기 + 정밀 컨베이어 지정 광종이 늘었으면 버전이 9여야 한다");
 
             var save = SaveSystem.Save(bootstrap.World, bootstrap.PlayerController.transform,
                                        bootstrap.PlayerController, bootstrap.Inventory,
@@ -646,6 +646,267 @@ namespace ProjectMine.Tests
             Assert.AreEqual(90, box.Inventory.TotalCount(ItemType.CopperOre), $"{StorageView.PutAllLabel} 가 전부 안 넣었다");
             Assert.AreEqual(0, bootstrap.Inventory.TotalCount(ItemType.CopperOre));
             StringAssert.Contains("상자", view.HeaderText);
+        }
+
+        // ── 2d-1 자동 판매기 ─────────────────────────────────────────────────
+
+        [UnityTest]
+        public IEnumerator 판매기는_지상에만_설치되고_광산_안에서는_거부된다()
+        {
+            var yard = bootstrap.Yard;
+            bootstrap.Inventory.Add(ItemType.Vendor, 2);
+
+            Assert.IsTrue(FindVein(out var origin, out _), "월드에 광맥이 없다");
+            var mineCell = Extractor.CellOf(origin);   // y < 0, 광산 안
+            bool okMine = yard.CanInstallVendor(mineCell, out string whyMine);
+
+            var groundCell = new Vector3Int((int)SurfaceWorld.ValleyX + 12, 0, (int)SurfaceWorld.LaneZ);
+            bool okGround = yard.CanInstallVendor(groundCell, out string whyGround);
+            var installed = yard.InstallVendor(groundCell);
+
+            Debug.Log($"[검증] 판매기 설치 자리\n" +
+                      $"        광산 안 {mineCell} (y={mineCell.y}): {(okMine ? "허용" : "거부")} \"{whyMine}\"\n" +
+                      $"        지상 {groundCell}: {(okGround ? "허용" : "거부")} \"{whyGround ?? "-"}\", 설치됨={installed != null}");
+
+            Assert.IsFalse(okMine, "광산 안(y<0)인데 판매기가 설치된다");
+            Assert.AreEqual(MachineYard.VendorGroundOnlyReason, whyMine);
+            Assert.IsTrue(okGround, $"지상인데 거부됐다: {whyGround}");
+            Assert.IsNotNull(installed);
+            Assert.AreEqual(1, yard.VendorCount);
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 판매기에_컨베이어로_광석을_밀어넣으면_즉시_팔리고_소지금이_오른다()
+        {
+            var yard = bootstrap.Yard;
+            var net = yard.Conveyors;
+            bootstrap.Inventory.Add(ItemType.Vendor, 1);
+
+            var vendorCell = new Vector3Int((int)SurfaceWorld.ValleyX + 10, 0, (int)SurfaceWorld.LaneZ);
+            var belt = vendorCell + Facing.North.Delta();
+            var vendor = yard.InstallVendor(vendorCell);
+            Assert.IsNotNull(vendor);
+            Assert.GreaterOrEqual(net.Place(belt, ConveyorKind.Straight, Facing.South, true), 0);
+
+            int moneyBefore = bootstrap.Finances.Money;
+            net.TryInject(belt - Facing.South.Delta(), ItemType.CopperOre);
+            for (int i = 0; i < 90; i++) yard.Step(1f / 60f);   // 2칸 이내로 넉넉히
+
+            int expected = PriceTable.SellPrice(ItemType.CopperOre);
+            Debug.Log($"[검증] 판매기 자동 판매 (벨트로 구리 1개 투입)\n" +
+                      $"        소지금 {moneyBefore} → {bootstrap.Finances.Money} (기대 +{expected})\n" +
+                      $"        판매기 누계: {yard.VendorStatus(vendor)}\n" +
+                      $"        벨트 위 잔여 아이템 {net.ItemCount}개 (0이어야 한다)");
+
+            Assert.AreEqual(moneyBefore + expected, bootstrap.Finances.Money, "판매가만큼 소지금이 안 올랐다");
+            Assert.AreEqual(1, vendor.SoldCount);
+            Assert.AreEqual(expected, vendor.Revenue);
+            Assert.AreEqual(0, net.ItemCount, "팔린 아이템이 벨트 위에 남아 있다");
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 판매기는_광종별로_정확히_상점과_같은_가격을_쳐준다()
+        {
+            var yard = bootstrap.Yard;
+            var net = yard.Conveyors;
+            bootstrap.Inventory.Add(ItemType.Vendor, 1);
+
+            var vendorCell = new Vector3Int((int)SurfaceWorld.ValleyX + 18, 0, (int)SurfaceWorld.LaneZ);
+            var belt = vendorCell + Facing.North.Delta();
+            var vendor = yard.InstallVendor(vendorCell);
+            Assert.GreaterOrEqual(net.Place(belt, ConveyorKind.Straight, Facing.South, true), 0);
+
+            var sb = new StringBuilder("[검증] 판매기 광종별 금액 검산" + System.Environment.NewLine);
+            sb.AppendLine("        광종     판매가   소지금 증가   일치");
+            int totalExpected = 0;
+
+            foreach (var ore in ItemDatabase.Ores)   // 구리·철·금·사금 전부
+            {
+                int before = bootstrap.Finances.Money;
+                int price = PriceTable.SellPrice(ore);
+                net.TryInject(belt - Facing.South.Delta(), ore);
+                for (int i = 0; i < 90; i++) yard.Step(1f / 60f);
+                int gained = bootstrap.Finances.Money - before;
+                totalExpected += price;
+
+                sb.AppendLine($"        {ItemDatabase.DisplayName(ore),-6} {price,6:N0}   {gained,6:N0}      {(gained == price ? "일치" : "!! 불일치 !!")}");
+                Assert.AreEqual(price, gained, $"{ItemDatabase.DisplayName(ore)} 판매액이 PriceTable.SellPrice 와 다르다");
+            }
+            Debug.Log(sb.ToString());
+
+            Assert.AreEqual(4, vendor.SoldCount, "4종을 다 팔았는데 누적 개수가 다르다");
+            Assert.AreEqual(totalExpected, vendor.Revenue, "누적 매출이 네 광종 합계와 다르다");
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 판매기의_판매_속도는_벨트로는_초당_2개_하역장으로는_초당_20개다()
+        {
+            var yard = bootstrap.Yard;
+            var net = yard.Conveyors;
+
+            // ── 벨트로 포화 공급 — 상한은 벨트 자체(초당 2개)다 ──
+            bootstrap.Inventory.Add(ItemType.Vendor, 1);
+            var beltVendorCell = new Vector3Int((int)SurfaceWorld.ValleyX + 22, 0, (int)SurfaceWorld.LaneZ);
+            var feed = beltVendorCell + Facing.North.Delta();
+            var vendor = yard.InstallVendor(beltVendorCell);
+            Assert.GreaterOrEqual(net.Place(feed, ConveyorKind.Straight, Facing.South, true), 0);
+
+            const float warmup = 5f, measure = 20f;
+            void Pump()
+            {
+                yard.Step(1f / 60f);
+                if (net.ItemAt(feed) == ItemType.None) net.TryInject(feed - Facing.South.Delta(), ItemType.CopperOre);
+            }
+            for (int i = 0; i < Mathf.RoundToInt(warmup / (1f / 60f)); i++) Pump();
+            int soldAtStart = vendor.SoldCount;
+            for (int i = 0; i < Mathf.RoundToInt(measure / (1f / 60f)); i++) Pump();
+            float beltRate = (vendor.SoldCount - soldAtStart) / measure;
+
+            // ── 하역장으로 가득 찬 수레를 통째로 넘긴다 — 상한은 하역장(초당 20개) ──
+            bootstrap.Inventory.Add(ItemType.Vendor, 1);
+            bootstrap.Inventory.Add(ItemType.Rail, 1);
+            bootstrap.Inventory.Add(ItemType.Dock, 1);
+            bootstrap.Inventory.Add(ItemType.Minecart, 1);
+            var railCell = new Vector3Int((int)SurfaceWorld.ValleyX + 26, 0, (int)SurfaceWorld.LaneZ);
+            Assert.IsTrue(yard.Rails.Place(railCell, RailKind.Flat, Facing.North));
+            Assert.IsTrue(yard.InstallCart(railCell));
+            var dockCell = railCell + Facing.East.Delta();
+            var dock = yard.InstallDock(dockCell, Facing.West, DockMode.Unload);
+            Assert.IsNotNull(dock, "하역장을 못 놓았다 — 무대 오류");
+            // 판매기는 하역장 칸에 바로 붙어야 한다 — UnloadOne 은 하역장 자신의 4이웃만 본다(레일 칸이 아니다).
+            var dockVendorCell = dockCell + Facing.East.Delta();
+            var dockVendor = yard.InstallVendor(dockVendorCell);
+            Assert.IsNotNull(dockVendor);
+
+            const int cartOre = 100;
+            yard.Cart.Inventory.Add(ItemType.GoldOre, cartOre);
+            float dockElapsed = 0f;
+            const float dockCap = 15f;
+            for (int i = 0; i < Mathf.RoundToInt(dockCap / (1f / 60f)); i++)
+            {
+                yard.Step(1f / 60f);
+                dockElapsed += 1f / 60f;
+                if (yard.Cart.Inventory.TotalCount(ItemType.GoldOre) == 0) break;
+            }
+            float dockRate = dockVendor.SoldCount / dockElapsed;
+
+            Debug.Log($"[검증] 판매기 처리 속도\n" +
+                      $"        벨트 포화 공급 {measure:0}초: 초당 {beltRate:0.00}개 (컨베이어 자체 상한 {ConveyorSpec.ItemsPerSecond:0.#}/s)\n" +
+                      $"        하역장 {cartOre}개 통째로: {dockElapsed:0.00}초에 다 팔림 → 초당 {dockRate:0.00}개 (하역장 자체 상한 {Dock.ItemsPerSecond:0.#}/s)");
+
+            Assert.AreEqual(ConveyorSpec.ItemsPerSecond, beltRate, 0.2f, "벨트 공급 판매 속도가 벨트 자체 처리량과 다르다");
+            Assert.AreEqual(cartOre, dockVendor.SoldCount, "하역장이 수레를 다 못 비웠다");
+            Assert.Less(dockElapsed, cartOre / Dock.ItemsPerSecond + 2f, "하역장이 자기 처리량보다 눈에 띄게 느렸다");
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 판매기는_설치물_아이템을_받지_않고_벨트가_역압으로_멈춘다()
+        {
+            var yard = bootstrap.Yard;
+            var net = yard.Conveyors;
+            bootstrap.Inventory.Add(ItemType.Vendor, 1);
+
+            var vendorCell = new Vector3Int((int)SurfaceWorld.ValleyX + 14, 0, (int)SurfaceWorld.LaneZ);
+            var belt = vendorCell + Facing.North.Delta();
+            yard.InstallVendor(vendorCell);
+            Assert.GreaterOrEqual(net.Place(belt, ConveyorKind.Straight, Facing.South, true), 0);
+
+            int moneyBefore = bootstrap.Finances.Money;
+            // 컨베이어 자체(설치물 아이템, 판매가 0)가 벨트를 타고 판매기 앞까지 왔다고 가정한다 —
+            // 실제 플레이로는 거의 안 생기는 경로지만, "판매가가 없으면 막는다" 규칙은 이 경로로도 지켜야 한다.
+            net.TryInject(belt - Facing.South.Delta(), ItemType.ConveyorStraight);
+            for (int i = 0; i < 90; i++) yard.Step(1f / 60f);
+
+            Debug.Log($"[검증] 판매기 — 판매가 없는 아이템(설치물)은 거부\n" +
+                      $"        소지금 {moneyBefore} → {bootstrap.Finances.Money} (그대로여야 한다)\n" +
+                      $"        벨트 끝 {belt} 위 아이템 {net.ItemAt(belt)} (역압으로 그대로 남아야 한다)");
+
+            Assert.AreEqual(moneyBefore, bootstrap.Finances.Money, "판매가 없는 아이템인데 돈이 들어왔다");
+            Assert.AreEqual(ItemType.ConveyorStraight, net.ItemAt(belt), "거부됐는데 벨트에서 사라졌다 — 증발했다");
+            Assert.AreEqual(0, yard.VendorAtCell(vendorCell).SoldCount);
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 하역장이_수레의_광석을_인접_판매기에_바로_판다()
+        {
+            var yard = bootstrap.Yard;
+            bootstrap.Inventory.Add(ItemType.Vendor, 1);
+            bootstrap.Inventory.Add(ItemType.Rail, 1);
+            bootstrap.Inventory.Add(ItemType.Dock, 1);
+            bootstrap.Inventory.Add(ItemType.Minecart, 1);
+
+            var railCell = new Vector3Int((int)SurfaceWorld.ValleyX + 20, 0, (int)SurfaceWorld.LaneZ);
+            Assert.IsTrue(yard.Rails.Place(railCell, RailKind.Flat, Facing.North));
+            Assert.IsTrue(yard.InstallCart(railCell));
+
+            var dockCell = railCell + Facing.East.Delta();
+            var dock = yard.InstallDock(dockCell, Facing.West, DockMode.Unload);
+            Assert.IsNotNull(dock, "하역장을 못 놓았다");
+
+            var vendorCell = dockCell + Facing.East.Delta();
+            var vendor = yard.InstallVendor(vendorCell);
+            Assert.IsNotNull(vendor, "판매기를 못 놓았다");
+
+            yard.Cart.Inventory.Add(ItemType.GoldOre, 5);
+            int moneyBefore = bootstrap.Finances.Money;
+
+            for (int i = 0; i < 600; i++) yard.Step(1f / 60f);   // 초당 20개 처리 — 5개는 금방 끝난다
+
+            int expected = 5 * PriceTable.SellPrice(ItemType.GoldOre);
+            Debug.Log($"[검증] 하역장 → 인접 판매기 직결(벨트 없이)\n" +
+                      $"        수레 금 {yard.Cart.Inventory.TotalCount(ItemType.GoldOre)}개(0이어야 한다)\n" +
+                      $"        소지금 {moneyBefore} → {bootstrap.Finances.Money} (기대 +{expected})\n" +
+                      $"        판매기 누계: {yard.VendorStatus(vendor)}");
+
+            Assert.AreEqual(0, yard.Cart.Inventory.TotalCount(ItemType.GoldOre), "수레의 금이 안 비워졌다");
+            Assert.AreEqual(moneyBefore + expected, bootstrap.Finances.Money);
+            Assert.AreEqual(5, vendor.SoldCount);
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 판매기를_저장하고_불러오면_누적_판매가_그대로다()
+        {
+            var yard = bootstrap.Yard;
+            var net = yard.Conveyors;
+            bootstrap.Inventory.Add(ItemType.Vendor, 1);
+
+            var vendorCell = new Vector3Int((int)SurfaceWorld.ValleyX + 16, 0, (int)SurfaceWorld.LaneZ);
+            var vendor = yard.InstallVendor(vendorCell);
+            var belt = vendorCell + Facing.North.Delta();
+            Assert.GreaterOrEqual(net.Place(belt, ConveyorKind.Straight, Facing.South, true), 0);
+            net.TryInject(belt - Facing.South.Delta(), ItemType.GoldOre);
+            for (int i = 0; i < 90; i++) yard.Step(1f / 60f);
+
+            int soldBefore = vendor.SoldCount, revenueBefore = vendor.Revenue;
+            Assert.AreEqual(1, soldBefore, "판매기 준비 단계에서부터 안 팔렸다");
+
+            var save = SaveSystem.Save(bootstrap.World, bootstrap.PlayerController.transform,
+                                       bootstrap.PlayerController, bootstrap.Inventory,
+                                       bootstrap.Finances, bootstrap.Pickaxes, bootstrap.Clock,
+                                       savePath, bootstrap.Cart, yard);
+            Assert.IsTrue(save.Ok, save.Message);
+
+            var load = SaveSystem.Load(bootstrap.World, bootstrap.PlayerController.transform,
+                                       bootstrap.PlayerController, bootstrap.Inventory,
+                                       bootstrap.Finances, bootstrap.Pickaxes, bootstrap.Clock,
+                                       savePath, bootstrap.Cart, yard);
+            yield return null;
+            Assert.IsTrue(load.Ok, load.Message);
+
+            var restored = yard.VendorAtCell(vendorCell);
+            Debug.Log($"[검증] 판매기 세이브 왕복 (버전 {SaveFormat.CurrentVersion})\n" +
+                      $"        복원 전 {soldBefore}개/{revenueBefore}원 → 복원 후 {(restored != null ? restored.ToString() : "복원 안 됨")}");
+
+            Assert.IsNotNull(restored, "판매기가 같은 칸에 복원되지 않았다");
+            Assert.AreEqual(soldBefore, restored.SoldCount, "누적 판매 개수가 안 돌아왔다");
+            Assert.AreEqual(revenueBefore, restored.Revenue, "누적 매출이 안 돌아왔다");
+            Assert.AreEqual(vendorCell, restored.Cell);
         }
 
         static void Click(UnityEngine.UI.Button button)

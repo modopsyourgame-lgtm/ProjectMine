@@ -436,6 +436,155 @@ namespace ProjectMine.Tests
             yield return null;
         }
 
+        // ── 4b. 정밀 컨베이어 (2d-1) ─────────────────────────────────────────
+
+        [UnityTest]
+        public IEnumerator 정밀_컨베이어는_미지정_상태에서_전부_직진한다()
+        {
+            var p = Cell(60, TestDepth, 10);
+            Carve(p); Carve(p + Facing.North.Delta()); Carve(p + Facing.West.Delta());
+            int pi = Net.Place(p, ConveyorKind.PrecisionLeft, Facing.North, true);
+            Assert.GreaterOrEqual(pi, 0);
+            Assert.AreEqual(ItemType.None, Net.FilterOf(pi), "새로 놓은 정밀 컨베이어는 미지정이어야 한다");
+
+            var frontBox = PutBox(p + Facing.North.Delta() * 2);
+            var sideBox = PutBox(p + Facing.West.Delta() * 2);
+            // 앞·옆 둘 다 벨트 한 칸을 거쳐야 조준·역압 판정과 같은 모양이 된다
+            Assert.GreaterOrEqual(Net.Place(p + Facing.North.Delta(), ConveyorKind.Straight, Facing.North, true), 0);
+            Assert.GreaterOrEqual(Net.Place(p + Facing.West.Delta(), ConveyorKind.Straight, Facing.West, true), 0);
+
+            Net.TryInject(p - Facing.North.Delta(), ItemType.CopperOre);
+            Run(2f * ConveyorSpec.SecondsPerCell + 0.5f);
+            int frontAfterCopper = frontBox.Inventory.TotalCount(ItemType.CopperOre);
+
+            Net.TryInject(p - Facing.North.Delta(), ItemType.IronOre);
+            Run(2f * ConveyorSpec.SecondsPerCell + 0.5f);
+            int frontAfterIron = frontBox.Inventory.TotalCount(ItemType.IronOre);
+
+            Debug.Log($"[검증] 정밀 컨베이어 미지정 — 구리·철 둘 다 직진\n" +
+                      $"        앞 상자: 구리 {frontAfterCopper}개, 철 {frontAfterIron}개 / 옆 상자: {sideBox.Inventory.TotalCount()}개 (0이어야 한다)");
+
+            Assert.AreEqual(1, frontAfterCopper, "미지정인데 구리가 직진하지 않았다");
+            Assert.AreEqual(1, frontAfterIron, "미지정인데 철이 직진하지 않았다");
+            Assert.AreEqual(0, sideBox.Inventory.TotalCount(), "미지정인데 옆으로 갈라졌다");
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 정밀_컨베이어는_지정한_광종만_갈라내고_나머지는_직진한다()
+        {
+            var p = Cell(60, TestDepth, 20);
+            Carve(p); Carve(p + Facing.North.Delta()); Carve(p + Facing.West.Delta());
+            int pi = Net.Place(p, ConveyorKind.PrecisionLeft, Facing.North, true);
+            Net.SetFilter(p, ItemType.CopperOre);
+            Assert.AreEqual(ItemType.CopperOre, Net.FilterOf(pi));
+
+            var frontBox = PutBox(p + Facing.North.Delta() * 2);
+            var sideBox = PutBox(p + Facing.West.Delta() * 2);
+            Assert.GreaterOrEqual(Net.Place(p + Facing.North.Delta(), ConveyorKind.Straight, Facing.North, true), 0);
+            Assert.GreaterOrEqual(Net.Place(p + Facing.West.Delta(), ConveyorKind.Straight, Facing.West, true), 0);
+
+            Net.TryInject(p - Facing.North.Delta(), ItemType.CopperOre);
+            Run(2f * ConveyorSpec.SecondsPerCell + 0.5f);
+            Net.TryInject(p - Facing.North.Delta(), ItemType.IronOre);
+            Run(2f * ConveyorSpec.SecondsPerCell + 0.5f);
+
+            Debug.Log($"[검증] 정밀 컨베이어 지정(구리) — 구리는 옆으로, 철은 직진\n" +
+                      $"        앞 상자(철) {frontBox.Inventory.TotalCount(ItemType.IronOre)}개, " +
+                      $"옆 상자(구리) {sideBox.Inventory.TotalCount(ItemType.CopperOre)}개");
+
+            Assert.AreEqual(1, sideBox.Inventory.TotalCount(ItemType.CopperOre), "지정 광종(구리)이 옆으로 안 갈라졌다");
+            Assert.AreEqual(0, frontBox.Inventory.TotalCount(ItemType.CopperOre), "지정 광종이 직진으로 새어 나갔다");
+            Assert.AreEqual(1, frontBox.Inventory.TotalCount(ItemType.IronOre), "미지정 광종(철)이 직진하지 않았다");
+            Assert.AreEqual(0, sideBox.Inventory.TotalCount(ItemType.IronOre), "미지정 광종이 옆으로 샜다");
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 정밀_컨베이어는_갈라지는_쪽이_막히면_거기서_기다리고_뒤도_막히며_직진_쪽이_막혀도_영향받지_않는다()
+        {
+            var p = Cell(60, TestDepth, 30);
+            var feeder = p - Facing.North.Delta();
+            Carve(p); Carve(feeder); Carve(p + Facing.North.Delta()); Carve(p + Facing.West.Delta());
+            int pi = Net.Place(p, ConveyorKind.PrecisionLeft, Facing.North, true);
+            Net.SetFilter(p, ItemType.CopperOre);
+            Assert.GreaterOrEqual(Net.Place(feeder, ConveyorKind.Straight, Facing.North, true), 0);
+
+            // 상자는 정밀 컨베이어 바로 옆(직결)이어야 한다 — 중간에 벨트를 하나 끼우면 막힌 상자 대신
+            // 그 벨트가 대신 막혀서, "정밀 컨베이어 자신이 자리를 지킨다" 는 이 검증의 전제가 깨진다
+            // (실제로 처음엔 중간에 직진 벨트를 하나씩 끼웠다가 p 가 아니라 그 벨트에서 멎는 바람에 실패했다).
+            var frontBox = PutBox(p + Facing.North.Delta());
+            var sideBox = PutBox(p + Facing.West.Delta());
+
+            // 1) 옆(갈라지는 쪽) 상자를 가득 채운다 — 구리가 갈 곳이 없다
+            sideBox.Inventory.Add(ItemType.IronOre, sideBox.Inventory.Capacity);
+
+            Net.TryInject(feeder - Facing.North.Delta(), ItemType.CopperOre);
+            Run(ConveyorSpec.SecondsPerCell + 0.3f);   // feeder → p 까지는 온다
+            Assert.AreEqual(ItemType.CopperOre, Net.ItemAt(p), "구리가 정밀 컨베이어까지 못 왔다");
+
+            // 뒤에서 두 번째 아이템(철, 미지정)을 밀어넣는다 — p 가 구리를 물고 있어 자리가 없어야 한다
+            bool secondInjected = Net.TryInject(feeder - Facing.North.Delta(), ItemType.IronOre);
+            Run(2f);   // 충분히 굴려도 구리가 빠지지 않는 한 철도 못 온다
+
+            Debug.Log($"[검증] 정밀 컨베이어 정체 — 갈라지는 쪽(구리 목적지)이 막힘\n" +
+                      $"        p 위 아이템 {Net.ItemAt(p)} (구리여야 한다 — 못 나갔다)\n" +
+                      $"        뒤에 밀어넣은 철: 이번 프레임 성공={secondInjected}, feeder 위 {Net.ItemAt(feeder)} (철이면 뒤도 막힌 것)\n" +
+                      $"        옆 상자(가득) {sideBox.Inventory.TotalCount()}/{sideBox.Inventory.Capacity}, 앞 상자 {frontBox.Inventory.TotalCount()}");
+
+            Assert.AreEqual(ItemType.CopperOre, Net.ItemAt(p), "갈라지는 쪽이 막혔는데 자리를 떠났다(직진으로 샜다면 분류가 깨진 것이다)");
+            Assert.AreEqual(0, frontBox.Inventory.TotalCount(), "막힌 지정 광종이 직진 쪽 상자로 들어갔다");
+            // 뒤(feeder)도 막혀 있어야 한다 — p 의 자리가 안 비었으므로 철이 p 까지 못 오고 feeder 에 머문다
+            Assert.AreEqual(ItemType.IronOre, Net.ItemAt(feeder), "정지된 정밀 컨베이어 뒤가 막히지 않았다 — 미지정 아이템까지 함께 대기해야 한다");
+
+            // 2) 옆 상자를 비우면 곧바로 풀린다
+            sideBox.Inventory.Remove(ItemType.IronOre, sideBox.Inventory.Capacity);
+            Run(2f * ConveyorSpec.SecondsPerCell + 0.5f);   // p→옆상자, feeder→p 순서로 두 칸
+
+            Debug.Log($"        옆 상자를 비운 뒤: 옆 상자(구리) {sideBox.Inventory.TotalCount(ItemType.CopperOre)}, " +
+                      $"앞 상자(철) {frontBox.Inventory.TotalCount(ItemType.IronOre)}");
+            Assert.AreEqual(1, sideBox.Inventory.TotalCount(ItemType.CopperOre), "자리가 생겼는데도 구리가 안 빠졌다");
+            Assert.AreEqual(1, frontBox.Inventory.TotalCount(ItemType.IronOre), "구리가 빠진 뒤 철도 이어서 직진해야 한다");
+
+            // 3) 반대로 직진 쪽을 막아도 지정 광종은 그대로 갈라지는 쪽으로 나가야 한다
+            frontBox.Inventory.Add(ItemType.GoldOre, frontBox.Inventory.Capacity);
+            Net.TryInject(feeder - Facing.North.Delta(), ItemType.CopperOre);
+            Run(2f * ConveyorSpec.SecondsPerCell + 0.5f);
+            Debug.Log($"        직진 쪽을 막은 뒤 구리 투입: 옆 상자(구리) {sideBox.Inventory.TotalCount(ItemType.CopperOre)}개");
+            Assert.AreEqual(2, sideBox.Inventory.TotalCount(ItemType.CopperOre), "직진 쪽이 막혀도 지정 광종은 갈라지는 쪽으로 나가야 한다");
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 정밀_컨베이어_옆의_병합은_지금_그쪽으로_나가는_아이템만_당겨간다()
+        {
+            // p 는 북쪽을 보는 정밀좌(지정: 구리) — 좌측(서쪽) 이웃이 갈라지는 쪽이다.
+            var p = Cell(60, TestDepth, 40);
+            var m = p + Facing.West.Delta();   // 병합 칸 — p 의 갈라지는 쪽 이웃
+            Carve(p); Carve(m); Carve(m + Facing.West.Delta());
+            int pi = Net.Place(p, ConveyorKind.PrecisionLeft, Facing.North, true);
+            Net.SetFilter(p, ItemType.CopperOre);
+            // 병합은 뒤(behind = facing 의 반대)에서 받는다. facing=West 로 두면 behind = East = p 쪽이다.
+            Assert.GreaterOrEqual(Net.Place(m, ConveyorKind.Merge, Facing.West, true), 0);
+            var box = PutBox(m + Facing.West.Delta() * 2);
+            Assert.GreaterOrEqual(Net.Place(m + Facing.West.Delta(), ConveyorKind.Straight, Facing.West, true), 0);
+
+            // 1) p 에 미지정 광종(철)을 강제로 얹는다 — 이건 앞(북)으로 나가야 할 아이템이지 병합 몫이 아니다
+            Net.PlaceItemForDisplay(pi, ItemType.IronOre, 1f);
+            Run(1f);
+            Debug.Log($"[검증] 정밀 컨베이어 옆 병합 — 미지정 아이템은 안 당겨간다\n" +
+                      $"        1초 뒤 p 위 {Net.ItemAt(p)} (철이 그대로 남아야 한다), 병합이 받은 상자 {box.Inventory.TotalCount()}개(0이어야 한다)");
+            Assert.AreEqual(ItemType.IronOre, Net.ItemAt(p), "병합이 자기 몫이 아닌(직진 예정) 아이템을 당겨갔다");
+            Assert.AreEqual(0, box.Inventory.TotalCount(), "병합이 미지정 아이템을 잘못 당겨가 상자에 넣었다");
+
+            // 2) 이번엔 지정 광종(구리) — 병합이 정상적으로 가져가야 한다
+            Net.PlaceItemForDisplay(pi, ItemType.CopperOre, 1f);
+            Run(2f);
+            Debug.Log($"        지정 광종(구리)으로 바꾼 뒤: 상자 {box.Inventory.TotalCount(ItemType.CopperOre)}개(1이어야 한다)");
+            Assert.AreEqual(1, box.Inventory.TotalCount(ItemType.CopperOre), "병합이 실제로 갈라지는 지정 광종은 당겨가야 한다");
+            yield return null;
+        }
+
         // ── 5. 설치 거부 ─────────────────────────────────────────────────────
 
         [UnityTest]
@@ -924,6 +1073,35 @@ namespace ProjectMine.Tests
             Run(5f);
             Assert.AreEqual(1, restoredBox.Inventory.TotalCount(ItemType.GoldOre) + Net.ItemCount,
                             "복원 후 아이템이 증발하거나 늘었다");
+        }
+
+        [UnityTest]
+        public IEnumerator 정밀_컨베이어의_지정_광종도_저장하고_불러오면_그대로다()
+        {
+            var p = Cell(12, TestDepth, 44);
+            Carve(p);
+            int pi = Net.Place(p, ConveyorKind.PrecisionRight, Facing.East, true);
+            Net.SetFilter(p, ItemType.GoldOre);
+
+            var save = SaveSystem.Save(World, bootstrap.PlayerController.transform,
+                                       bootstrap.PlayerController, bootstrap.Inventory,
+                                       bootstrap.Finances, bootstrap.Pickaxes, bootstrap.Clock,
+                                       savePath, bootstrap.Cart, Yard);
+            Assert.IsTrue(save.Ok, save.Message);
+
+            var load = SaveSystem.Load(World, bootstrap.PlayerController.transform,
+                                       bootstrap.PlayerController, bootstrap.Inventory,
+                                       bootstrap.Finances, bootstrap.Pickaxes, bootstrap.Clock,
+                                       savePath, bootstrap.Cart, Yard);
+            yield return null;
+            Assert.IsTrue(load.Ok, load.Message);
+
+            int restoredIndex = Net.IndexAt(p);
+            Debug.Log($"[검증] 정밀 컨베이어 지정 광종 세이브 왕복\n" +
+                      $"        {p} 종류 {Net.KindOf(restoredIndex)}, 지정 {Net.FilterOf(restoredIndex)} (금이어야 한다)");
+
+            Assert.AreEqual(ConveyorKind.PrecisionRight, Net.KindOf(restoredIndex));
+            Assert.AreEqual(ItemType.GoldOre, Net.FilterOf(restoredIndex), "지정 광종이 복원되지 않았다");
         }
 
         int CountKind(ConveyorKind kind)

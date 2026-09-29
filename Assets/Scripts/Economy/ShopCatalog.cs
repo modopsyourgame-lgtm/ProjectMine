@@ -13,6 +13,7 @@ namespace ProjectMine.Economy
         Rail,      // Variant = RailKind (Flat / Ramp)
         Lever,
         Dock,      // Variant = DockMode (Unload 하역장 / Load 적재장)
+        Vendor,    // 자동 판매기 (2d-1)
     }
 
     /// <summary>
@@ -55,6 +56,7 @@ namespace ProjectMine.Economy
             ShopGoodKind.Rail => (RailKind)Variant == RailKind.Ramp ? "경사 레일" : "레일",
             ShopGoodKind.Lever => "레버",
             ShopGoodKind.Dock => (DockMode)Variant == DockMode.Load ? "적재장" : "하역장",
+            ShopGoodKind.Vendor => "자동 판매기",
             _ => Kind.ToString(),
         };
 
@@ -68,6 +70,7 @@ namespace ProjectMine.Economy
             ShopGoodKind.Rail => PriceTable.RailPrice((RailKind)Variant),
             ShopGoodKind.Lever => PriceTable.LeverPrice,
             ShopGoodKind.Dock => PriceTable.DockPrice,
+            ShopGoodKind.Vendor => PriceTable.VendorPrice,
             _ => 0,
         };
 
@@ -83,7 +86,8 @@ namespace ProjectMine.Economy
                                  || Kind == ShopGoodKind.Conveyor
                                  || Kind == ShopGoodKind.Rail
                                  || Kind == ShopGoodKind.Lever
-                                 || Kind == ShopGoodKind.Dock;
+                                 || Kind == ShopGoodKind.Dock
+                                 || Kind == ShopGoodKind.Vendor;
 
         /// <summary>
         /// 한 번에 여러 개 사는 버튼을 붙일 것인가.
@@ -105,6 +109,10 @@ namespace ProjectMine.Economy
             ShopGoodKind.Rail => "레일",
             ShopGoodKind.Lever => "레일",
             ShopGoodKind.Dock => "레일",
+            // 판매기만을 위한 구획을 새로 열면 제목 한 줄만큼 패널이 더 길어진다 — 레버·하역장이
+            // "레일" 구획에 얹혀가는 것과 같은 이유로 상자 구획에 함께 둔다(둘 다 "벨트 끝에 놓는
+            // 고정 설치물"이라 어색하지 않다). ShopView 패널 높이를 아껴야 했다(2d-1).
+            ShopGoodKind.Vendor => "상자",
             _ => Kind.ToString(),
         };
 
@@ -143,12 +151,16 @@ namespace ProjectMine.Economy
             new ShopGood(ShopGoodKind.Conveyor, (int)ConveyorKind.Vertical),
             new ShopGood(ShopGoodKind.Conveyor, (int)ConveyorKind.Merge),
             new ShopGood(ShopGoodKind.Conveyor, (int)ConveyorKind.Split),
+            new ShopGood(ShopGoodKind.Conveyor, (int)ConveyorKind.PrecisionLeft),
+            new ShopGood(ShopGoodKind.Conveyor, (int)ConveyorKind.PrecisionRight),
 
             new ShopGood(ShopGoodKind.Rail, (int)RailKind.Flat),
             new ShopGood(ShopGoodKind.Rail, (int)RailKind.Ramp),
             new ShopGood(ShopGoodKind.Lever),
             new ShopGood(ShopGoodKind.Dock, (int)DockMode.Unload),
             new ShopGood(ShopGoodKind.Dock, (int)DockMode.Load),
+
+            new ShopGood(ShopGoodKind.Vendor),
         };
 
         /// <summary>표시 순서대로의 구획 목록. UI 가 이 순서로 묶어 그린다.</summary>
@@ -160,6 +172,7 @@ namespace ProjectMine.Economy
             ShopGoodKind.StorageBox,
             ShopGoodKind.Conveyor,
             ShopGoodKind.Rail,   // 레버·하역장도 이 구획에 함께 (SectionTitle 이 같다)
+            // 판매기는 여기 없다 — StorageBox 와 SectionTitle 이 같아 "상자" 구획에 이미 함께 그려진다.
         };
 
         /// <summary>구획에 속한 상품. 구획은 SectionTitle 이 같은 것끼리 — 레일 구획엔 레버·하역장도 든다.</summary>

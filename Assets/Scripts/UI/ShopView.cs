@@ -20,7 +20,9 @@ namespace ProjectMine.UI
     {
         const int TitleFont = 26;
         const int RowFont = 20;
-        const float RowHeight = 34f;
+        // 2d-1 에서 34 -> 30 으로 줄였다 — 정밀좌·정밀우 2행 + 판매기 1행이 늘면서 패널이 화면
+        // 해상도(1080, ShopView.PanelHeight 위 주석 참고)를 넘기 시작해 행 자체를 줄여야 했다.
+        const float RowHeight = 30f;
         const float ColumnWidth = 560f;
         const float RightColumnX = 600f;
 
@@ -47,7 +49,14 @@ namespace ProjectMine.UI
         /// 2b 컨베이어 구획(제목 + 6행)이 붙어 620 으로는 116px 이 잘렸다.
         /// 넘침을 눈이 아니라 테스트가 잡도록 ContentHeight 를 노출한다.
         /// </summary>
-        const float PanelHeight = 1040f;   // 2c 레일 구획(제목 + 5행 = 212px)이 들어가려면 880(여유 118px)으로는 모자랐다
+        // **주의 — UiFactory.CreateCanvas 의 CanvasScaler 는 referenceResolution 이 1920x1080 이다.**
+        // 이 패널은 그 좌표계 안에서 그려지므로, 실제 화면 해상도와 무관하게 1080 을 넘기면
+        // 화면 위·아래로 잘려 나간다(패널 자기 크기가 ContentHeight 보다 큰지 보는 테스트만으로는
+        // 못 잡는다 — 그건 "패널 안에 다 들어가는가" 지 "패널이 화면 안에 들어가는가" 가 아니다).
+        // 2d-1 에서 컨베이어 2행(정밀좌·정밀우)이 늘고 판매기는 상자 구획에 얹었다(SectionTitle "상자").
+        // 그래도 실측 1076px 로 1060 을 넘겨, 이번엔 패널만 키우는 대신 RowHeight(34→30)와 구획 사이
+        // 간격(10→6)을 줄여 내용 자체를 줄였다 — 패널을 계속 키우면 언젠가 1080 천장에 막힌다.
+        const float PanelHeight = 1000f;
 
         static readonly ItemType[] SellableItems =
         {
@@ -224,7 +233,7 @@ namespace ProjectMine.UI
                     PlaceRight((RectTransform)sell.transform, -14f, ry + RowHeight, 130f);
                     goodSellButtons[good.Id] = sell;
                 }
-                ry -= 10f;
+                ry -= 6f;
             }
             ContentHeight = -ry + 16f;   // ry 는 음수로 내려간다. 아래 여백을 더해 실제 사용 높이로.
 

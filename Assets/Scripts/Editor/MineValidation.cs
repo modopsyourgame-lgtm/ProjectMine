@@ -148,6 +148,7 @@ namespace ProjectMine.EditorTools
                 CaptureExtractorLine(cam, outputDir, root);
                 CaptureRails(cam, outputDir, root);
                 CaptureDemolitionMode(cam, outputDir, root);
+                CaptureVendorAndPrecision(cam, outputDir, root);
             }
             finally
             {
@@ -689,6 +690,96 @@ namespace ProjectMine.EditorTools
         }
 
         /// <summary>
+        /// 2d-1 — 정밀 컨베이어(T자 모양 + 지정 광종 표식 + 갈라지는 아이템)와 자동 판매기
+        /// (몸통, 지상에만 놓이는 고스트 판정).
+        /// </summary>
+        static void CaptureVendorAndPrecision(Camera cam, string outputDir, GameObject previousRoot)
+        {
+            previousRoot.SetActive(false);
+
+            var root = new GameObject("VendorPrecisionDemoWorld");
+            try
+            {
+                var world = root.AddComponent<VoxelWorld>();
+                world.logStatsOnGenerate = false;
+                world.Generate();
+
+                var surfaceGo = new GameObject("SurfaceWorld");
+                surfaceGo.transform.SetParent(root.transform, false);
+                var surface = surfaceGo.AddComponent<SurfaceWorld>();
+                surface.Build(world);
+
+                var yardGo = new GameObject("MachineYard");
+                yardGo.transform.SetParent(root.transform, false);
+                var yard = yardGo.AddComponent<MachineYard>();
+                yard.world = world;
+                yard.boxMaterial = surface.CreateUnlitMaterial(new Color(0.52f, 0.40f, 0.24f));
+                yard.vendorMaterial = surface.CreateUnlitMaterial(new Color(0.20f, 0.46f, 0.28f));
+                yard.BindConveyors(surface);
+                var net = yard.Conveyors;
+                var renderer = yard.ConveyorRenderer;
+
+                // ── 정밀좌: 구리 지정, 옆으로 갈라지는 아이템 하나를 진행도 중간에 얹어 둔다 ──
+                var p = new Vector3Int(46, 0, 20);
+                net.Place(p, ConveyorKind.PrecisionLeft, Facing.East, true);
+                net.SetFilter(p, ItemType.CopperOre);
+                net.Place(p + Facing.East.Delta(), ConveyorKind.Straight, Facing.East, true);   // 직진(나머지) 쪽
+                net.Place(p + Facing.North.Delta(), ConveyorKind.Straight, Facing.North, true);  // 갈라지는(구리) 쪽 — 정밀좌+동쪽 이면 Left()=북
+                int pi = net.IndexAt(p);
+                net.PlaceItemForDisplay(pi, ItemType.CopperOre, 0.7f);
+
+                // ── 정밀우: 미지정 — 표식 없이 T자 모양만 비교되게 옆에 나란히 ──
+                var p2 = p + Facing.South.Delta() * 3;
+                net.Place(p2, ConveyorKind.PrecisionRight, Facing.East, true);
+                net.Place(p2 + Facing.East.Delta(), ConveyorKind.Straight, Facing.East, true);
+                net.Place(p2 + Facing.South.Delta(), ConveyorKind.Straight, Facing.South, true);
+
+                Debug.Log($"[검증] 정밀 컨베이어 데모 — 정밀좌(구리 지정) 필터={net.FilterOf(pi)}, " +
+                          $"벨트 {net.Count}개, 실린 아이템 {net.ItemCount}개");
+
+                var mid = new Vector3(p.x + 0.5f, 0f, p.z + 1.5f);
+                renderer.Render(net);
+                Shoot(cam, outputDir, "50_precision_conveyor.png",
+                      mid + new Vector3(-6f, 6f, -6f), mid,
+                      "정밀좌(위, 구리 지정 — 옆에 작은 구리색 표식과 갈라지는 아이템) / 정밀우(아래, 미지정 — 표식 없음)");
+
+                renderer.Render(net);
+                Shoot(cam, outputDir, "51_precision_marker_closeup.png",
+                      new Vector3(p.x - 1.2f, 1.1f, p.z - 1.6f),
+                      new Vector3(p.x + 0.3f, 0.15f, p.z + 0.3f),
+                      "정밀좌 근접 — T자(뒤·앞·좌) 줄무늬, 갈라지는 쪽 가장자리의 작은 구리색 표식, 옆으로 도는 중인 아이템");
+
+                // ── 자동 판매기 — 지상 몸통 + 지상에만 놓이는 고스트 판정 ──
+                // 이 리그에는 플레이어 인벤이 없다(PlayerInventory null) — 재고 검사 없이 놓인다.
+                var vendorCell = new Vector3Int(30, 0, 46);
+                var vendor = yard.InstallVendor(vendorCell);
+                Debug.Log($"[검증] 판매기 데모 — 설치={vendor != null} @ {vendorCell}");
+
+                var ghost = new PlacementGhost();
+                ghost.Build(surface);
+
+                var mineCell = new Vector3Int(30, WorldSettings.YOfDepth(6), 46);
+                bool mineOk = yard.CanInstallVendor(mineCell, out string mineWhy);
+                var groundCell2 = vendorCell + new Vector3Int(2, 0, 0);
+                bool groundOk = yard.CanInstallVendor(groundCell2, out string groundWhy);
+
+                ghost.ShowVendor(groundCell2, groundOk, groundWhy);
+                Shoot(cam, outputDir, "52_vendor_body_and_ghost.png",
+                      new Vector3(vendorCell.x - 2.5f, 1.6f, vendorCell.z - 3.2f),
+                      new Vector3(vendorCell.x + 1f, 0.4f, vendorCell.z + 0.5f),
+                      $"자동 판매기 — 설치된 몸통(왼쪽)과 지상 설치 고스트(초록, {groundWhy ?? "허용"})");
+
+                Debug.Log($"[검증] 판매기 자리 판정 — 광산 안(y={mineCell.y}) 허용={mineOk} \"{mineWhy}\", " +
+                          $"지상 허용={groundOk} \"{groundWhy ?? "-"}\"");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                previousRoot.SetActive(true);
+            }
+        }
+
+        /// <summary>
         /// F9 치트가 놓는 테스트 광맥이 지표면에 실제로 드러나는지.
         ///
         /// 앞 단계에서 단면을 파낸 월드에 놓으면 구덩이 위에 뜨므로 깨끗한 월드를 따로 만든다.
@@ -941,8 +1032,10 @@ namespace ProjectMine.EditorTools
             var panelRack = new PickaxeRack(panelInv);
             panelRack.Add(PickaxeTier.Wood);                                 // 칸 1
             panelInv.Add(ItemType.StorageBox, 7);                            // 칸 2
-            foreach (var kind in ConveyorSpec.AllKinds)                      // 칸 3~8
-                panelInv.Add(ItemDatabase.ItemOf(kind), 24);
+            // 칸 3~8, 정확히 6칸 — AllKinds 를 전부 돌면(2d-1 이후 8종) 핫바(9칸)를 넘어 본 격자까지 밀린다.
+            // 이 데모는 "핫바가 꽉 찼다" 를 보여주는 게 목적이라 원래 있던 6종만 쓴다.
+            for (int i = 0; i < 6; i++)
+                panelInv.Add(ItemDatabase.ItemOf(ConveyorSpec.AllKinds[i]), 24);
             panelInv.Add(ItemType.ExtractorLarge, 2);                        // 칸 9
             panelInv.Add(ItemType.CopperOre, 137);                           // 본 격자
             panelInv.Add(ItemType.GoldDust, 12);

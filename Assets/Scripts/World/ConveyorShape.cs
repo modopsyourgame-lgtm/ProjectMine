@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using ProjectMine.Items;
 using UnityEngine;
 
 namespace ProjectMine.World
@@ -83,6 +84,23 @@ namespace ProjectMine.World
                     AddChevron(floor, facing, chevron);
                     break;
 
+                // 정밀좌·정밀우: 뒤(입력) + 앞(직진 출력) + 한쪽 옆(지정 광종 출력) — 분산의 十자에서
+                // 반대쪽 팔 하나를 뺀 T자. 지정 여부와 무관하게 항상 이 모양으로 그린다(모양은 물리적
+                // 형태고, 지금 뭐가 갈라지는지는 별도의 작은 표식이 말한다 — MarkerPosition).
+                case ConveyorKind.PrecisionLeft:
+                    AddHalf(floor, facing.Opposite(), stripe);
+                    AddHalf(floor, facing, stripe);
+                    AddHalf(floor, facing.Left(), stripe);
+                    AddChevron(floor, facing, chevron);
+                    break;
+
+                case ConveyorKind.PrecisionRight:
+                    AddHalf(floor, facing.Opposite(), stripe);
+                    AddHalf(floor, facing, stripe);
+                    AddHalf(floor, facing.Right(), stripe);
+                    AddChevron(floor, facing, chevron);
+                    break;
+
                 case ConveyorKind.Vertical:
                 {
                     AddHalf(floor, facing.Opposite(), stripe);   // 뒤에서 들어온다
@@ -127,7 +145,8 @@ namespace ProjectMine.World
         /// 나가는 축만 따라 미끄러지면 앞 반 칸 동안 아이템이 줄무늬 밖 판 위를 지나간다.
         /// </summary>
         public static Vector3 ItemPosition(ConveyorKind kind, Facing facing, bool liftUp, Vector3Int cell,
-                                           float progress01, float itemHeight)
+                                           float progress01, float itemHeight,
+                                           ItemType carried = default, ItemType filter = default)
         {
             Vector3 floor = FloorCenter(cell);
             float t = Mathf.Clamp01(progress01);
@@ -150,9 +169,35 @@ namespace ProjectMine.World
                     return floor + lift + (Vector3)facing.Delta() * (t - 0.5f);
                 }
 
+                // 정밀좌·정밀우: 지금 실린 이 아이템이 지정 광종이 아니면(또는 미지정이면) 뒤→앞
+                // 직선이고, 지정 광종이면 뒤에서 들어와 가운데를 지나 옆으로 꺾인다 — 좌측·우측 벨트와
+                // 같은 곡선이되 입구가 옆이 아니라 뒤다.
+                case ConveyorKind.PrecisionLeft:
+                case ConveyorKind.PrecisionRight:
+                {
+                    if (carried == ItemType.None || carried != filter)
+                        return floor + lift + (Vector3)facing.Delta() * (t - 0.5f);
+
+                    Facing side = kind == ConveyorKind.PrecisionLeft ? facing.Left() : facing.Right();
+                    Vector3 inEdge = (Vector3)facing.Opposite().Delta() * 0.5f;
+                    if (t < 0.5f) return floor + lift + inEdge * (1f - t * 2f);
+                    return floor + lift + (Vector3)side.Delta() * (t - 0.5f);
+                }
+
                 default:
                     return floor + lift + (Vector3)facing.Delta() * (t - 0.5f);
             }
+        }
+
+        /// <summary>
+        /// 정밀좌·정밀우 위에 지정 광종을 작게 보여줄 자리. 갈라지는 쪽 가장자리 — 라인을 보고
+        /// 어디서 무엇이 갈라지는지 알 수 있어야 한다(SPEC 15장). 미지정이면 호출하지 않는다.
+        /// </summary>
+        public static Vector3 MarkerPosition(ConveyorKind kind, Facing facing, Vector3Int cell, float markerHeight)
+        {
+            Facing side = kind == ConveyorKind.PrecisionLeft ? facing.Left() : facing.Right();
+            return FloorCenter(cell) + (Vector3)side.Delta() * 0.32f
+                   + new Vector3(0f, DeckHeight + markerHeight * 0.5f, 0f);
         }
     }
 }

@@ -206,6 +206,21 @@ namespace ProjectMine.Save
 
             CaptureConveyors(file, yard);
             CaptureRails(file, yard);
+            CaptureVendors(file, yard);
+        }
+
+        /// <summary>2d-1 자동 판매기. 상태가 없다 — 자리와 누계뿐.</summary>
+        static void CaptureVendors(SaveFile file, MachineYard yard)
+        {
+            var vendors = new List<VendorSave>();
+            foreach (var v in yard.Vendors)
+                if (v != null)
+                    vendors.Add(new VendorSave
+                    {
+                        cellX = v.Cell.x, cellY = v.Cell.y, cellZ = v.Cell.z,
+                        soldCount = v.SoldCount, revenue = v.Revenue,
+                    });
+            file.machines.vendors = vendors.ToArray();
         }
 
         /// <summary>2c 레일·레버·하역장.</summary>
@@ -249,6 +264,7 @@ namespace ProjectMine.Save
                     liftUp = net.LiftsUp(i),
                     itemType = (int)net.ItemOn(i),
                     progress = net.ProgressOf(i),
+                    filterItem = (int)net.FilterOf(i),
                 });
             }
             file.machines.conveyors = list.ToArray();
@@ -295,7 +311,8 @@ namespace ProjectMine.Save
                                 (Facing)c.facing,
                                 c.liftUp,
                                 (ItemType)c.itemType,
-                                c.progress);
+                                c.progress,
+                                (ItemType)c.filterItem);
             }
 
             // 2c: 레일 → 레버 → 하역장. 레버·하역장은 붙을 레일 칸을 다시 찾는다 (RefreshWiring).
@@ -308,6 +325,11 @@ namespace ProjectMine.Save
             if (file.machines.docks != null)
                 foreach (var d in file.machines.docks)
                     yard.RestoreDock(new Vector3Int(d.cellX, d.cellY, d.cellZ), (Facing)d.facing, (DockMode)d.mode);
+
+            // 2d-1: 판매기는 레일에 의존하지 않으므로 순서가 상관없다.
+            if (file.machines.vendors != null)
+                foreach (var v in file.machines.vendors)
+                    yard.RestoreVendor(new Vector3Int(v.cellX, v.cellY, v.cellZ), v.soldCount, v.revenue);
         }
 
         public static SaveReport Save(VoxelWorld world, Transform player, FirstPersonController controller,

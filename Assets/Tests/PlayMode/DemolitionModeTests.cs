@@ -251,6 +251,138 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
+        public IEnumerator 판매기는_E로_누적_판매를_보여주고_철거_모드로_걷힌다()
+        {
+            // 판매기는 지상(y=0)에만 놓인다 — 광산 안(Cell 도우미)이 아니라 실제 지상 평지 좌표를 쓴다.
+            // (30,0,30)은 ConveyorTests 의 설치 판정 검증에서도 쓰는, 상점·웅덩이와 안 겹치는 자리다.
+            var vendorCell = new Vector3Int(30, 0, 30);
+            var stand = vendorCell + Facing.South.Delta();
+            Inv.Add(ItemType.Vendor, 1);
+            var vendor = Yard.InstallVendor(vendorCell);
+            Assert.IsNotNull(vendor, "무대: 판매기를 못 놓았다");
+
+            Teleport(bootstrap.PlayerController.transform, new Vector3(stand.x + 0.5f, 0.02f, stand.z + 0.5f));
+            bootstrap.PlayerController.RestoreLook(0f, 89f); bootstrap.Miner.Tick(false, 0f);
+            string hint = Interactor.InteractHint();
+            Interactor.HandleInteract(); yield return null;
+            bool opened = bootstrap.VendorView.IsOpen;
+            string status = bootstrap.VendorView.StatusText;
+            Interactor.SetVendorOpen(null); yield return null;
+            bootstrap.PlayerController.enabled = false;   // 게이트가 모달을 닫으며 켠다
+
+            Debug.Log($"[검증] 판매기 E 안내 + 철거\n" +
+                      $"        3m 안: 안내 \"{hint}\" → E: 열림={opened}, 상태줄 \"{status}\"");
+
+            StringAssert.Contains("[E]", hint); StringAssert.Contains("판매기", hint);
+            Assert.IsTrue(opened, "E 로 판매기 UI 가 안 열렸다");
+            StringAssert.Contains("0개", status, "갓 설치한 판매기의 누적이 0이 아니다");
+
+            // 철거 — 가장 가까운 설치물 우선순위를 그대로 탄다
+            Interactor.ToggleDemolitionMode();
+            Assert.IsTrue(Interactor.TryGetRemovalTarget(out var target), "철거 대상을 못 찾았다");
+            Assert.AreEqual(ProjectMine.Player.SurfaceInteractor.RemovalKind.Vendor, target.Kind);
+            Interactor.HandleDemolitionClick();
+            yield return AdvancePastDemolitionDelay();
+
+            Debug.Log($"        철거 후 판매기 {Yard.VendorCount}개, 인벤 판매기 {Inv.TotalCount(ItemType.Vendor)}개");
+            Assert.AreEqual(0, Yard.VendorCount, "판매기가 철거되지 않았다");
+            Assert.AreEqual(1, Inv.TotalCount(ItemType.Vendor), "철거한 판매기가 인벤으로 안 돌아왔다");
+        }
+
+        [UnityTest]
+        public IEnumerator 판매기를_수레_3미터_안에_두면_조준으로_수레_대신_판매기가_열린다()
+        {
+            // SPEC 15장이 권하는 자리 — 하역장 바로 옆. 수레가 파킹하는 레일 칸에서 두 칸(=2m) 거리라
+            // 수레의 3m 판정에도 함께 든다. 조준 우선순위가 없으면 E 는 늘 수레를 열어 판매기가
+            // 사실상 안 열렸다 — advisor 리뷰가 잡은 버그, TryGetAimVendor 로 고쳤다.
+            // 판매기는 지상(y=0)에만 놓이므로 이 무대 전체를 지상 평지에 짓는다(광산 안이 아니다).
+            var railCell = new Vector3Int(60, 0, 60);
+            Assert.IsTrue(Rails.Place(railCell, RailKind.Flat, Facing.East), "무대: 레일을 못 놓았다");
+            PlaceCartOn(railCell);
+
+            var dock = PutDock(railCell, Facing.East, DockMode.Unload);
+            var vendorCell = dock.Cell + Facing.East.Delta();
+            Inv.Add(ItemType.Vendor, 1);
+            var vendor = Yard.InstallVendor(vendorCell);
+            Assert.IsNotNull(vendor, "무대: 판매기를 못 놓았다");
+
+            float toCart = Vector3.Distance(new Vector3(vendorCell.x, 0f, vendorCell.z),
+                                            new Vector3(railCell.x, 0f, railCell.z));
+            Assert.LessOrEqual(toCart, Cart.interactRange,
+                              "무대 오류 — 판매기가 수레 3m 안에 있어야 이 버그를 재현한다");
+
+            AimRig.AimAtFloor(bootstrap, vendorCell, Facing.North);   // 남쪽에서 접근 — 수레·하역장과 겹치지 않는 방향
+            string hint = Interactor.InteractHint();
+            Interactor.HandleInteract(); yield return null;
+            bool vendorOpened = bootstrap.VendorView.IsOpen;
+            bool cartOpened = bootstrap.CartView.IsOpen;
+
+            Debug.Log($"[검증] 수레 3m 안의 판매기 — 조준하면 수레 대신 판매기가 열려야 한다\n" +
+                      $"        판매기↔수레 거리 {toCart:0.0}m (수레 interactRange {Cart.interactRange:0.0}m 안)\n" +
+                      $"        안내 \"{hint}\" → E: 판매기 열림={vendorOpened}, 수레 열림={cartOpened}");
+
+            StringAssert.Contains("판매기", hint, "안내가 여전히 수레를 가리킨다");
+            Assert.IsTrue(vendorOpened, "조준했는데 판매기가 안 열렸다 — 수레가 가로챘을 수 있다");
+            Assert.IsFalse(cartOpened, "판매기를 조준했는데 수레 인벤이 열렸다");
+        }
+
+        [UnityTest]
+        public IEnumerator 정밀_컨베이어는_조준하면_E로_지정_광종_선택_UI가_열린다()
+        {
+            var p = Cell(50, TestDepth, 5);
+            Carve2(p);
+            Assert.GreaterOrEqual(Yard.Conveyors.Place(p, ConveyorKind.PrecisionLeft, Facing.North, true), 0);
+
+            AimRig.AimAtFloor(bootstrap, p, Facing.North);
+            string hint = Interactor.InteractHint();
+            Interactor.HandleInteract(); yield return null;
+            bool opened = bootstrap.PrecisionView.IsOpen;
+
+            Debug.Log($"[검증] 정밀 컨베이어 E 지정 UI\n" +
+                      $"        조준: 안내 \"{hint}\" → E: 열림={opened}");
+            StringAssert.Contains("[E]", hint); StringAssert.Contains("정밀", hint);
+            Assert.IsTrue(opened, "E 로 정밀 컨베이어 UI 가 안 열렸다");
+
+            // 구리 버튼을 실제로 눌러 지정한다
+            bootstrap.PrecisionView.OreButton(0).onClick.Invoke();
+            int idx = Yard.Conveyors.IndexAt(p);
+            var filterAfterPick = Yard.Conveyors.FilterOf(idx);
+
+            bootstrap.PrecisionView.ClearButton.onClick.Invoke();
+            var filterAfterClear = Yard.Conveyors.FilterOf(idx);
+
+            Interactor.SetPrecisionOpen(false); yield return null;
+
+            Debug.Log($"        구리 버튼 클릭 후 지정 {filterAfterPick}, 해제 버튼 클릭 후 지정 {filterAfterClear}");
+            Assert.AreEqual(ItemType.CopperOre, filterAfterPick, "버튼을 눌렀는데 지정 광종이 안 바뀌었다");
+            Assert.AreEqual(ItemType.None, filterAfterClear, "해제 버튼을 눌렀는데 미지정으로 안 돌아왔다");
+        }
+
+        [UnityTest]
+        public IEnumerator 정밀_컨베이어를_철거하면_인벤으로_돌아온다()
+        {
+            var p = Cell(55, TestDepth, 5);
+            Carve2(p);
+            Assert.GreaterOrEqual(Yard.Conveyors.Place(p, ConveyorKind.PrecisionRight, Facing.North, true), 0);
+            Yard.Conveyors.SetFilter(p, ItemType.GoldOre);   // 지정된 채로도 철거·재고 환산이 맞는지 같이 본다
+
+            int before = Inv.TotalCount(ItemType.ConveyorPrecisionRight);
+
+            AimRig.AimAtFloor(bootstrap, p, Facing.North);
+            Interactor.ToggleDemolitionMode();
+            Assert.IsTrue(Interactor.TryGetRemovalTarget(out var target), "철거 대상을 못 찾았다");
+            Assert.AreEqual(ProjectMine.Player.SurfaceInteractor.RemovalKind.Conveyor, target.Kind);
+            Interactor.HandleDemolitionClick();
+            yield return AdvancePastDemolitionDelay();
+
+            int after = Inv.TotalCount(ItemType.ConveyorPrecisionRight);
+            Debug.Log($"[검증] 정밀 컨베이어 철거\n" +
+                      $"        재고(정밀우) {before} → {after}개(+1이어야 한다), 남은 벨트 {Yard.Conveyors.Count}개");
+            Assert.AreEqual(before + 1, after, "철거한 정밀 컨베이어가 인벤으로 안 돌아왔다 — 종류가 어긋났을 수 있다");
+            Assert.IsFalse(Yard.Conveyors.Has(p), "철거됐는데 컨베이어망에 남아 있다");
+        }
+
+        [UnityTest]
         public IEnumerator 상호작용_안내는_사금_홀드를_안내하고_수레가_달리는_중엔_아무것도_안내하지_않는다()
         {
             Teleport(bootstrap.PlayerController.transform, new Vector3(SurfaceWorld.ValleyX, 0.2f, SurfaceWorld.LaneZ));

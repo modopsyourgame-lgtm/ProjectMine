@@ -1,3 +1,4 @@
+using ProjectMine.Items;
 using UnityEngine;
 
 namespace ProjectMine.World
@@ -16,6 +17,8 @@ namespace ProjectMine.World
         Vertical = 3,   // 수직 (올림/내림은 설치할 때 시선으로 정한다)
         Merge = 4,      // 병합 — 뒤/좌/우에서 받아 앞으로
         Split = 5,      // 분산 — 앞/좌/우로 균등 분배
+        PrecisionLeft = 6,   // 정밀좌 (2d-1) — 지정 광종만 좌로, 나머지는 앞
+        PrecisionRight = 7,  // 정밀우 (2d-1) — 지정 광종만 우로, 나머지는 앞
     }
 
     /// <summary>
@@ -109,6 +112,7 @@ namespace ProjectMine.World
         {
             ConveyorKind.Straight, ConveyorKind.TurnLeft, ConveyorKind.TurnRight,
             ConveyorKind.Vertical, ConveyorKind.Merge, ConveyorKind.Split,
+            ConveyorKind.PrecisionLeft, ConveyorKind.PrecisionRight,
         };
 
         public static string DisplayName(ConveyorKind kind)
@@ -121,6 +125,8 @@ namespace ProjectMine.World
                 case ConveyorKind.Vertical: return "수직 컨베이어";
                 case ConveyorKind.Merge: return "병합 컨베이어";
                 case ConveyorKind.Split: return "분산 컨베이어";
+                case ConveyorKind.PrecisionLeft: return "정밀 컨베이어 (좌)";
+                case ConveyorKind.PrecisionRight: return "정밀 컨베이어 (우)";
                 default: return "컨베이어";
             }
         }
@@ -131,8 +137,10 @@ namespace ProjectMine.World
         /// **직진이 압도적 다수라 가장 싸야 한다.** 라인 하나에 직진 수십 개 + 특수 부품 한두 개다.
         /// 직진 10 이면 30칸 라인이 300 — 휴대용 추출기 한 대 값이고, 깊이 20 손 채굴 26초분이다.
         /// 특수 부품은 개수가 적으므로 비싸도 총액에 거의 영향이 없다.
-        /// 곡선(15) &lt; 수직(30) &lt; 분기(40) 는 해결해 주는 문제의 크기 순이다 —
-        /// 곡선은 돌아가면 되고, 수직은 굴착으로 못 넘는 높이를 넘겨 주고, 분기는 라인 구조를 바꾼다.
+        /// 곡선(15) &lt; 수직(30) &lt; 분기(40) &lt; 정밀(60) 는 해결해 주는 문제의 크기 순이다 —
+        /// 곡선은 돌아가면 되고, 수직은 굴착으로 못 넘는 높이를 넘겨 주고, 분기(병합·분산)는 라인 구조를 바꾸고,
+        /// **정밀(2d-1)은 분산보다 더 큰 문제를 푼다** — 아무 가지로나 보내는 게 아니라 아이템 종류를 보고 갈라서
+        /// 여러 광종이 섞인 라인을 자동으로 분류한다. 분산(40) 위에 확실한 간격을 두어 60으로 잡았다.
         /// </summary>
         public static int Price(ConveyorKind kind)
         {
@@ -144,6 +152,8 @@ namespace ProjectMine.World
                 case ConveyorKind.Vertical: return 30;
                 case ConveyorKind.Merge: return 40;
                 case ConveyorKind.Split: return 40;
+                case ConveyorKind.PrecisionLeft: return 60;
+                case ConveyorKind.PrecisionRight: return 60;
                 default: return 0;
             }
         }
@@ -151,8 +161,16 @@ namespace ProjectMine.World
         /// <summary>
         /// 이 칸이 아이템을 내보낼 이웃 칸들. 배열 순서가 곧 분산의 라운드로빈 순서다.
         /// 수직은 위/아래로 나가므로 <paramref name="up"/> 이 방향을 정한다.
+        ///
+        /// **정밀좌·정밀우는 지금 실려 있는 아이템(<paramref name="carried"/>)과 지정 광종
+        /// (<paramref name="filter"/>)에 따라 포트가 단 하나로 정해진다** — 분산처럼 "여러 후보 중
+        /// 되는 곳" 이 아니라 "이 아이템이 갈 곳은 정확히 여기 하나" 다. 그래서 호출부(TryHandOff)의
+        /// 라운드로빈 루프가 그대로 돌아도 대체 경로 없이 그 한 곳만 시도하고, PointsAt 도 "지금 이
+        /// 아이템이 정말 그쪽으로 가는가" 를 정확히 답한다 — 병합이 갈라지는 쪽에 붙어 아직 안 나가는
+        /// 다른 아이템을 잘못 당겨가는 일이 이걸로 막힌다.
         /// </summary>
         public static void Outputs(ConveyorKind kind, Facing facing, Vector3Int cell, bool up,
+                                   ItemType carried, ItemType filter,
                                    Vector3Int[] into, out int count)
         {
             switch (kind)
@@ -171,6 +189,16 @@ namespace ProjectMine.World
                     into[1] = cell + facing.Left().Delta();
                     into[2] = cell + facing.Right().Delta();
                     count = 3; break;
+
+                case ConveyorKind.PrecisionLeft:
+                case ConveyorKind.PrecisionRight:
+                {
+                    bool toSide = carried != ItemType.None && carried == filter;
+                    Facing side = kind == ConveyorKind.PrecisionLeft ? facing.Left() : facing.Right();
+                    into[0] = cell + (toSide ? side.Delta() : facing.Delta());
+                    count = 1;
+                    break;
+                }
 
                 default:
                     count = 0; break;
@@ -194,6 +222,8 @@ namespace ProjectMine.World
                 case ConveyorKind.Straight:
                 case ConveyorKind.Split:
                 case ConveyorKind.Vertical:
+                case ConveyorKind.PrecisionLeft:
+                case ConveyorKind.PrecisionRight:
                     into[0] = cell - facing.Delta(); count = 1; break;
 
                 case ConveyorKind.TurnLeft:
