@@ -50,12 +50,12 @@ namespace ProjectMine.UI
         /// <summary>꺼내기 전용 버튼은 문구가 한 글자 더 길다.</summary>
         public const float WideButtonWidth = 156f;
 
-        /// <summary>여러 종류를 담는 컨테이너(수레·상자)의 기본 행 구성.</summary>
-        public static readonly ItemType[] AllItems =
-        {
-            ItemType.CopperOre, ItemType.IronOre, ItemType.GoldOre, ItemType.GoldDust,
-            ItemType.DiamondOre, ItemType.EmeraldOre,
-        };
+        /// <summary>
+        /// 여러 종류를 담는 저장소(수레·상자·금고·컨테이너)의 기본 행 구성 = 광석 전부(<see cref="ItemDatabase.Ores"/>).
+        /// 예전엔 광석을 손으로 적은 목록이라 광석이 늘 때마다(2e-1 다이아몬드·에메랄드) 사람이 따라 고쳐야 했다 —
+        /// 하역장 목록이 그렇게 놓친 적이 있어(2e-2 에서 발견) 한 곳을 따라가게 했다.
+        /// </summary>
+        public static readonly ItemType[] AllItems = ItemDatabase.Ores;
 
         Inventory player;
         Inventory other;

@@ -678,7 +678,7 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 컨테이너를_들고_설치_불가한_곳을_보면_사유에_컨테이너가_뜬다()
+        public IEnumerator 컨테이너_재고가_0이면_놓을_수_없고_안내가_컨테이너_재고_없음이다()
         {
             Inv.Clear();
             Inv.SetSlot(0, ItemType.Container, 0);   // 회색 0 — 재고 없음
@@ -687,10 +687,16 @@ namespace ProjectMine.Tests
             Interactor.TryGetPlan(out var plan);
             Interactor.UpdateGhost();
             string hint = Interactor.PlacementHint();
+            Interactor.HandlePlace();   // Q 를 눌러도 아무것도 안 놓인다
 
             Debug.Log($"[검증] 컨테이너 재고 0 — 허용={plan.Allowed}, 사유 \"{plan.Reason}\", 안내 \"{hint}\"");
+            Assert.AreEqual(PlaceableKind.StorageBox, plan.Pick.Kind);
+            Assert.AreEqual((int)StorageTier.Container, plan.Pick.Variant);
             Assert.IsFalse(plan.Allowed, "재고가 없는데 놓을 수 있다고 나온다");
-            Assert.IsNull(Yard.BoxAtCell(Cell(44, TestDepth, 44)));
+            StringAssert.Contains("컨테이너", hint ?? "", "안내가 무엇의 재고가 없는지 말하지 않는다");
+            StringAssert.Contains("재고", hint ?? "");
+            Assert.IsNull(Yard.BoxAtCell(Cell(44, TestDepth, 44)), "재고 0 인데 Q 로 컨테이너가 놓였다");
+            Assert.AreEqual(0, Yard.BoxCount);
             yield return null;
         }
 

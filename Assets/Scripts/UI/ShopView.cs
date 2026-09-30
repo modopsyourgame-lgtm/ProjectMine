@@ -69,11 +69,8 @@ namespace ProjectMine.UI
         // 오른쪽 열이 또 늘면 이 값을 올리지 말고 행·간격을 더 줄이거나 열을 나눠라 — 올리는 쪽은 1080 에서 끝난다.
         const float PanelHeight = 1060f;
 
-        static readonly ItemType[] SellableItems =
-        {
-            ItemType.CopperOre, ItemType.IronOre, ItemType.GoldOre, ItemType.GoldDust,
-            ItemType.DiamondOre, ItemType.EmeraldOre,
-        };
+        /// <summary>상점이 사는 것 = 광석 전부(ItemDatabase.Ores) — Shop.SellEverything 이 도는 목록과 같은 것이다.</summary>
+        static readonly ItemType[] SellableItems = ItemDatabase.Ores;
 
         Shop shop;
         Inventory inventory;
