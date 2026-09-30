@@ -60,6 +60,14 @@ namespace ProjectMine.UI
             return system;
         }
 
+        /// <summary>
+        /// 캔버스 기준 해상도. **패널은 이 좌표계 안에서 그려지므로, 16:9 화면에서는 세로 1080 을 넘는 패널이 위·아래로
+        /// 잘려 나간다.** 패널 크기 상수를 바꿀 때 테스트가 이 값과 비교한다(2e-1 이 상점 패널을 1150 으로 키웠다가
+        /// 1080 을 넘겼는데 그걸 잡는 테스트가 없었다 — 2e-2 에서 발견해 고치고 검사를 붙였다).
+        /// </summary>
+        public const float ReferenceWidth = 1920f;
+        public const float ReferenceHeight = 1080f;
+
         public static Canvas CreateCanvas(GameObject host, int sortingOrder = 0)
         {
             EnsureEventSystem();
@@ -73,7 +81,7 @@ namespace ProjectMine.UI
             var scaler = host.GetComponent<CanvasScaler>();
             if (scaler == null) scaler = host.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            scaler.referenceResolution = new Vector2(ReferenceWidth, ReferenceHeight);
             scaler.matchWidthOrHeight = 0.5f;
 
             if (host.GetComponent<GraphicRaycaster>() == null) host.AddComponent<GraphicRaycaster>();

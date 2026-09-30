@@ -151,6 +151,7 @@ namespace ProjectMine.EditorTools
                 CaptureVendorAndPrecision(cam, outputDir, root);
                 CaptureFurnaceCasterCombiner(cam, outputDir, root);
                 CaptureDeepStrataAndDrill(cam, outputDir, root);
+                CaptureStorageTiers(cam, outputDir, root);
             }
             finally
             {
@@ -939,6 +940,68 @@ namespace ProjectMine.EditorTools
         }
 
         /// <summary>
+        /// 2e-2(18장) 검증 — 상자 / 금고 / 컨테이너가 눈으로 갈리는지, 셋 다 한 칸(1m)만 차지하는지.
+        /// 벨트 판이 칸을 꽉 채우므로(1.0 x 1.0) 저장고를 벨트 옆에 세워 두면 칸 크기가 눈금 노릇을 한다.
+        /// </summary>
+        static void CaptureStorageTiers(Camera cam, string outputDir, GameObject previousRoot)
+        {
+            previousRoot.SetActive(false);
+
+            var root = new GameObject("StorageTiersDemoWorld");
+            try
+            {
+                var world = root.AddComponent<VoxelWorld>();
+                world.logStatsOnGenerate = false;
+                world.Generate();
+
+                var surfaceGo = new GameObject("SurfaceWorld");
+                surfaceGo.transform.SetParent(root.transform, false);
+                var surface = surfaceGo.AddComponent<SurfaceWorld>();
+                surface.Build(world);
+
+                var yardGo = new GameObject("MachineYard");
+                yardGo.transform.SetParent(root.transform, false);
+                var yard = yardGo.AddComponent<MachineYard>();
+                yard.world = world;
+                yard.boxMaterial = surface.CreateUnlitMaterial(StorageSpec.BodyColor(StorageTier.Box));
+                yard.vaultMaterial = surface.CreateUnlitMaterial(StorageSpec.BodyColor(StorageTier.Vault));
+                yard.containerMaterial = surface.CreateUnlitMaterial(StorageSpec.BodyColor(StorageTier.Container));
+                yard.storageAccentMaterial = surface.CreateUnlitMaterial(StorageSpec.AccentColor);
+                yard.BindConveyors(surface);
+
+                // 한 칸씩 띄워 나란히. 뒤(z+1)에 벨트 한 줄을 깔아 칸 크기 눈금으로 쓴다.
+                const int z = 50;
+                var boxCell = new Vector3Int(58, 0, z);
+                var vaultCell = new Vector3Int(60, 0, z);
+                var containerCell = new Vector3Int(62, 0, z);
+                var box = yard.InstallBox(boxCell, 0f, -1, StorageTier.Box);
+                var vault = yard.InstallBox(vaultCell, 0f, -1, StorageTier.Vault);
+                var container = yard.InstallBox(containerCell, 0f, -1, StorageTier.Container);
+                for (int x = 57; x <= 63; x++)
+                    yard.Conveyors.Place(new Vector3Int(x, 0, z + 1), ConveyorKind.Straight, Facing.East, true);
+
+                Debug.Log($"[검증] 저장고 3티어 — 상자 {(box != null ? $"{box.Inventory.SlotCount}칸" : "실패")} / " +
+                          $"금고 {(vault != null ? $"{vault.Inventory.SlotCount}칸" : "실패")} / " +
+                          $"컨테이너 {(container != null ? $"{container.Inventory.SlotCount}칸" : "실패")}");
+
+                yard.ConveyorRenderer.Render(yard.Conveyors);
+                Shoot(cam, outputDir, "61_storage_tiers.png",
+                      new Vector3(60.5f, 2.6f, z - 4.5f), new Vector3(60.5f, 0.4f, z + 0.5f),
+                      "저장고 3티어 — 왼쪽부터 상자(갈색 20칸) / 금고(강철색 60칸, 띠+손잡이) / 컨테이너(붉은색 100칸, 위아래 띠+문). 뒤의 벨트 판이 한 칸(1m)");
+
+                yard.ConveyorRenderer.Render(yard.Conveyors);
+                Shoot(cam, outputDir, "62_storage_tiers_side.png",
+                      new Vector3(55.5f, 1.3f, z - 2.2f), new Vector3(61.0f, 0.5f, z + 0.5f),
+                      "눈높이에서 비스듬히 — 셋 다 자기 칸 안에 든다(컨테이너도 옆 칸을 안 넘는다). 크기·색·띠가 다 다르다");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                previousRoot.SetActive(true);
+            }
+        }
+
+        /// <summary>
         /// F9 치트가 놓는 테스트 광맥이 지표면에 실제로 드러나는지.
         ///
         /// 앞 단계에서 단면을 파낸 월드에 놓으면 구덩이 위에 뜨므로 깨끗한 월드를 따로 만든다.
@@ -1178,6 +1241,31 @@ namespace ProjectMine.EditorTools
                   "추출기 인벤 — 산출 광종 1행만. 헤더에 시간당 산출과 가득 차기까지 남은 시간");
 
             machineUi.Close();
+
+            // 2e-2 컨테이너 100칸 가득 — 보관함 UI 는 칸이 아니라 광석 종류(행)를 그리므로 상자(20칸)와 같은 크기다.
+            var containerInventory = new Inventory(StorageSpec.ContainerSlots);
+            containerInventory.Add(ItemType.CopperOre, 3000);
+            containerInventory.Add(ItemType.IronOre, 2500);
+            containerInventory.Add(ItemType.GoldOre, 1500);
+            containerInventory.Add(ItemType.GoldDust, 1000);
+            containerInventory.Add(ItemType.DiamondOre, 1000);
+            containerInventory.Add(ItemType.EmeraldOre, 1000);
+
+            var containerUiGo = new GameObject("ContainerUI");
+            containerUiGo.transform.SetParent(parent, false);
+            var containerUi = containerUiGo.AddComponent<StorageView>();
+            containerUi.Bind(inventory, containerInventory, StorageSpec.DisplayName(StorageTier.Container));
+            containerUi.UseCameraSpace(cam);
+            containerUi.Open();
+            Debug.Log($"[검증] 컨테이너 UI — {containerInventory.UsedSlots()}/{containerInventory.SlotCount}칸 {containerInventory.TotalCount():N0}개, " +
+                      $"패널 {containerUi.PanelSize.x:0} x {containerUi.PanelSize.y:0}");
+
+            Shoot(cam, outputDir, "63_container_ui_full.png",
+                  new Vector3(SurfaceWorld.ValleyX - 8f, 1.6f, SurfaceWorld.LaneZ - 6f),
+                  new Vector3(SurfaceWorld.ValleyX, 0.5f, SurfaceWorld.LaneZ),
+                  "컨테이너 100칸 가득(10,000개) — 보관함 UI 는 칸이 아니라 광석 종류를 그려서 상자와 같은 크기. 헤더에 개수와 사용 칸 수");
+
+            containerUi.Close();
 
             // TAB 인벤 패널. 핫바 9칸을 곡괭이 + 상자 + 벨트 6종 + 추출기로 꽉 채우고 본 격자엔 광석·여분.
             // 앞 단계에서 만든 핫바가 살아 있으면 여러 줄이 같은 자리에 겹쳐 그려진다.

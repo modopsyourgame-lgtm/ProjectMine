@@ -7,6 +7,7 @@ namespace ProjectMine.Items
     /// 인벤에 들어가는 모든 것. SPEC 3장 광석 3종 + 6장 사금 + 4장 곡괭이 3종 + 11장 상자·추출기 3종 + 12장 컨베이어 6종
     /// + 14장 레일 2종·레버·하역장 + 4-1 광산수레(레일 전용 설치물 — 인벤 아이템이다) + 15장 판매기·정밀 컨베이어 2종
     /// (2d-1) + 16장 주괴 3종·합금 3종·용광로·주조기·조합기 (2d-2) + 17장 다이아몬드·에메랄드·드릴 (2e-1)
+    /// + 18장 금고·컨테이너 (2e-2, 저장고 3티어 — 상자 20 뒤의 21·22)
     /// — 컨베이어는 8종, 설치물은 3종 늘었다가(2d-2) 그대로다, 곡괭이류는 4종(드릴 포함).
     ///
     /// **값을 바꾸지 마라.** 세이브가 (int) 로 그대로 쓴다. 광석 1~4 는 예전 파일과 같고, 다이아몬드·에메랄드(5·6)는
@@ -29,6 +30,8 @@ namespace ProjectMine.Items
         Drill = 13,     // 2e-1. 곡괭이 다음 채굴 도구 — 더 빠르고, 바닥 암반을 뚫는 유일한 도구
 
         StorageBox = 20,
+        Vault = 21,       // 금고 60칸 (2e-2)
+        Container = 22,   // 컨테이너 100칸 (2e-2)
 
         ExtractorPortable = 30,
         ExtractorFixed = 31,
@@ -74,7 +77,7 @@ namespace ProjectMine.Items
             ItemType.CopperOre, ItemType.IronOre, ItemType.GoldOre, ItemType.GoldDust,
             ItemType.DiamondOre, ItemType.EmeraldOre,
             ItemType.WoodPickaxe, ItemType.IronPickaxe, ItemType.SteelPickaxe, ItemType.Drill,
-            ItemType.StorageBox,
+            ItemType.StorageBox, ItemType.Vault, ItemType.Container,
             ItemType.ExtractorPortable, ItemType.ExtractorFixed, ItemType.ExtractorLarge,
             ItemType.ConveyorStraight, ItemType.ConveyorTurnLeft, ItemType.ConveyorTurnRight,
             ItemType.ConveyorVertical, ItemType.ConveyorMerge, ItemType.ConveyorSplit,
@@ -134,8 +137,12 @@ namespace ProjectMine.Items
         public static bool IsSmelter(ItemType type) =>
             type == ItemType.Furnace || type == ItemType.Caster || type == ItemType.Combiner;
 
+        /// <summary>저장고 3티어(상자·금고·컨테이너). 2e-2.</summary>
+        public static bool IsStorage(ItemType type) =>
+            type == ItemType.StorageBox || type == ItemType.Vault || type == ItemType.Container;
+
         public static bool IsPlaceable(ItemType type) =>
-            type == ItemType.StorageBox || IsExtractor(type) || IsConveyor(type) || IsRail(type)
+            IsStorage(type) || IsExtractor(type) || IsConveyor(type) || IsRail(type)
             || type == ItemType.Lever || IsDock(type) || type == ItemType.Minecart || type == ItemType.Vendor
             || IsSmelter(type);
 
@@ -182,7 +189,7 @@ namespace ProjectMine.Items
         {
             switch (p.Kind)
             {
-                case PlaceableKind.StorageBox: return ItemType.StorageBox;
+                case PlaceableKind.StorageBox: return ItemOf((StorageTier)p.Variant);
                 case PlaceableKind.Vendor: return ItemType.Vendor;
                 case PlaceableKind.Minecart: return ItemType.Minecart;
                 case PlaceableKind.Furnace: return ItemType.Furnace;
@@ -210,6 +217,17 @@ namespace ProjectMine.Items
             }
         }
 
+        public static ItemType ItemOf(StorageTier tier)
+        {
+            switch (tier)
+            {
+                case StorageTier.Vault: return ItemType.Vault;
+                case StorageTier.Container: return ItemType.Container;
+                case StorageTier.Box: return ItemType.StorageBox;
+                default: return ItemType.None;   // 범위 밖 값 — 상자로 뭉개지 않고 아무것도 아님으로 돌려 호출부가 거부하게 한다
+            }
+        }
+
         public static ItemType ItemOf(ExtractorTier tier) => ItemOf(new Placeable(PlaceableKind.Extractor, (int)tier));
         public static ItemType ItemOf(ConveyorKind kind) => ItemOf(new Placeable(PlaceableKind.Conveyor, (int)kind));
         public static ItemType ItemOf(RailKind kind) => ItemOf(new Placeable(PlaceableKind.Rail, (int)kind));
@@ -218,7 +236,9 @@ namespace ProjectMine.Items
         /// <summary>설치물 아이템이 놓는 것. 설치물이 아니면 false.</summary>
         public static bool TryGetPlaceable(ItemType type, out Placeable placeable)
         {
-            if (type == ItemType.StorageBox) { placeable = new Placeable(PlaceableKind.StorageBox); return true; }
+            if (type == ItemType.StorageBox) { placeable = new Placeable(PlaceableKind.StorageBox, (int)StorageTier.Box); return true; }
+            if (type == ItemType.Vault) { placeable = new Placeable(PlaceableKind.StorageBox, (int)StorageTier.Vault); return true; }
+            if (type == ItemType.Container) { placeable = new Placeable(PlaceableKind.StorageBox, (int)StorageTier.Container); return true; }
             if (type == ItemType.Vendor) { placeable = new Placeable(PlaceableKind.Vendor); return true; }
             if (type == ItemType.Minecart) { placeable = new Placeable(PlaceableKind.Minecart); return true; }
             if (type == ItemType.Furnace) { placeable = new Placeable(PlaceableKind.Furnace); return true; }
@@ -264,6 +284,8 @@ namespace ProjectMine.Items
                 case ItemType.SteelPickaxe: return "강철";
                 case ItemType.Drill: return "드릴";
                 case ItemType.StorageBox: return "상자";
+                case ItemType.Vault: return "금고";
+                case ItemType.Container: return "컨테";
                 case ItemType.Minecart: return "수레";
                 case ItemType.ExtractorPortable: return "휴대";
                 case ItemType.ExtractorFixed: return "고정";
@@ -310,6 +332,8 @@ namespace ProjectMine.Items
                 case ItemType.SteelPickaxe: return "강철 곡괭이";
                 case ItemType.Drill: return "드릴";
                 case ItemType.StorageBox: return "상자";
+                case ItemType.Vault: return "금고";
+                case ItemType.Container: return "컨테이너";
                 case ItemType.Minecart: return "광산수레";
                 case ItemType.ExtractorPortable: return "휴대용 추출기";
                 case ItemType.ExtractorFixed: return "고정형 추출기";

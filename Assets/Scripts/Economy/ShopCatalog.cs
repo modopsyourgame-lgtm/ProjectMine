@@ -29,7 +29,7 @@ namespace ProjectMine.Economy
     {
         public readonly ShopGoodKind Kind;
 
-        /// <summary>PickaxeTier 나 ExtractorTier 의 값. 수레·상자는 0.</summary>
+        /// <summary>PickaxeTier / ExtractorTier / StorageTier 의 값. 변종이 없는 것(수레 등)은 0.</summary>
         public readonly int Variant;
 
         public ShopGood(ShopGoodKind kind, int variant = 0)
@@ -43,6 +43,7 @@ namespace ProjectMine.Economy
         {
             ShopGoodKind.Pickaxe => $"Pickaxe_{(PickaxeTier)Variant}",
             ShopGoodKind.Extractor => $"Extractor_{(ExtractorTier)Variant}",
+            ShopGoodKind.StorageBox => $"StorageBox_{(StorageTier)Variant}",
             ShopGoodKind.Conveyor => $"Conveyor_{(ConveyorKind)Variant}",
             ShopGoodKind.Rail => $"Rail_{(RailKind)Variant}",
             ShopGoodKind.Dock => $"Dock_{(DockMode)Variant}",
@@ -54,7 +55,7 @@ namespace ProjectMine.Economy
             ShopGoodKind.Pickaxe => PriceTable.DisplayName((PickaxeTier)Variant),
             ShopGoodKind.Extractor => ExtractorSpec.DisplayName((ExtractorTier)Variant),
             ShopGoodKind.Minecart => "광산수레",
-            ShopGoodKind.StorageBox => "상자",
+            ShopGoodKind.StorageBox => StorageSpec.DisplayName((StorageTier)Variant),
             ShopGoodKind.Conveyor => ConveyorSpec.DisplayName((ConveyorKind)Variant),
             ShopGoodKind.Rail => (RailKind)Variant == RailKind.Ramp ? "경사 레일" : "레일",
             ShopGoodKind.Lever => "레버",
@@ -71,7 +72,7 @@ namespace ProjectMine.Economy
             ShopGoodKind.Pickaxe => PriceTable.PickaxePrice((PickaxeTier)Variant),
             ShopGoodKind.Extractor => PriceTable.ExtractorPrice((ExtractorTier)Variant),
             ShopGoodKind.Minecart => PriceTable.MinecartPrice,
-            ShopGoodKind.StorageBox => PriceTable.StorageBoxPrice,
+            ShopGoodKind.StorageBox => PriceTable.StoragePrice((StorageTier)Variant),
             ShopGoodKind.Conveyor => PriceTable.ConveyorPrice((ConveyorKind)Variant),
             ShopGoodKind.Rail => PriceTable.RailPrice((RailKind)Variant),
             ShopGoodKind.Lever => PriceTable.LeverPrice,
@@ -116,7 +117,7 @@ namespace ProjectMine.Economy
             ShopGoodKind.Pickaxe => "곡괭이",
             ShopGoodKind.Minecart => "광산수레",
             ShopGoodKind.Extractor => "추출기",
-            ShopGoodKind.StorageBox => "상자",
+            ShopGoodKind.StorageBox => "저장고",   // 상자·금고·컨테이너 (2e-2 전에는 "상자" 구획이었다)
             ShopGoodKind.Conveyor => "컨베이어",
             ShopGoodKind.Rail => "레일",
             ShopGoodKind.Lever => "레일",
@@ -124,7 +125,7 @@ namespace ProjectMine.Economy
             // 판매기만을 위한 구획을 새로 열면 제목 한 줄만큼 패널이 더 길어진다 — 레버·하역장이
             // "레일" 구획에 얹혀가는 것과 같은 이유로 상자 구획에 함께 둔다(둘 다 "벨트 끝에 놓는
             // 고정 설치물"이라 어색하지 않다). ShopView 패널 높이를 아껴야 했다(2d-1).
-            ShopGoodKind.Vendor => "상자",
+            ShopGoodKind.Vendor => "저장고",
             // 용광로·주조기·조합기도 같은 이유로 새 구획을 열지 않는다 — "추출기" 구획에 얹는다
             // (둘 다 "자원을 자동으로 만들어 내는 생산 설치물"이라 어색하지 않다). 새 구획을 열면
             // 제목+3행(약 128px)이 늘어 1080 캔버스 천장을 넘겼다 — 기존 구획에 얹으면 행 3개(90px)만 는다(2d-2).
@@ -165,7 +166,9 @@ namespace ProjectMine.Economy
             new ShopGood(ShopGoodKind.Caster),
             new ShopGood(ShopGoodKind.Combiner),
 
-            new ShopGood(ShopGoodKind.StorageBox),
+            new ShopGood(ShopGoodKind.StorageBox, (int)StorageTier.Box),
+            new ShopGood(ShopGoodKind.StorageBox, (int)StorageTier.Vault),
+            new ShopGood(ShopGoodKind.StorageBox, (int)StorageTier.Container),
 
             new ShopGood(ShopGoodKind.Conveyor, (int)ConveyorKind.Straight),
             new ShopGood(ShopGoodKind.Conveyor, (int)ConveyorKind.TurnLeft),
@@ -194,7 +197,7 @@ namespace ProjectMine.Economy
             ShopGoodKind.StorageBox,
             ShopGoodKind.Conveyor,
             ShopGoodKind.Rail,   // 레버·하역장도 이 구획에 함께 (SectionTitle 이 같다)
-            // 판매기는 여기 없다 — StorageBox 와 SectionTitle 이 같아 "상자" 구획에 이미 함께 그려진다.
+            // 판매기는 여기 없다 — StorageBox 와 SectionTitle 이 같아 "저장고" 구획에 이미 함께 그려진다.
         };
 
         /// <summary>구획에 속한 상품. 구획은 SectionTitle 이 같은 것끼리 — 레일 구획엔 레버·하역장도 든다.</summary>

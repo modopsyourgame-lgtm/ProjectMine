@@ -240,6 +240,9 @@ namespace ProjectMine.Save
         public int cellX, cellY, cellZ;
         public float yaw;
 
+        /// <summary>2e-2 (버전 12). StorageTier — 0 상자(20칸) / 1 금고(60칸) / 2 컨테이너(100칸). 칸 수가 티어를 따라간다.</summary>
+        public int tier;
+
         public int[] slotTypes = Array.Empty<int>();
         public int[] slotCounts = Array.Empty<int>();
     }
@@ -290,6 +293,9 @@ namespace ProjectMine.Save
         /// <summary>
         /// 형식이 바뀔 때마다 올린다. 저장 대상이 추가되면 반드시 함께 올려야 한다.
         ///
+        /// 12 — 2e-2. 저장고 상위 티어(금고 60칸·컨테이너 100칸) 추가. BoxSave 에 tier 필드가 늘었다 —
+        ///     칸 배열(slotTypes/slotCounts)의 길이가 티어의 칸 수와 같다. 옛 파일은 이 필드가 없어 상자로
+        ///     읽히지만(우연히 맞는다), 형식이 바뀌었으니 버전을 올려 거부한다.
         /// 11 — 2e-1. 광산 깊이 40 → 64 확장(WorldSettings.Depth). 세이브 파일의 필드 구조 자체는
         ///     안 늘었다(드릴·다이아몬드·에메랄드는 전부 기존 InventorySave/PickaxeSave.equipped 로 그냥
         ///     들어가는 ItemType/PickaxeTier 값일 뿐이다) — 그래도 버전을 올린다. 옛 파일의 복셀 델타는
@@ -315,7 +321,7 @@ namespace ProjectMine.Save
         /// 2 — 광산수레(위치 + 인벤 20칸 + 보유 여부) 추가.
         /// 1 — 첫 형식. 플레이어 / 경제 / 인벤 / 곡괭이 / 복셀 델타.
         /// </summary>
-        public const int CurrentVersion = 11;
+        public const int CurrentVersion = 12;
 
         /// <summary>슬롯은 하나면 충분하다 (SPEC 10장).</summary>
         public const string FileName = "save01.json";

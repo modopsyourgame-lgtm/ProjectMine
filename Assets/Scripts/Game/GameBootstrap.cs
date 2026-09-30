@@ -216,10 +216,15 @@ namespace ProjectMine.Game
             if (surface != null)
             {
                 Yard.extractorMaterial = surface.CreateUnlitMaterial(new Color(0.22f, 0.55f, 0.62f));
-                Yard.boxMaterial = surface.CreateUnlitMaterial(new Color(0.52f, 0.40f, 0.24f));
+                Yard.boxMaterial = surface.CreateUnlitMaterial(StorageSpec.BodyColor(StorageTier.Box));
                 Yard.leverMaterial = surface.CreateUnlitMaterial(new Color(0.70f, 0.20f, 0.18f));   // 빨간 레버
                 Yard.dockMaterial = surface.CreateUnlitMaterial(new Color(0.30f, 0.34f, 0.40f));    // 회색 하역장
                 Yard.vendorMaterial = surface.CreateUnlitMaterial(new Color(0.20f, 0.46f, 0.28f));  // 초록 판매기
+
+                // 2e-2 저장고 상위 티어 — 상자(갈색)와 색·크기·띠 셋이 다 다르다(값은 StorageSpec 한 곳에 있다).
+                Yard.vaultMaterial = surface.CreateUnlitMaterial(StorageSpec.BodyColor(StorageTier.Vault));
+                Yard.containerMaterial = surface.CreateUnlitMaterial(StorageSpec.BodyColor(StorageTier.Container));
+                Yard.storageAccentMaterial = surface.CreateUnlitMaterial(StorageSpec.AccentColor);
 
                 // 2d-2 용광로/주조기/조합기 몸통 — 중립 회갈색 셋, 서로 살짝만 다르게(형태로 이미 구분된다).
                 Yard.furnaceMaterial = surface.CreateUnlitMaterial(new Color(0.34f, 0.30f, 0.28f));

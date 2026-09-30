@@ -299,7 +299,7 @@ namespace ProjectMine.Player
 
             var nearest = yard.NearestPlaceable(transform.position, placeableRange);
             if (nearest is Extractor) return "[E] 추출기";
-            if (nearest is StorageBox) return "[E] 상자";
+            if (nearest is StorageBox nearBox) return $"[E] {nearBox.DisplayName}";
             if (nearest is Lever) return "[E] 레버";
             if (nearest is Dock nearDock) return $"[E] {DockDisplayName(nearDock)}";
             if (nearest is Vendor) return "[E] 판매기";
@@ -708,7 +708,7 @@ namespace ProjectMine.Player
                     ghost.ShowCombiner(plan.Cell, plan.Allowed, reason);
                     break;
                 default:
-                    ghost.ShowBox(plan.Cell, plan.Allowed, reason);
+                    ghost.ShowBox(plan.Cell, plan.Allowed, reason, tier: (StorageTier)plan.Pick.Variant);
                     break;
             }
         }
@@ -925,7 +925,7 @@ namespace ProjectMine.Player
                                status: () => $"{ExtractorSpec.RateText(extractor.Tier)}   " +
                                              $"{ExtractorSpec.FillText(extractor.Tier, extractor.Inventory.TotalCount())}");
             else if (nearest is StorageBox box)
-                SetMachineOpen(true, box.Inventory, "상자");
+                SetMachineOpen(true, box.Inventory, box.DisplayName);
             else if (nearest is Lever nearLever)
                 SetLeverOpen(nearLever);
             else if (nearest is Dock nearDock)
@@ -1074,8 +1074,8 @@ namespace ProjectMine.Player
                     yard.InstallCombiner(plan.Cell, heldSlot);
                     break;
 
-                default:
-                    yard.InstallBox(plan.Cell, transform.eulerAngles.y, heldSlot);
+                default:   // 저장고 (상자·금고·컨테이너 — 변종이 티어)
+                    yard.InstallBox(plan.Cell, transform.eulerAngles.y, heldSlot, (StorageTier)plan.Pick.Variant);
                     break;
             }
         }
@@ -1441,7 +1441,7 @@ namespace ProjectMine.Player
             if (nearest is Extractor extractor)
             { target = new RemovalTarget(RemovalKind.Extractor, Extractor.CellOf(extractor.VeinOrigin), extractor, ExtractorSpec.DisplayName(extractor.Tier)); return true; }
             if (nearest is StorageBox box)
-            { target = new RemovalTarget(RemovalKind.Box, box.Cell, box, "상자"); return true; }
+            { target = new RemovalTarget(RemovalKind.Box, box.Cell, box, box.DisplayName); return true; }
             if (nearest is Lever lever)
             { target = new RemovalTarget(RemovalKind.Lever, lever.Cell, lever, "레버"); return true; }
             if (nearest is Dock dock)
@@ -1694,7 +1694,8 @@ namespace ProjectMine.Player
                         ghost.ShowExtractor(extractor.VeinOrigin, extractor.Tier, false, target.DisplayName, shake);
                     return;
                 case RemovalKind.Box:
-                    ghost.ShowBox(target.Cell, false, target.DisplayName, shake);
+                    ghost.ShowBox(target.Cell, false, target.DisplayName, shake,
+                                  target.Object is StorageBox removing ? removing.Tier : StorageTier.Box);
                     return;
                 case RemovalKind.Lever:
                     ghost.ShowLever(target.Cell, false, target.DisplayName, shake);

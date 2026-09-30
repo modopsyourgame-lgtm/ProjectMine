@@ -84,6 +84,32 @@ namespace ProjectMine.Economy
         public const int StorageBoxPrice = 200;
 
         /// <summary>
+        /// 2e-2 저장고 상위 티어(임시값 — 밸런스는 2e 가 끝난 뒤 한 번에 잡는다). 칸당 가격이 티어마다
+        /// 10 → 15 → 20 으로 오르는 한 줄짜리 규칙이다: 상자 200 (20칸 x 10) / 금고 900 (60칸 x 15) /
+        /// 컨테이너 2,000 (100칸 x 20).
+        ///
+        /// 왜 칸당 가격이 오르는가. 상자를 여러 개 놓으면 되는데(금고 = 상자 3개, 컨테이너 = 상자 5개 분량)
+        /// 그래도 굳이 큰 것을 사는 이유는 **한 칸에 모으는 편의**다 — 상자 다섯 개는 컨베이어·하역장을 다섯 군데
+        /// 이어야 하지만 컨테이너 하나는 한 곳이면 된다. 그 편의가 값이어야 하므로 같은 용량의 상자 값
+        /// (금고 600 / 컨테이너 1,000)보다 확실히 비싸되(1.5배 / 2배), 칸이 클수록 편의도 커지니 배율이 오른다.
+        /// 진행 순서로 봐도 맞는 자리다 — 금고 900 은 철 곡괭이(800) 바로 위·고정형 추출기(1,500) 아래,
+        /// 컨테이너 2,000 은 고정형 추출기(1,500) 위·강철 곡괭이(4,000) 아래에서 후반 자동화 라인의 종착지로 산다.
+        /// </summary>
+        public const int VaultPrice = 900;
+        public const int ContainerPrice = 2000;
+
+        public static int StoragePrice(StorageTier tier)
+        {
+            switch (tier)
+            {
+                case StorageTier.Vault: return VaultPrice;
+                case StorageTier.Container: return ContainerPrice;
+                case StorageTier.Box: return StorageBoxPrice;
+                default: return 0;
+            }
+        }
+
+        /// <summary>
         /// 2a 추출기 가격. 티어가 오를수록 산출이 2~2.5배씩 오르고 가격은 5배씩 오른다.
         /// 뒤 티어일수록 본전 뽑는 시간이 길어져야 "그래도 살까" 가 고민이 된다.
         ///

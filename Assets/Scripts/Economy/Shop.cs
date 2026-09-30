@@ -170,7 +170,7 @@ namespace ProjectMine.Economy
             {
                 case ShopGoodKind.Pickaxe: return ItemDatabase.ItemOf((PickaxeTier)good.Variant);
                 case ShopGoodKind.Extractor: return ItemDatabase.ItemOf((ExtractorTier)good.Variant);
-                case ShopGoodKind.StorageBox: return ItemType.StorageBox;
+                case ShopGoodKind.StorageBox: return ItemDatabase.ItemOf((StorageTier)good.Variant);
                 case ShopGoodKind.Conveyor: return ItemDatabase.ItemOf((ConveyorKind)good.Variant);
                 case ShopGoodKind.Rail: return ItemDatabase.ItemOf((RailKind)good.Variant);
                 case ShopGoodKind.Lever: return ItemType.Lever;

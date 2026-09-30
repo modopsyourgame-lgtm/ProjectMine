@@ -6,11 +6,11 @@ namespace ProjectMine.World
     /// 플레이어가 바닥에 놓을 수 있는 것의 **종류**.
     ///
     /// 종류(Kind)와 변종(Variant)을 갈라 둔 이유:
-    /// 상자는 지금 1종류뿐이라 "무엇을 놓을지" 를 고를 일이 없다. 하지만 금고·컨테이너가
-    /// 추가되는 순간 상자도 추출기와 똑같이 **가진 것 중 하나를 못 고르는** 상황이 된다.
+    /// 상자는 한때 1종류뿐이라 "무엇을 놓을지" 를 고를 일이 없었다. 금고·컨테이너가 추가되면(2e-2)
+    /// 상자도 추출기와 똑같이 **가진 것 중 하나를 고르는** 상황이 되므로 처음부터 갈라 뒀다 —
     /// 그때 가서 상자 전용 선택 코드를 또 짜면 추출기 쪽과 규칙이 어긋난다
     /// (실제로 상점이 그 길을 갔다가 ShopCatalog 로 한 곳에 모았다).
-    /// 미리 갈라 두면 그때는 아래 All 에 줄 하나만 추가하면 끝난다.
+    /// 그래서 2e-2 는 아래 All 에 줄 둘(금고·컨테이너 = StorageBox 의 변종 1·2)만 추가하면 됐다.
     /// </summary>
     public enum PlaceableKind
     {
@@ -37,7 +37,7 @@ namespace ProjectMine.World
     {
         public readonly PlaceableKind Kind;
 
-        /// <summary>ExtractorTier 의 값. 상자는 변종이 하나뿐이라 0.</summary>
+        /// <summary>ExtractorTier / StorageTier 의 값. 변종이 없는 종류는 0.</summary>
         public readonly int Variant;
 
         public Placeable(PlaceableKind kind, int variant = 0)
@@ -50,6 +50,7 @@ namespace ProjectMine.World
         public string Id => Kind switch
         {
             PlaceableKind.Extractor => $"Extractor_{(ExtractorTier)Variant}",
+            PlaceableKind.StorageBox => $"StorageBox_{(StorageTier)Variant}",
             PlaceableKind.Conveyor => $"Conveyor_{(ConveyorKind)Variant}",
             PlaceableKind.Rail => $"Rail_{(RailKind)Variant}",
             PlaceableKind.Dock => $"Dock_{(DockMode)Variant}",
@@ -60,7 +61,7 @@ namespace ProjectMine.World
         public string DisplayName => Kind switch
         {
             PlaceableKind.Extractor => ExtractorSpec.DisplayName((ExtractorTier)Variant),
-            PlaceableKind.StorageBox => "상자",
+            PlaceableKind.StorageBox => StorageSpec.DisplayName((StorageTier)Variant),
             PlaceableKind.Conveyor => ConveyorSpec.DisplayName((ConveyorKind)Variant),
             PlaceableKind.Rail => (RailKind)Variant == RailKind.Ramp ? "경사 레일" : "레일",
             PlaceableKind.Lever => "레버",
@@ -120,7 +121,9 @@ namespace ProjectMine.World
             new Placeable(PlaceableKind.Extractor, (int)ExtractorTier.Fixed),
             new Placeable(PlaceableKind.Extractor, (int)ExtractorTier.Large),
 
-            new Placeable(PlaceableKind.StorageBox),
+            new Placeable(PlaceableKind.StorageBox, (int)StorageTier.Box),
+            new Placeable(PlaceableKind.StorageBox, (int)StorageTier.Vault),
+            new Placeable(PlaceableKind.StorageBox, (int)StorageTier.Container),
 
             new Placeable(PlaceableKind.Conveyor, (int)ConveyorKind.Straight),
             new Placeable(PlaceableKind.Conveyor, (int)ConveyorKind.TurnLeft),

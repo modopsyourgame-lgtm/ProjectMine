@@ -189,7 +189,9 @@ namespace ProjectMine.World
             Draw(cube, allowed ? okPlate : blockedPlate, foot + new Vector3(0f, Minecart.BodyOffsetY, 0f) + shake, Quaternion.identity, Minecart.BodySize);
         }
 
-        public void ShowBox(Vector3Int cell, bool allowed, string reason, Vector3 shake = default)
+        /// <summary>저장고 미리보기. 티어마다 실물 몸통 크기(StorageSpec.BodySize) 그대로다 — 상자·금고·컨테이너가 고스트에서도 갈린다.</summary>
+        public void ShowBox(Vector3Int cell, bool allowed, string reason, Vector3 shake = default,
+                            StorageTier tier = StorageTier.Box)
         {
             Visible = true;
             Cell = cell;
@@ -198,9 +200,10 @@ namespace ProjectMine.World
 
             if (!Begin()) return;
 
+            Vector3 size = StorageSpec.BodySize(tier);
             Draw(cube, allowed ? okPlate : blockedPlate,
-                 ConveyorShape.FloorCenter(cell) + new Vector3(0f, 0.3f, 0f) + shake,
-                 Quaternion.identity, new Vector3(0.8f, 0.6f, 0.8f));
+                 ConveyorShape.FloorCenter(cell) + new Vector3(0f, size.y * 0.5f, 0f) + shake,
+                 Quaternion.identity, size);
         }
 
         /// <summary>판매기 미리보기. 실물 몸통(Vendor.BodySize) 그대로.</summary>

@@ -199,6 +199,7 @@ namespace ProjectMine.Save
                 {
                     cellX = b.Cell.x, cellY = b.Cell.y, cellZ = b.Cell.z,
                     yaw = b.transform.eulerAngles.y,
+                    tier = (int)b.Tier,
                     slotTypes = types, slotCounts = counts,
                 });
             }
@@ -343,7 +344,13 @@ namespace ProjectMine.Save
             {
                 foreach (var b in file.machines.boxes)
                 {
-                    var box = yard.RestoreBox(new Vector3Int(b.cellX, b.cellY, b.cellZ), b.yaw);
+                    // 깨진 파일의 범위 밖 티어는 건너뛴다 — 상자로 뭉개 놓으면 칸 수가 모자라 안의 것이 잘려 사라진다.
+                    if (!StorageSpec.IsValid(b.tier))
+                    {
+                        Debug.LogWarning($"[세이브] 알 수 없는 저장고 티어 {b.tier} @ ({b.cellX},{b.cellY},{b.cellZ}) — 건너뛴다");
+                        continue;
+                    }
+                    var box = yard.RestoreBox(new Vector3Int(b.cellX, b.cellY, b.cellZ), b.yaw, (StorageTier)b.tier);
                     if (box != null) box.Inventory.Restore(b.slotTypes, b.slotCounts);
                 }
             }

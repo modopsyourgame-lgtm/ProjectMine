@@ -22,7 +22,10 @@ namespace ProjectMine.UI
         const int RowFont = 20;
         // 2d-1 에서 34 -> 30 으로 줄였다 — 정밀좌·정밀우 2행 + 판매기 1행이 늘면서 패널이 화면
         // 해상도(1080, ShopView.PanelHeight 위 주석 참고)를 넘기 시작해 행 자체를 줄여야 했다.
-        const float RowHeight = 30f;
+        // 2e-2 에서 30 -> 28: 금고·컨테이너 2행이 더 늘어 다시 1080 을 넘겼다(구간 제목 32→28, 구간 간격 6→4 도 같이).
+        const float RowHeight = 28f;
+        const float SectionTitleHeight = 28f;
+        const float SectionGap = 4f;
         const float ColumnWidth = 560f;
         const float RightColumnX = 600f;
 
@@ -58,11 +61,13 @@ namespace ProjectMine.UI
         // 간격(10→6)을 줄여 내용 자체를 줄였다 — 패널을 계속 키우면 언젠가 1080 천장에 막힌다.
         // 2d-2 에서 용광로·주조기·조합기 3행이 늘었다. 새 구획을 열지 않고 "추출기" 구획에 얹었는데도
         // (ShopCatalog.SectionTitle 주석 참고) 90px 이 늘어 1000 을 다시 넘겼다 — 패널을 1060 으로 올린다.
-        // 2e-1 에서 오른쪽엔 드릴 1행(30px, ContentHeight 가 잡는다), 왼쪽엔 판매 목록에 다이아몬드·에메랄드
-        // 2행(60px, ContentHeight 는 왼쪽 칸을 안 본다 — 아래 SellableItems 늘어날 때마다 사람이 직접 챙겨야
-        // 하는 값이다)이 늘어 90px 을 더 올린다.
-        // 실측치는 ConveyorPlacementTests 의 패널 높이 테스트(오른쪽 칸만)와, 왼쪽 칸은 배치모드 스크린샷으로 확인한다.
-        const float PanelHeight = 1150f;
+        // 2e-1 에서 오른쪽엔 드릴 1행, 왼쪽엔 판매 목록에 다이아몬드·에메랄드 2행이 늘어 패널을 1150 으로 올렸는데,
+        // **그게 1080 을 넘어 실제 화면에서는 위·아래가 잘렸다**(테스트가 못 잡았다 — 배치모드 스크린샷은 카메라 공간
+        // 캔버스라 이 스케일러를 안 거친다). 2e-2 가 발견해 고쳤다: 행 28·제목 28·간격 4 로 줄여 금고·컨테이너 2행까지
+        // 담고도 ContentHeight 가 1052 다. 패널은 그보다 조금 큰 1060 — **1080 을 넘지 않는 것은 이제 테스트가 본다**
+        // (ShopCatalogTests, UiFactory.ReferenceHeight 와 비교).
+        // 오른쪽 열이 또 늘면 이 값을 올리지 말고 행·간격을 더 줄이거나 열을 나눠라 — 올리는 쪽은 1080 에서 끝난다.
+        const float PanelHeight = 1060f;
 
         static readonly ItemType[] SellableItems =
         {
@@ -185,7 +190,7 @@ namespace ProjectMine.UI
             headerText = AddLine("Header", TitleFont, ref y, 36f);
             y -= 8f;
 
-            AddLine("SellTitle", TitleFont, ref y, 32f).text = "— 판매 —";
+            AddLine("SellTitle", TitleFont, ref y, SectionTitleHeight).text = "— 판매 —";
             foreach (var item in SellableItems)
             {
                 var label = AddLine($"Sell_{item}", RowFont, ref y, RowHeight, rightInset: PanelWidth - SellOneX + 8f);
@@ -211,7 +216,7 @@ namespace ProjectMine.UI
             float ry = -16f - 36f - 8f;   // 헤더 아래에서 시작
             foreach (var section in ShopCatalog.Sections)
             {
-                AddRightLine($"{section}Title", TitleFont, ref ry, 32f).text =
+                AddRightLine($"{section}Title", TitleFont, ref ry, SectionTitleHeight).text =
                     $"— {new ShopGood(section).SectionTitle} —";
 
                 foreach (var good in ShopCatalog.Of(section))
@@ -240,12 +245,12 @@ namespace ProjectMine.UI
                     PlaceRight((RectTransform)sell.transform, -14f, ry + RowHeight, 130f);
                     goodSellButtons[good.Id] = sell;
                 }
-                ry -= 6f;
+                ry -= SectionGap;
             }
             ContentHeight = -ry + 16f;   // ry 는 음수로 내려간다. 아래 여백을 더해 실제 사용 높이로.
 
             y -= 12f;
-            AddLine("RepayTitle", TitleFont, ref y, 32f).text = "— 대출 상환 (이자 없음) —";
+            AddLine("RepayTitle", TitleFont, ref y, SectionTitleHeight).text = "— 대출 상환 (이자 없음) —";
             repayLabel = AddLine("RepayLabel", RowFont, ref y, RowHeight);
 
             float bx = 24f;
@@ -344,7 +349,7 @@ namespace ProjectMine.UI
                         $"{ExtractorSpec.RateText((ExtractorTier)good.Variant)}  " +
                         $"{ExtractorSpec.ShopFillText((ExtractorTier)good.Variant)}",
                     ShopGoodKind.Minecart => $"{Inventory.MinecartSlotCount}칸 · 레일 위에 설치",
-                    ShopGoodKind.StorageBox => $"{Inventory.MinecartSlotCount}칸",
+                    ShopGoodKind.StorageBox => $"{StorageSpec.SlotCount((StorageTier)good.Variant)}칸",
                     ShopGoodKind.Conveyor => $"초당 {ConveyorSpec.ItemsPerSecond:0.#}개",
                     ShopGoodKind.Rail => (RailKind)good.Variant == RailKind.Ramp ? "한 칸에 1블록 오름" : "수레 자동 주행",
                     ShopGoodKind.Lever => "수레 출발/호출",

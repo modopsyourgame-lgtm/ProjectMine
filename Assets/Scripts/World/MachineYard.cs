@@ -45,6 +45,12 @@ namespace ProjectMine.World
         public Material dockMaterial;
         public Material vendorMaterial;
 
+        [Header("2e-2 금고 / 컨테이너 (없으면 상자 재질로 그린다)")]
+        public Material vaultMaterial;
+        public Material containerMaterial;
+        /// <summary>금고·컨테이너의 띠·손잡이·문 틈새. 어두운 색이라 상자와 몸통 색이 비슷해도 한눈에 갈린다.</summary>
+        public Material storageAccentMaterial;
+
         [Header("2d-2 용광로 / 주조기 / 조합기")]
         public Material furnaceMaterial;
         public Material casterMaterial;
@@ -263,7 +269,7 @@ namespace ProjectMine.World
         /// <summary>이 칸을 차지한 설치물 이름. 없으면 null. 벨트·상자·추출기·레일 설치 판정이 같이 쓴다.</summary>
         public string OccupantOf(Vector3Int cell)
         {
-            if (boxAt.ContainsKey(cell)) return "상자";
+            if (boxAt.TryGetValue(cell, out var box)) return box.DisplayName;   // 상자 / 금고 / 컨테이너
             if (extractorCells.Contains(cell)) return "추출기";
             if (leverAt.ContainsKey(cell)) return "레버";
             if (dockAt.ContainsKey(cell)) return "하역장";
@@ -278,7 +284,7 @@ namespace ProjectMine.World
         /// <summary>레일 설치 판정용 — 레일 자신은 RailNetwork 가 이미 보므로 벨트까지만.</summary>
         string RailOccupantOf(Vector3Int cell)
         {
-            if (boxAt.ContainsKey(cell)) return "상자";
+            if (boxAt.TryGetValue(cell, out var box)) return box.DisplayName;
             if (extractorCells.Contains(cell)) return "추출기";
             if (leverAt.ContainsKey(cell)) return "레버";
             if (dockAt.ContainsKey(cell)) return "하역장";
@@ -435,7 +441,7 @@ namespace ProjectMine.World
         /// </summary>
         public bool CanInstallBox(Vector3Int cell, out string reason)
         {
-            if (boxAt.ContainsKey(cell)) { reason = "이미 상자가 있다"; return false; }
+            if (boxAt.TryGetValue(cell, out var existing)) { reason = $"이미 {Korean.Subject(existing.DisplayName)} 있다"; return false; }
             if (Conveyors == null) { reason = null; return true; }
 
             if (cell.y == 0 && SurfaceWorld.IsGroundPlaneCell(cell) && SurfaceWorld.IsPondCell(cell)) { reason = ConveyorNetwork.PondReason; return false; }
@@ -464,7 +470,7 @@ namespace ProjectMine.World
             // 같은 규칙이다. 자연 광맥은 파기 전엔 이 칸이 늘 흙·돌이라, 예전엔 추출기가 흙 속에 보이지 않게 섰다.
             var cell = Extractor.CellOf(veinOrigin);
             if (Conveyors != null && Conveyors.Has(cell)) { reason = "추출기 자리에 컨베이어가 있다"; return false; }
-            if (boxAt.ContainsKey(cell)) { reason = "추출기 자리에 상자가 있다"; return false; }
+            if (boxAt.TryGetValue(cell, out var boxOnTop)) { reason = "추출기 자리에 " + Korean.Subject(boxOnTop.DisplayName) + " 있다"; return false; }
             if (leverAt.ContainsKey(cell) || dockAt.ContainsKey(cell) || (Rails != null && Rails.Has(cell)))
             { reason = "추출기 자리에 " + Korean.Subject(OccupantOf(cell)) + " 있다"; return false; }   // 2c
             if (world != null && cell.y < 0 && WorldSettings.InBounds(cell.x, cell.y, cell.z))
@@ -477,46 +483,69 @@ namespace ProjectMine.World
             return true;
         }
 
-        /// <summary>상자를 놓는다. 인벤에서 한 개를 뺀다 (InstallExtractor 와 같은 규칙).</summary>
-        public StorageBox InstallBox(Vector3Int cell, float yaw = 0f, int fromSlot = -1)
+        /// <summary>
+        /// 저장고(상자·금고·컨테이너)를 놓는다. 인벤에서 그 티어의 아이템 한 개를 뺀다 (InstallExtractor 와 같은 규칙).
+        /// 티어를 안 주면 상자다 — 2e-2 이전 호출부가 그대로 상자를 놓는다.
+        /// </summary>
+        public StorageBox InstallBox(Vector3Int cell, float yaw = 0f, int fromSlot = -1,
+                                     StorageTier tier = StorageTier.Box)
         {
+            var item = Items.ItemDatabase.ItemOf(tier);
+            if (item == Items.ItemType.None) return null;   // 범위 밖 티어
             if (!CanInstallBox(cell, out _)) return null;
-            if (!Consume(Items.ItemType.StorageBox, fromSlot)) return null;
+            if (!Consume(item, fromSlot)) return null;
 
-            var box = SpawnBox(cell, yaw);
-            Debug.Log($"[상자] 설치 @ 칸 {cell} — 설치된 상자 {boxes.Count}개");
+            var box = SpawnBox(cell, yaw, tier);
+            Debug.Log($"[{box.DisplayName}] 설치 @ 칸 {cell} — 설치된 저장고 {boxes.Count}개");
             return box;
         }
 
-        StorageBox SpawnBox(Vector3Int cell, float yaw)
+        StorageBox SpawnBox(Vector3Int cell, float yaw, StorageTier tier)
         {
-            var go = new GameObject($"StorageBox_{cell.x}_{cell.y}_{cell.z}");
+            var go = new GameObject($"StorageBox_{tier}_{cell.x}_{cell.y}_{cell.z}");
             go.transform.SetParent(transform, false);
 
-            // 몸통은 0.8 x 0.6 x 0.8 이고 localPosition y=+0.3 이라, 칸 바닥에 원점을 두면
-            // 몸통이 칸 안에 정확히 들어간다 (XZ ±0.4 < 0.5).
+            // 몸통(StorageSpec.BodySize)은 티어마다 크기가 다르지만 전부 한 칸(XZ ≤ 0.96, 높이 ≤ 1.0) 안에 들고,
+            // BuildBody 가 localPosition y = 높이/2 로 놓으므로 칸 바닥에 원점을 두면 몸통이 칸 안에 정확히 들어간다.
             go.transform.position = new Vector3(cell.x + 0.5f, cell.y, cell.z + 0.5f);
+
+            // 금고·컨테이너는 몸통이 칸을 거의 꽉 채운다(0.9 / 0.96) — 임의 각도로 놓이면 45° 에서 대각선(1.27~1.36m)이
+            // 칸 밖으로 삐져나가 옆 벨트·설치물과 겹쳐 보인다. "차지하는 칸은 1칸" 이라 90° 단위로 맞춘다.
+            // 상자(0.8)는 예전 그대로 임의 각도다(세이브의 방향 복원이 그 값을 쓴다).
+            if (tier != StorageTier.Box) yaw = Mathf.Round(yaw / 90f) * 90f;
             go.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
 
             var box = go.AddComponent<StorageBox>();
-            box.Bind(cell);
-            box.BuildBody(boxMaterial);
+            box.Bind(cell, tier);
+            switch (tier)
+            {
+                case StorageTier.Vault:
+                    box.BuildBody(vaultMaterial != null ? vaultMaterial : boxMaterial, storageAccentMaterial);
+                    break;
+                case StorageTier.Container:
+                    box.BuildBody(containerMaterial != null ? containerMaterial : boxMaterial, storageAccentMaterial);
+                    break;
+                default:
+                    box.BuildBody(boxMaterial);
+                    break;
+            }
             boxes.Add(box);
             boxAt[cell] = box;
             return box;
         }
 
-        /// <summary>철거. 상자와 안에 든 광석 전부가 인벤으로 돌아온다. 전부 들어갈 자리가 없으면 철거하지 않는다.</summary>
+        /// <summary>철거. 저장고와 안에 든 것 전부가 인벤으로 돌아온다. 전부 들어갈 자리가 없으면 철거하지 않는다.</summary>
         public bool RemoveBox(StorageBox box)
         {
             if (box == null || !boxes.Contains(box)) return false;
-            if (!CanTakeBackWithContents(Items.ItemType.StorageBox, box.Inventory)) return false;
+            var item = Items.ItemDatabase.ItemOf(box.Tier);
+            if (!CanTakeBackWithContents(item, box.Inventory)) return false;
             if (!MoveContentsToPlayer(box.Inventory, out int moved)) return false;
             boxes.Remove(box);
 
             boxAt.Remove(box.Cell);
-            PlayerInventory?.Add(Items.ItemType.StorageBox, 1);
-            Debug.Log($"[상자] 철거" + (moved > 0 ? $" — 안에 있던 {moved}개도 인벤으로" : ""));
+            PlayerInventory?.Add(item, 1);
+            Debug.Log($"[{box.DisplayName}] 철거" + (moved > 0 ? $" — 안에 있던 {moved}개도 인벤으로" : ""));
 
             Destroy(box.gameObject);
             return true;
@@ -1214,10 +1243,10 @@ namespace ProjectMine.World
         }
 
         /// <summary>세이브 복원 전용.</summary>
-        public StorageBox RestoreBox(Vector3Int cell, float yaw)
+        public StorageBox RestoreBox(Vector3Int cell, float yaw, StorageTier tier = StorageTier.Box)
         {
             if (boxAt.ContainsKey(cell)) return null;
-            return SpawnBox(cell, yaw);
+            return SpawnBox(cell, yaw, tier);
         }
 
         // ═══════════════════════════════════════════════════════════════════
@@ -1628,8 +1657,12 @@ namespace ProjectMine.World
 
         // ── 하역장 처리 ──
 
-        static readonly Items.ItemType[] DockItems =
-            { Items.ItemType.CopperOre, Items.ItemType.IronOre, Items.ItemType.GoldOre, Items.ItemType.GoldDust };
+        /// <summary>
+        /// 하역장·적재장이 옮기는 것 = 광석 전부(ItemDatabase.Ores — 구리·철·금·사금·다이아몬드·에메랄드).
+        /// 예전엔 네 종류를 손으로 적어 둬서 2e-1 이 다이아몬드·에메랄드를 늘렸을 때 하역장이 그것만 못 옮겼다 —
+        /// 수레 안의 다이아몬드가 영원히 안 내려갔다(2e-2 에서 발견). 광석 목록을 한 곳에서 따라가게 고쳤다.
+        /// </summary>
+        static readonly Items.ItemType[] DockItems = Items.ItemDatabase.Ores;
 
         /// <summary>
         /// 초당 Dock.ItemsPerSecond 개씩. 내리기: 수레 → 인접 벨트(추출기와 같은 GetOutlets 라운드로빈) → 인접 상자.

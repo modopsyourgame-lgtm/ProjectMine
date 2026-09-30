@@ -142,7 +142,7 @@ namespace ProjectMine.Game
         }
 
         /// <summary>
-        /// 2a 설치물 지급. 추출기 3티어 각 5개 + 상자 5개를 인벤에 넣는다.
+        /// 2a 설치물 지급. 추출기 3티어 + 상자·금고·컨테이너(2e-2) 각 5개를 인벤에 넣는다.
         /// 상점을 다녀오지 않고 광맥 앞에서 바로 시험할 수 있어야 한다. 인벤이 차면 들어간 만큼만.
         /// </summary>
         public void GrantMachines()
@@ -153,8 +153,10 @@ namespace ProjectMine.Game
             foreach (var tier in new[] { ExtractorTier.Portable, ExtractorTier.Fixed, ExtractorTier.Large })
                 put += Inventory.Add(ItemDatabase.ItemOf(tier), machinesPerPress);
             put += Inventory.Add(ItemType.StorageBox, machinesPerPress);
+            put += Inventory.Add(ItemType.Vault, machinesPerPress);       // 2e-2
+            put += Inventory.Add(ItemType.Container, machinesPerPress);   // 2e-2
 
-            Debug.Log($"[치트] 설치물 지급 — 추출기 3티어 각 {machinesPerPress}개 + 상자 {machinesPerPress}개 (인벤에 {put}개 들어감)\n" +
+            Debug.Log($"[치트] 설치물 지급 — 추출기 3티어·상자·금고·컨테이너 각 {machinesPerPress}개 (인벤에 {put}개 들어감)\n" +
                       $"        {Inventory}");
         }
 
