@@ -318,6 +318,7 @@ namespace ProjectMine.Tests
         public IEnumerator 깊이_35의_광석이_벨트_적재장_수레_경사_레일_입구_경사로를_거쳐_지상_상자에_닿는다()
         {
             int z = (int)SurfaceWorld.LaneZ;
+            LegacyStaging.CarveEntranceRampCells(World);   // B-1: 새 지형 트렌치의 칸 판정을 옛 블록 세계처럼 (LegacyStaging 주석)
             var sb = new StringBuilder("[검증] 통합 — 깊이 35 → 지상" + System.Environment.NewLine);
 
             // 지상: 하역장 + 상자 (입구 서쪽 평지)

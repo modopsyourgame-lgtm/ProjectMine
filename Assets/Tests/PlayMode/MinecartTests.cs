@@ -409,6 +409,7 @@ namespace ProjectMine.Tests
         public IEnumerator 입구_경사로_표면_칸에는_위_공기_칸을_조준해도_표면_키로_설치되고_세이브를_왕복한다()
         {
             int z = (int)SurfaceWorld.LaneZ;
+            LegacyStaging.CarveEntranceRampCells(bootstrap.World);   // B-1: 새 지형 트렌치의 칸 판정을 옛 블록 세계처럼 (LegacyStaging 주석)
             for (int x = 2; x < 5; x++) Assert.IsTrue(Rails.Place(RailNetwork.SurfaceRampCell(x, z), RailKind.Flat, Facing.East));
             var key = RailNetwork.SurfaceRampCell(3, z);
             var air = new Vector3Int(3, 0, z);               // 표면 위 공기 칸 — 조준 레이가 주는 칸은 표면 키지만, 어느 쪽으로 물어도 같아야 한다

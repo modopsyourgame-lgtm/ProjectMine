@@ -1206,26 +1206,32 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 옛_버전_파일은_거부한다_버전_12_포함()
+        public IEnumerator 옛_버전_파일은_거부한다_버전_13_포함()
         {
-            PutUnloader(Cell(10, TestDepth, 10), Facing.East);
-            var save = SaveNow();
-            Assert.IsTrue(save.Ok);
+            // 거부는 설치물 없이 version 줄만 바꾼 파일로 증명한다 — 지형·설치 상태와 무관해야 한다(B-1: 13 → 14).
+            var bare = SaveNow();
+            Assert.IsTrue(bare.Ok);
 
             string current = $"\"version\": {SaveFormat.CurrentVersion}";
-            string original = File.ReadAllText(savePath);
-            StringAssert.Contains(current, original);
-            Assert.AreEqual(13, SaveFormat.CurrentVersion);
+            string bareText = File.ReadAllText(savePath);
+            StringAssert.Contains(current, bareText);
+            Assert.AreEqual(14, SaveFormat.CurrentVersion);
 
-            foreach (int old in new[] { 12, 11, 9, 1 })
+            foreach (int old in new[] { 13, 12, 11, 9, 1 })
             {
-                File.WriteAllText(savePath, original.Replace(current, $"\"version\": {old}"));
+                File.WriteAllText(savePath, bareText.Replace(current, $"\"version\": {old}"));
                 var report = SaveSystem.Read(out var file, savePath);
                 Debug.Log($"[검증] 구버전({old}) 파일 거부 — {report.Status}: \"{report.Message}\"");
                 Assert.AreEqual(LoadStatus.VersionMismatch, report.Status, $"버전 {old} 파일을 읽었다");
                 Assert.IsNull(file);
             }
-            File.WriteAllText(savePath, original);
+
+            // 대조군: 언로더를 놓고 다시 저장한 현재 버전 파일은 읽히고 언로더 배열이 실려 있다.
+            PutUnloader(Cell(10, TestDepth, 10), Facing.East);
+            var save = SaveNow();
+            Assert.IsTrue(save.Ok);
+            string original = File.ReadAllText(savePath);
+            StringAssert.Contains(current, original);
             var ok = SaveSystem.Read(out var good, savePath);
             Assert.AreEqual(LoadStatus.Ok, ok.Status);
             Assert.AreEqual(1, good.machines.unloaders.Length);
