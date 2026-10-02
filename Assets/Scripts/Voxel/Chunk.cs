@@ -33,6 +33,7 @@ namespace ProjectMine.Voxel
         public bool HasSurface => TriangleCount > 0;
 
         Mesh mesh;
+        Mesh colliderMesh;   // 플랫 음영일 때만: 정점을 공유하는 위치만의 콜라이더용 메쉬 (SurfaceNetsMesher.FlatShading)
         MeshFilter meshFilter;
         MeshRenderer meshRenderer;
         MeshCollider meshCollider;
@@ -71,7 +72,9 @@ namespace ProjectMine.Voxel
             // AddComponent 는 같은 오브젝트의 MeshFilter 메쉬를 자동으로 물어버린다. 비어 있는 메쉬를 쿠킹하면
             // 에러가 나므로 먼저 뗀다.
             meshCollider.sharedMesh = null;
-            // 인덱스를 공유하는 Surface Nets 메쉬라 정점 용접은 필요 없고(이미 하나다), 면적 0 삼각형은 만들 때 버린다.
+            // 쿠킹하는 메쉬는 항상 인덱스를 공유하는 Surface Nets 메쉬(부드러운 방식의 렌더 메쉬, 플랫이면 따로 올린 콜라이더용 메쉬)라
+            // 정점 용접(WeldColocatedVertices)은 필요 없고(이미 하나다), 면적 0 삼각형은 만들 때 버린다.
+            // 플랫 렌더 메쉬(정점 복제)를 그대로 쿠킹하게 바꾸려면 Weld 플래그가 반드시 있어야 한다 — 없으면 내부 모서리 유령 접촉이 늘어 걷기가 나빠진다.
             meshCollider.cookingOptions = MeshColliderCookingOptions.UseFastMidphase;
         }
 
@@ -91,6 +94,7 @@ namespace ProjectMine.Voxel
                 {
                     meshCollider.sharedMesh = null;
                     mesh.Clear();
+                    if (colliderMesh != null) colliderMesh.Clear();
                     GameObject.SetActive(false);
                 }
                 return;
@@ -104,9 +108,18 @@ namespace ProjectMine.Voxel
             VertexCount = mesher.VertexCount;
 
             // 콜라이더는 sharedMesh 를 다시 대입해야 물리 표현이 재생성된다 (같은 프레임 안이라 틈이 없다).
+            // 플랫 음영이면 렌더 메쉬(정점 복제) 대신 정점을 공유하는 콜라이더용 메쉬를 올려 쿠킹한다 — 그 업로드도 콜라이더 비용으로 센다.
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            Mesh cooked = mesh;
+            if (mesher.NeedsSeparateColliderMesh)
+            {
+                if (colliderMesh == null) colliderMesh = new Mesh { name = GameObject.name + "_collider" };
+                mesher.UploadCollision(colliderMesh);
+                cooked = colliderMesh;
+            }
+            else if (colliderMesh != null) colliderMesh.Clear();   // 플랫 → 부드러움으로 바뀐 경우 옛 콜라이더 메쉬를 비운다
             meshCollider.sharedMesh = null;
-            meshCollider.sharedMesh = mesh;
+            meshCollider.sharedMesh = cooked;
             ColliderTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         }
 
@@ -126,7 +139,13 @@ namespace ProjectMine.Voxel
                 if (Application.isPlaying) Object.Destroy(mesh);
                 else Object.DestroyImmediate(mesh);
             }
+            if (colliderMesh != null)
+            {
+                if (Application.isPlaying) Object.Destroy(colliderMesh);
+                else Object.DestroyImmediate(colliderMesh);
+            }
             mesh = null;
+            colliderMesh = null;
             meshFilter = null;
             meshRenderer = null;
             meshCollider = null;
@@ -137,5 +156,8 @@ namespace ProjectMine.Voxel
 
         /// <summary>이 청크의 콜라이더가 쿠킹 영향(정점 수 등)으로 비어 있지 않은가. 테스트용.</summary>
         public MeshCollider Collider => meshCollider;
+
+        /// <summary>플랫 음영일 때 콜라이더가 쿠킹하는 정점 공유 메쉬. 부드러운 방식이거나 아직 없으면 null. 테스트용.</summary>
+        public Mesh ColliderMesh => colliderMesh;
     }
 }
