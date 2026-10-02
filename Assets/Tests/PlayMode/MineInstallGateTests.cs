@@ -518,6 +518,14 @@ namespace ProjectMine.Tests
             Assert.IsNotNull(Yard.ExtractorOn(veinOrigin), "추출기가 복원되지 않았다");
             Assert.IsTrue(SurfaceInteractor.BlockMineInstalls, "복원이 스위치를 건드리면 안 된다");
 
+            // 복원 API 를 직접 불러도 막히지 않는다 — 판정(CanPlace) 없이 놓는 길이라 게이트와 무관하다.
+            Assert.GreaterOrEqual(Net.Restore(MineTop(40, 10), ConveyorKind.Straight, Facing.East, true, ItemType.None, 0f), 0, "Net.Restore 가 광산 안에서 거부됐다");
+            Assert.IsTrue(Yard.RestoreRail(MineTop(40, 12), RailKind.Flat, Facing.East), "RestoreRail 이 광산 안에서 거부됐다");
+            Assert.IsNotNull(Yard.RestoreBox(MineTop(40, 14), 0f), "RestoreBox 가 광산 안에서 거부됐다");
+            Assert.IsNotNull(Yard.RestoreVendor(MineTop(40, 16), 0, 0), "RestoreVendor 가 광산 안에서 거부됐다");
+            Assert.IsNotNull(Yard.RestoreFurnace(MineTop(40, 18), ItemType.None, 0, 0, 0), "RestoreFurnace 가 광산 안에서 거부됐다");
+            Assert.IsTrue(SurfaceInteractor.BlockMineInstalls, "복원이 스위치를 건드리면 안 된다");
+
             // 그래도 새로 놓는 건 여전히 막힌다 (복원과 설치는 다른 길)
             Hold(ItemType.StorageBox, 1);
             AimRig.AimAtFloor(bootstrap, MineTop(40, 40), Facing.East);
