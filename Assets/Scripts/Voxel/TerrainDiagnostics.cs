@@ -131,10 +131,19 @@ namespace ProjectMine.Voxel
             public readonly List<int> Indices = new List<int>();
             readonly Dictionary<(int, int, int), int> lookup = new Dictionary<(int, int, int), int>();
 
+            /// <summary>
+            /// 같은 위치(1mm)의 정점은 하나로 합친다. 합쳐진 정점의 법선은 합쳐진 법선들의 **합**이다(길이는 의미 없고 방향만 쓴다) —
+            /// 플랫 음영 메쉬는 한 위치에 면마다 다른 법선의 정점이 겹쳐 있어, 처음 본 하나만 고르면 감김 검사가 면 법선과 엇갈려 틀리게 나온다.
+            /// 부드러운 메쉬는 같은 위치의 정점 법선이 비트까지 같아 합쳐도 방향이 그대로다.
+            /// </summary>
             public int Add(Vector3 p, Vector3 n)
             {
                 var key = (Mathf.RoundToInt(p.x * 1000f), Mathf.RoundToInt(p.y * 1000f), Mathf.RoundToInt(p.z * 1000f));
-                if (lookup.TryGetValue(key, out int index)) return index;
+                if (lookup.TryGetValue(key, out int index))
+                {
+                    Normals[index] += n;
+                    return index;
+                }
                 index = Positions.Count;
                 lookup.Add(key, index);
                 Positions.Add(p);

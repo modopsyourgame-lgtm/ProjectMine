@@ -91,6 +91,134 @@ namespace ProjectMine.Tests
             Assert.Pass();
         }
 
+        [Test]
+        public void 면_음영_방식별_청크_1개_비용을_같은_세션에서_비교한다()
+        {
+            // 세 가지를 번갈아 잰다(세션 잡음이 한쪽에만 몰리지 않게):
+            //  부드러움 = 공유 렌더 메쉬를 그대로 쿠킹 / 플랫 = 정점 복제 렌더 메쉬 + 정점 공유 콜라이더 메쉬를 따로 쿠킹(채택) /
+            //  플랫+Weld = 정점 복제 렌더 메쉬를 WeldColocatedVertices 로 쿠킹(대안, 안 골랐다).
+            bool saved = SurfaceNetsMesher.FlatShading;
+            var mesher = new SurfaceNetsMesher();
+            var mesh = new Mesh();
+            var colMesh = new Mesh();
+            var go = new GameObject("Probe", typeof(MeshCollider));
+            var col = go.GetComponent<MeshCollider>();
+            string[] names = { "부드러움", "플랫(콜라이더 메쉬 따로)", "플랫+Weld 쿠킹" };
+            try
+            {
+                var coords = new[] { new Vector3Int(3, 7, 3), new Vector3Int(0, 7, 3), new Vector3Int(1, 6, 3) };
+                var sb = new StringBuilder("[검증] 면 음영 방식별 청크 1개 비용 (20회 평균 ms, 세 방식을 번갈아 측정): 메쉬 생성 / 렌더 업로드 / 콜라이더 메쉬 업로드 / 콜라이더 쿠킹 / 합계, 삼각형·정점(렌더/콜라이더)\n");
+                foreach (var c in coords)
+                {
+                    const int warmup = 4, n = 20;
+                    var acc = new double[3, 4];
+                    int tris = 0, renderVerts0 = 0, renderVerts1 = 0, sharedVerts = 0;
+                    for (int rep = 0; rep < warmup + n; rep++)
+                    for (int v = 0; v < 3; v++)
+                    {
+                        SurfaceNetsMesher.FlatShading = v != 0;
+                        col.sharedMesh = null;
+                        col.cookingOptions = v == 2
+                            ? MeshColliderCookingOptions.UseFastMidphase | MeshColliderCookingOptions.WeldColocatedVertices
+                            : MeshColliderCookingOptions.UseFastMidphase;
+
+                        var t0 = Stopwatch.GetTimestamp();
+                        mesher.Build(world.Field, c.x, c.y, c.z);
+                        var t1 = Stopwatch.GetTimestamp();
+                        mesher.Upload(mesh);
+                        var t2 = Stopwatch.GetTimestamp();
+                        Mesh cooked = mesh;
+                        if (v == 1) { mesher.UploadCollision(colMesh); cooked = colMesh; }
+                        var t3 = Stopwatch.GetTimestamp();
+                        col.sharedMesh = cooked;
+                        var t4 = Stopwatch.GetTimestamp();
+
+                        if (rep < warmup) continue;
+                        acc[v, 0] += (t1 - t0) * 1000.0 / Stopwatch.Frequency;
+                        acc[v, 1] += (t2 - t1) * 1000.0 / Stopwatch.Frequency;
+                        acc[v, 2] += (t3 - t2) * 1000.0 / Stopwatch.Frequency;
+                        acc[v, 3] += (t4 - t3) * 1000.0 / Stopwatch.Frequency;
+                        tris = mesher.TriangleCount;
+                        if (v == 0) renderVerts0 = mesher.VertexCount;
+                        if (v == 1) { renderVerts1 = mesher.VertexCount; sharedVerts = mesher.SharedVertexCount; }
+                    }
+
+                    sb.AppendLine($"        청크 {c}: 삼각형 {tris:N0} / 정점 부드러움 {renderVerts0:N0}, 플랫 렌더 {renderVerts1:N0} (콜라이더 {sharedVerts:N0})");
+                    for (int v = 0; v < 3; v++)
+                        sb.AppendLine($"            {names[v],-14} 메쉬 {acc[v, 0] / n:0.000} / 렌더 업로드 {acc[v, 1] / n:0.000} / 콜라이더 메쉬 업로드 {acc[v, 2] / n:0.000} / 쿠킹 {acc[v, 3] / n:0.000} / 합계 {(acc[v, 0] + acc[v, 1] + acc[v, 2] + acc[v, 3]) / n:0.000}");
+                }
+                Debug.Log(sb.ToString());
+            }
+            finally
+            {
+                SurfaceNetsMesher.FlatShading = saved;
+                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(colMesh);
+            }
+            Assert.Pass();
+        }
+
+        [TestCase(PickaxeTier.Wood, 0.8f, 0.15f, "곡괭이")]
+        [TestCase(PickaxeTier.Drill, 1.6f, 0.30f, "드릴")]
+        public void 면_음영_방식별_연속_깎기_틱_비용을_같은_세션에서_비교한다(PickaxeTier tier, float radius, float stepPerTick, string label)
+        {
+            // 연속_깎기_틱_비용 과 같은 경로를 부드러움/플랫 새 월드에서 2라운드씩 번갈아 돈다. 틱 비용 = 깎기 + 재메쉬 + 업로드 + 콜라이더(모두 포함).
+            bool saved = SurfaceNetsMesher.FlatShading;
+            var costs = new[] { new List<double>(), new List<double>() };
+            var parts = new double[2, 3];   // 메쉬 / 업로드 / 콜라이더 (틱당 평균을 위해 합계)
+            var rebuilt = new[] { 0L, 0L };
+            const int ticks = 200, rounds = 2;
+            var sb = new StringBuilder($"[검증] {label} 깎기 틱 비용 — 부드러움 vs 플랫 (각 {rounds}라운드 x {ticks}틱, 번갈아, 새 월드), 틱당 CPU ms\n");
+            try
+            {
+                for (int round = 0; round < rounds; round++)
+                for (int m = 0; m < 2; m++)
+                {
+                    SurfaceNetsMesher.FlatShading = m == 1;
+                    var w = TerrainTestHelpers.NewWorld(out var h);
+                    try
+                    {
+                        var carver = new TerrainCarver();
+                        var result = new CarveResult();
+                        double speed = tier.SpeedMultiplier() * (tier == PickaxeTier.Drill ? 2f : 1f);
+                        Vector3 p = new Vector3(4f, -5.5f, 40.3f);
+                        var roundCosts = new List<double>();
+                        for (int t = 0; t < ticks; t++)
+                        {
+                            var t0 = Stopwatch.GetTimestamp();
+                            carver.Carve(w, p, radius, (float)(speed * 0.05), tier, null, null, result);
+                            int n = w.FlushDirtyChunks();
+                            var t1 = Stopwatch.GetTimestamp();
+                            double ms = (t1 - t0) * 1000.0 / Stopwatch.Frequency;
+                            costs[m].Add(ms);
+                            roundCosts.Add(ms);
+                            parts[m, 0] += w.LastFlushMeshMs;
+                            parts[m, 1] += w.LastFlushUploadMs;
+                            parts[m, 2] += w.LastFlushColliderMs;
+                            rebuilt[m] += n;
+                            p.x += stepPerTick;
+                            if (p.x > 60f) p.x = 4f;
+                        }
+                        sb.AppendLine($"        라운드 {round + 1} {(m == 1 ? "플랫  " : "부드러움")}: 평균 {roundCosts.Average():0.00}   p95 {Percentile(roundCosts, 0.95):0.00}   최악 {roundCosts.Max():0.00}");
+                    }
+                    finally { Object.DestroyImmediate(h); }
+                }
+            }
+            finally { SurfaceNetsMesher.FlatShading = saved; }
+
+            for (int m = 0; m < 2; m++)
+            {
+                int total = ticks * rounds;
+                sb.AppendLine($"        합계 {(m == 1 ? "플랫  " : "부드러움")}: 평균 {costs[m].Average():0.00}   p95 {Percentile(costs[m], 0.95):0.00}   최악 {costs[m].Max():0.00}   | 틱당 메쉬 {parts[m, 0] / total:0.000} / 업로드 {parts[m, 1] / total:0.000} / 콜라이더 {parts[m, 2] / total:0.000}, 다시 만든 청크 {rebuilt[m] / (double)total:0.0}개");
+            }
+            double ratio = costs[1].Average() / costs[0].Average();
+            sb.AppendLine($"        플랫 / 부드러움 평균 비 = {ratio:0.00}배 (프레임 예산 {FrameBudgetMs}ms)");
+            Debug.Log(sb.ToString());
+
+            Assert.Less(Percentile(costs[1], 0.95), FrameBudgetMs, $"{label}: 플랫 방식 95% 틱이 프레임 예산을 넘는다");
+        }
+
         [TestCase(PickaxeTier.Wood, 0.8f, 0.15f, "곡괭이 연속 깎기")]
         [TestCase(PickaxeTier.Drill, 1.6f, 0.30f, "드릴 연속 깎기")]
         public void 연속_깎기_틱_비용(PickaxeTier tier, float radius, float stepPerTick, string label)

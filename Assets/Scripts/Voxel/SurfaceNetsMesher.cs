@@ -12,7 +12,8 @@ namespace ProjectMine.Voxel
     ///     그 위에 256 칸 룩업 테이블 두 개(수 KB)가 필요하다. Surface Nets 는 테이블이 12개 모서리 쌍뿐이라 코드가 짧다.
     ///  2. 같은 이유로 메쉬 콜라이더가 유리하다. 인덱스 공유 메쉬는 PhysX 가 이웃 삼각형의 모서리를 알아서
     ///     "내부 모서리" 걸림(ghost contact)이 적다 — CharacterController 로 걷는 게임이라 이게 중요하다.
-    ///  3. 정점 색을 정점마다 하나로 정할 수 있다 (재질별 색을 텍스처 없이 정점 색으로 — 요구사항).
+    ///     (플랫 음영이면 렌더 메쉬는 정점이 복제되므로 콜라이더만 이 공유 메쉬를 따로 올린다 — <see cref="FlatShading"/>, 아래 "면 음영".)
+    ///  3. 정점 색을 정점마다 하나로 정할 수 있다 (재질별 색을 텍스처 없이 정점 색으로 — 요구사항). 플랫 음영이면 면마다 하나.
     ///  4. 청크 이음매가 쉽다. 정점 위치와 법선을 "그 셀의 표본 8개" 만으로 정하므로, 이웃 청크가 같은 셀을 다시 계산해도
     ///     비트까지 같은 정점이 나와 틈이 없다. 법선을 이웃 표본까지 보는 기울기로 구하면 경계에서 어긋난다.
     /// 단점은 날카로운 모서리가 둥글어지는 것인데, 이 게임은 "둥글게 깎이는" 지형을 원하므로 오히려 장점이다.
@@ -117,6 +118,32 @@ namespace ProjectMine.Voxel
         /// </summary>
         const float UpperTieBias = 0.03f;
 
+        // ── 면 음영 (부드러움 / 플랫) ──
+        //
+        // 위 "색" 절의 정점 색은 셀당 정점 하나(법선·재질·색)가 이웃 삼각형 전부에 보간되어 번진다 — 정점이 공유되는 한 면 하나하나의 밝기가
+        // 화면에 나올 수 없어서, 굴 벽·바닥·천장이 형태 단서 없는 그라디언트로 보이기 쉽다(스크린샷 71·72·77·78a). 플랫 방식은 같은 삼각형을
+        // 정점을 따로 내보내(삼각형마다 3개, 비공유) 면 단위로 칠한다:
+        //  - 위치·삼각형 감김·짧은 대각선 선택·면적 0 삼각형 폐기는 부드러운 방식과 **똑같다**(셀 정점 위치를 그대로 복사한다 — 바뀌는 건 정점 복제와 색·법선뿐).
+        //    청크 이음매도 같다(위치가 셀 표본 8개로만 정해지는 규칙 그대로).
+        //  - 법선 = 삼각형의 기하 법선 normalize(cross(b-a, c-a)) (감김이 바깥이라 바깥쪽). 음영은 <see cref="Shade"/> 를 그 법선에 그대로 쓴다.
+        //  - 재질 = 이 면(사각형)을 만든 모서리의 **고체 쪽 표본** 재질. 사각형은 부호가 바뀌는 모서리(고체 표본 — 공기 표본)마다 하나씩 생기고
+        //    그 모서리를 가로지르는 표면이 바로 그 고체 표본의 겉면이다 — "면에 가장 가까운 고체 표본" 의 정의 그대로라 경쟁(<see cref="OreColorWeight"/>·
+        //    <see cref="UpperTieBias"/>)이 없고, 한 사각형의 두 삼각형은 같은 색이다. 지층 경계는 사각형 줄 단위로 또렷하게 갈리고
+        //    광석은 표본 단위 그대로 드러난다(부드러운 방식은 광석 가중치로 덩어리가 부풀고 경계가 번졌다).
+        //  - 콜라이더는 플랫 렌더 메쉬를 쓰지 않는다. 정점이 복제된 메쉬를 그대로 쿠킹하면 PhysX 가 이웃 삼각형이 모서리를 공유하는 걸 몰라 내부 모서리
+        //    유령 접촉이 늘어(걷기가 거칠어진다) — 정점 공유 메쉬(위치만)를 따로 올려 쿠킹한다 (<see cref="UploadCollision"/>). 그러면 콜라이더는
+        //    부드러운 방식과 정점·인덱스까지 같아 이동 결과가 같다는 것이 구조로 보장된다. (WeldColocatedVertices 로 쿠킹 때 합치는 대안도 재 봤다 —
+        //    청크당 쿠킹이 +0.02~0.03ms 로 비용 차이는 작다. 따로 올리는 쪽을 고른 이유는 "콜라이더가 지금과 똑같다" 를 합치기 허용오차에 맡기지 않으려는 것이다.)
+        // 켜고 끄는 건 한 곳(<see cref="FlatShading"/>)이고, 메쉬를 만들 때의 값이 그 메쉬에 쓰인다.
+
+        /// <summary>
+        /// 면 음영 방식. false = 정점 공유 + 부드러운 정점 법선(셀당 정점 하나), true = 삼각형마다 정점을 따로 내는 플랫(각진) 음영 — 위 "면 음영" 절.
+        /// 메쉬를 만드는 시점의 값이 쓰이므로 바꾼 뒤 이미 만들어진 청크에는 <c>MarkAllDirty</c> 로 다시 만들어야 반영된다.
+        /// 기본값은 플랫이다 — 같은 장면 18장을 두 방식으로 찍어 비교한 결과 굴 모양·바닥/천장 구분·광석 경계가 플랫에서 훨씬 또렷했다(DEVLOG).
+        /// 부드러운 방식이 필요하면 이 값 하나만 false 로 바꾸면 된다(코드 경로가 그대로 남아 있고 테스트가 두 방식을 다 덮는다).
+        /// </summary>
+        public static bool FlatShading = true;
+
         readonly ushort[] dens = new ushort[P * P * P];
         readonly byte[] mats = new byte[P * P * P];
         readonly int[] cellVertex = new int[C * C * C];
@@ -126,8 +153,35 @@ namespace ProjectMine.Voxel
         int[] indices = new int[1 << 15];
         int indexCount;
 
-        public int VertexCount => vertexCount;
+        // 플랫 방식 전용: 삼각형마다 정점 3개(비공유), 렌더 메쉬의 인덱스 버퍼(0,1,2,...), 콜라이더용 위치 버퍼.
+        bool flat;                       // 직전 Build 가 플랫이었나 (Build 시점에 FlatShading 을 읽어 고정한다)
+        int quadMat;                     // 지금 내보내는 사각형의 재질(고체 쪽 표본)
+        Vertex[] flatVertices = new Vertex[1 << 14];
+        int flatCount;
+        int[] sequence = new int[1 << 14];
+        int sequenceFilled;              // sequence[0..sequenceFilled) 가 i 로 채워져 있다
+        Vector3[] colliderPositions = new Vector3[1 << 13];
+
+        static readonly VertexAttributeDescriptor[] ColliderLayout =
+        {
+            new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3),
+        };
+
+        /// <summary>렌더 메쉬의 정점 수 (플랫이면 삼각형 x 3).</summary>
+        public int VertexCount => flat ? flatCount : vertexCount;
+
+        /// <summary>정점을 공유하는 메쉬의 정점 수 — 부드러운 방식의 렌더 정점 수이자 플랫 방식의 콜라이더 정점 수.</summary>
+        public int SharedVertexCount => vertexCount;
+
         public int TriangleCount => indexCount / 3;
+
+        /// <summary>직전 <see cref="Build"/> 가 플랫이었나.</summary>
+        public bool BuiltFlat => flat;
+
+        /// <summary>
+        /// 콜라이더를 렌더 메쉬와 따로 올려야 하나 — 플랫이면 참(렌더 메쉬는 정점이 복제돼 있어 쿠킹에 안 맞는다). 참이면 <see cref="UploadCollision"/> 을 쓴다.
+        /// </summary>
+        public bool NeedsSeparateColliderMesh => flat;
 
         /// <summary>
         /// 청크 (cx,cy,cz) 의 표면을 만든다. 표면이 없으면 false(내부가 전부 고체이거나 전부 공기).
@@ -137,6 +191,8 @@ namespace ProjectMine.Voxel
         {
             vertexCount = 0;
             indexCount = 0;
+            flatCount = 0;
+            flat = FlatShading;
 
             if (!FillPadded(field, cx * N - 1, cy * N - 1, cz * N - 1)) return false;
 
@@ -154,17 +210,26 @@ namespace ProjectMine.Voxel
                 int p = y * StrideY + z * StrideZ + x;
                 bool s0 = dens[p] >= DensityScale.Iso;
 
-                // x 방향 모서리 (u=y, v=z)
+                // x 방향 모서리 (u=y, v=z). quadMat = 모서리 양 끝 중 고체 쪽 표본의 재질 (플랫 방식의 면 재질 — "면 음영" 절)
                 if (s0 != (dens[p + 1] >= DensityScale.Iso))
+                {
+                    quadMat = mats[s0 ? p : p + 1];
                     EmitQuad(x, y - 1, z - 1, x, y, z - 1, x, y, z, x, y - 1, z, s0);
+                }
 
                 // y 방향 모서리 (u=z, v=x): (u,v) 오프셋 (-1,-1) (0,-1) (0,0) (-1,0) 순서
                 if (s0 != (dens[p + StrideY] >= DensityScale.Iso))
+                {
+                    quadMat = mats[s0 ? p : p + StrideY];
                     EmitQuad(x - 1, y, z - 1, x - 1, y, z, x, y, z, x, y, z - 1, s0);
+                }
 
                 // z 방향 모서리 (u=x, v=y)
                 if (s0 != (dens[p + StrideZ] >= DensityScale.Iso))
+                {
+                    quadMat = mats[s0 ? p : p + StrideZ];
                     EmitQuad(x - 1, y - 1, z, x, y - 1, z, x, y, z, x - 1, y, z, s0);
+                }
             }
 
             return indexCount > 0;
@@ -180,16 +245,64 @@ namespace ProjectMine.Voxel
             if (indexCount == 0) return;
 
             const MeshUpdateFlags flags = MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices;
-            mesh.SetVertexBufferParams(vertexCount, Layout);
-            mesh.SetVertexBufferData(vertices, 0, 0, vertexCount, 0, flags);
+            if (flat)
+            {
+                // 플랫: 삼각형마다 정점 3개 — 인덱스는 0,1,2,3,... (감김은 정점을 내보낸 순서가 곧 부드러운 방식의 삼각형 순서).
+                EnsureSequence(flatCount);
+                mesh.SetVertexBufferParams(flatCount, Layout);
+                mesh.SetVertexBufferData(flatVertices, 0, 0, flatCount, 0, flags);
+                mesh.SetIndexBufferParams(flatCount, IndexFormat.UInt32);
+                mesh.SetIndexBufferData(sequence, 0, 0, flatCount, flags);
+                mesh.subMeshCount = 1;
+                mesh.SetSubMesh(0, new SubMeshDescriptor(0, flatCount, MeshTopology.Triangles), flags);
+            }
+            else
+            {
+                mesh.SetVertexBufferParams(vertexCount, Layout);
+                mesh.SetVertexBufferData(vertices, 0, 0, vertexCount, 0, flags);
+                mesh.SetIndexBufferParams(indexCount, IndexFormat.UInt32);
+                mesh.SetIndexBufferData(indices, 0, 0, indexCount, flags);
+                mesh.subMeshCount = 1;
+                mesh.SetSubMesh(0, new SubMeshDescriptor(0, indexCount, MeshTopology.Triangles), flags);
+            }
+
+            // 정점은 경계 셀에서 표본 반 칸쯤 밖으로 나갈 수 있어 여유를 둔다.
+            float size = WorldSettings.ChunkMeters + 1f;
+            mesh.bounds = new Bounds(Vector3.one * (WorldSettings.ChunkMeters * 0.5f), Vector3.one * size);
+        }
+
+        /// <summary>
+        /// 콜라이더용 메쉬 — 정점을 공유하는 위치만의 메쉬(부드러운 방식의 렌더 메쉬와 위치·인덱스가 같다). 플랫 방식에서만 필요하다
+        /// (<see cref="NeedsSeparateColliderMesh"/>): 렌더 메쉬는 정점이 복제돼 있어 PhysX 가 이웃 삼각형의 모서리 공유를 몰라 유령 접촉이 늘기 때문이다.
+        /// 표면이 없었으면 메쉬를 비운다.
+        /// </summary>
+        public void UploadCollision(Mesh mesh)
+        {
+            mesh.Clear();
+            if (indexCount == 0) return;
+
+            if (colliderPositions.Length < vertexCount) colliderPositions = new Vector3[Mathf.NextPowerOfTwo(vertexCount)];
+            for (int i = 0; i < vertexCount; i++) colliderPositions[i] = vertices[i].position;
+
+            const MeshUpdateFlags flags = MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices;
+            mesh.SetVertexBufferParams(vertexCount, ColliderLayout);
+            mesh.SetVertexBufferData(colliderPositions, 0, 0, vertexCount, 0, flags);
             mesh.SetIndexBufferParams(indexCount, IndexFormat.UInt32);
             mesh.SetIndexBufferData(indices, 0, 0, indexCount, flags);
             mesh.subMeshCount = 1;
             mesh.SetSubMesh(0, new SubMeshDescriptor(0, indexCount, MeshTopology.Triangles), flags);
 
-            // 정점은 경계 셀에서 표본 반 칸쯤 밖으로 나갈 수 있어 여유를 둔다.
             float size = WorldSettings.ChunkMeters + 1f;
             mesh.bounds = new Bounds(Vector3.one * (WorldSettings.ChunkMeters * 0.5f), Vector3.one * size);
+        }
+
+        /// <summary>인덱스 버퍼 sequence[i] = i 를 count 개까지 보장한다 (플랫 렌더 메쉬용 — 채우는 건 늘어날 때 한 번뿐).</summary>
+        void EnsureSequence(int count)
+        {
+            if (sequenceFilled >= count) return;
+            if (sequence.Length < count) System.Array.Resize(ref sequence, Mathf.NextPowerOfTwo(count));
+            for (int i = sequenceFilled; i < sequence.Length; i++) sequence[i] = i;
+            sequenceFilled = sequence.Length;
         }
 
         // ── 표본 읽기 ──
@@ -287,24 +400,25 @@ namespace ProjectMine.Voxel
             n = m < 1e-3f ? Vector3.up : n / m;
             v.normal = n;
 
-            // 색: 이 셀의 고체 꼭짓점 중 정점에 가장 가까운 것의 재질 색 (위 "색" 절 2). 가까움 = 정점 위치에 대한 삼선형 가중치,
+            // 색(부드러운 방식 전용 — 플랫 방식은 이 정점 색을 안 쓰고 면마다 따로 정한다, 아래 "면 음영" 절):
+            // 이 셀의 고체 꼭짓점 중 정점에 가장 가까운 것의 재질 색 (위 "색" 절 2). 가까움 = 정점 위치에 대한 삼선형 가중치,
             // 광석·광맥은 OreColorWeight 배로 쳐 준다. 정점 위치는 이 셀의 표본 8개로만 정해지므로 이웃 청크와 같은 색이 나온다.
-            float vpx = sx * inv, vpy = sy * inv, vpz = sz * inv;   // 정점의 셀 안 위치 (0..1)
-            float bestScore = -1f;
-            int bestMat = 0;
-            for (int c = 0; c < 8; c++)
+            if (!flat)
             {
-                if ((mask >> c & 1) == 0) continue;
-                int idx = b + (c & 1) + (c >> 1 & 1) * StrideY + (c >> 2 & 1) * StrideZ;
-                int mat = mats[idx];
-                float closeness = ((c & 1) != 0 ? vpx : 1f - vpx) * ((c >> 1 & 1) != 0 ? vpy : 1f - vpy) * ((c >> 2 & 1) != 0 ? vpz : 1f - vpz);
-                float score = MaterialWeight[mat] * (closeness + ((c >> 1 & 1) != 0 ? UpperTieBias : 0f));
-                if (score > bestScore) { bestScore = score; bestMat = mat; }
+                float vpx = sx * inv, vpy = sy * inv, vpz = sz * inv;   // 정점의 셀 안 위치 (0..1)
+                float bestScore = -1f;
+                int bestMat = 0;
+                for (int c = 0; c < 8; c++)
+                {
+                    if ((mask >> c & 1) == 0) continue;
+                    int idx = b + (c & 1) + (c >> 1 & 1) * StrideY + (c >> 2 & 1) * StrideZ;
+                    int mat = mats[idx];
+                    float closeness = ((c & 1) != 0 ? vpx : 1f - vpx) * ((c >> 1 & 1) != 0 ? vpy : 1f - vpy) * ((c >> 2 & 1) != 0 ? vpz : 1f - vpz);
+                    float score = MaterialWeight[mat] * (closeness + ((c >> 1 & 1) != 0 ? UpperTieBias : 0f));
+                    if (score > bestScore) { bestScore = score; bestMat = mat; }
+                }
+                v.color = ShadedColor(bestMat, n);
             }
-
-            Color32 col = MaterialColor[bestMat];
-            float shade = Shade(n);
-            v.color = new Color32(ToByte(col.r * shade), ToByte(col.g * shade), ToByte(col.b * shade), 255);
 
             if (vertexCount == vertices.Length) System.Array.Resize(ref vertices, vertices.Length * 2);
             vertices[vertexCount] = v;
@@ -316,11 +430,19 @@ namespace ProjectMine.Voxel
         /// ±x 0.78 / ±z 0.62)을 법선의 연속 함수로 이은 것이다 — 이 값들이 **화면에서** 그 비율로 보이도록
         /// <see cref="ShadeGamma"/> 로 거듭제곱해서 돌려준다 (위 "색" 절 1: 안 그러면 화면에서는 1.00 / 0.67 / 0.89 / 0.80 으로 눌린다).
         /// </summary>
-        static float Shade(Vector3 n)
+        public static float Shade(Vector3 n)
         {
             float s = 0.70f + 0.30f * n.y + 0.08f * (n.x * n.x - n.z * n.z);
             s = s < 0.30f ? 0.30f : (s > 1f ? 1f : s);
             return Mathf.Pow(s, ShadeGamma);
+        }
+
+        /// <summary>재질 색 x 법선 음영 — 정점 색 하나(부드러운 방식은 정점마다, 플랫 방식은 면마다 하나).</summary>
+        public static Color32 ShadedColor(int material, Vector3 normal)
+        {
+            Color32 col = MaterialColor[material];
+            float shade = Shade(normal);
+            return new Color32(ToByte(col.r * shade), ToByte(col.g * shade), ToByte(col.b * shade), 255);
         }
 
         static byte ToByte(float v) => (byte)(v < 0f ? 0 : (v > 255f ? 255 : v + 0.5f));
@@ -368,12 +490,29 @@ namespace ProjectMine.Voxel
         {
             Vector3 pa = vertices[a].position;
             Vector3 cross = Vector3.Cross(vertices[b].position - pa, vertices[c].position - pa);
-            if (cross.sqrMagnitude < MinTriangleAreaSqr * 4f) return;
+            float areaSqr = cross.sqrMagnitude;
+            if (areaSqr < MinTriangleAreaSqr * 4f) return;
 
             if (indexCount + 3 > indices.Length) System.Array.Resize(ref indices, indices.Length * 2);
             indices[indexCount++] = a;
             indices[indexCount++] = b;
             indices[indexCount++] = c;
+
+            if (flat) EmitFlatTriangle(a, b, c, cross / Mathf.Sqrt(areaSqr));
+        }
+
+        /// <summary>
+        /// 플랫 방식의 삼각형 하나: 정점 3개를 따로 내보낸다. 위치는 셀 정점을 그대로 복사하고(비트까지 같다), 법선은 면 법선, 색은 이 사각형의
+        /// 재질(<see cref="quadMat"/>)을 면 법선으로 음영한 것 하나 — 세 정점이 같은 색이라 삼각형 안에서 밝기가 변하지 않는다.
+        /// </summary>
+        void EmitFlatTriangle(int a, int b, int c, Vector3 faceNormal)
+        {
+            if (flatCount + 3 > flatVertices.Length) System.Array.Resize(ref flatVertices, flatVertices.Length * 2);
+
+            Color32 color = ShadedColor(quadMat, faceNormal);
+            flatVertices[flatCount++] = new Vertex { position = vertices[a].position, normal = faceNormal, color = color };
+            flatVertices[flatCount++] = new Vertex { position = vertices[b].position, normal = faceNormal, color = color };
+            flatVertices[flatCount++] = new Vertex { position = vertices[c].position, normal = faceNormal, color = color };
         }
 
         /// <summary>꼭짓점 8개 밀도를 번호로 읽는 작은 값 묶음.</summary>

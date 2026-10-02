@@ -55,6 +55,13 @@ namespace ProjectMine.EditorTools
             int exitCode = 0;
             try
             {
+                // 환경변수 SHOT_FLAT=1/0 이면 면 음영 방식(SurfaceNetsMesher.FlatShading)을 그 값으로 두고 찍는다 — 같은 코드에서 A/B 를 찍으려는 것.
+                // 안 주면 코드의 기본값 그대로. 장면은 이 줄 뒤에 월드를 만들므로 메쉬에 이 값이 반영된다.
+                string flatEnv = Environment.GetEnvironmentVariable("SHOT_FLAT");
+                if (!string.IsNullOrWhiteSpace(flatEnv))
+                    SurfaceNetsMesher.FlatShading = flatEnv.Trim() == "1" || flatEnv.Trim().Equals("true", StringComparison.OrdinalIgnoreCase);
+                Debug.Log($"[검증] 면 음영 방식: {(SurfaceNetsMesher.FlatShading ? "플랫(각진)" : "부드러움")}");
+
                 if (!ValidateAllShaders()) exitCode = 1;
                 if (CaptureTerrainScenes(GetOutputDir(), EnvList("SHOT_ONLY")) > 0) exitCode = 1;
             }
