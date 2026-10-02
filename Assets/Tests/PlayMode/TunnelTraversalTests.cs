@@ -271,6 +271,63 @@ namespace ProjectMine.Tests
             Assert.IsEmpty(failures, string.Join(" / ", failures));
         }
 
+        [UnityTest]
+        public IEnumerator PlayerMiner_드릴로_눈높이_수평_굴착한_굴은_서서_끝까지_통과할_수_있다()
+        {
+            // SPEC 20-3: 드릴(r=1.6)은 눈높이(1.56m)에서 수평으로 겨눠도 굴 바닥이 발 근처에 닿아 서서 지나간다는 설계다.
+            // 곡괭이 굴(엎드려 통과, 위 테스트)과 짝이 되는 반대편 증명 — 진짜 PlayerMiner(구 중심 고정)로 파고 진짜 Tick 으로 서서 걷는다.
+            var report = new StringBuilder("[검증] 진짜 PlayerMiner(드릴 r=1.6)로 눈높이 수평 굴착 → 서서 진짜 Tick 으로 통과\n");
+            var failures = new List<string>();
+
+            var cases = new (string label, Vector3 foot, Vector3 dir, bool weakStone)[]
+            {
+                ("동쪽 벽(+x) 자연 지층", new Vector3(LandingX, LandingY, LandingZ), Vector3.right, false),
+                ("북쪽 벽(+z) 약한 돌", new Vector3(LandingX, LandingY, LandingZ), Vector3.forward, true),
+            };
+
+            foreach (var c in cases)
+            {
+                float eyeY = c.foot.y + controller.EyeHeight;
+                if (c.weakStone)
+                {
+                    Vector3 a = c.foot, b = c.foot + c.dir * 10f;
+                    rig.UniformMaterial(new Vector3(Mathf.Min(a.x, b.x) - 4f, -10f, Mathf.Min(a.z, b.z) - 4f),
+                                        new Vector3(Mathf.Max(a.x, b.x) + 4f, -1f, Mathf.Max(a.z, b.z) + 4f), BlockType.WeakStone);
+                }
+
+                int frames = DigWithMiner(c.foot, c.dir, PickaxeTier.Drill, 2400);
+                yield return new WaitForFixedUpdate();
+
+                Vector3 mouth = c.foot + c.dir * 1.5f;
+                Vector3 origin = new Vector3(mouth.x, eyeY, mouth.z) + c.dir * 1.0f;
+                float depth = Physics.Raycast(origin, c.dir, out var endHit, 12f, ~0, QueryTriggerInteraction.Ignore) ? endHit.distance : 12f;
+                float floorY = rig.GroundY(origin.x + c.dir.x * 0.5f, origin.z + c.dir.z * 0.5f, eyeY);
+                float endAlong = Vector3.Dot(origin + c.dir * depth - c.foot, c.dir);
+
+                // 선 채로 굴 안으로 걸어 들어간다 — 열린 곳(착지면)에서 출발해 굴 끝 0.9m 앞까지.
+                float yaw = Quaternion.LookRotation(c.dir, Vector3.up).eulerAngles.y;
+                rig.Teleport(c.foot, yaw);
+                rig.Idle(10);
+                float goalAlong = endAlong - 0.9f;
+                var log = rig.Drive(1500, _ => MoveInput.Forward(), l => Vector3.Dot(l.End - c.foot, c.dir) >= goalAlong);
+                bool reached = Vector3.Dot(log.End - c.foot, c.dir) >= goalAlong;
+                int stuck = log.StuckFrames(c.dir, controller.walkSpeed);
+
+                report.AppendLine($"        {c.label}: 미너 {frames}프레임({frames / 60f:0.0}초)에 굴 깊이 약 {depth:0.0}m, 굴 바닥 y={floorY:0.00} (착지면 {LandingY:0.0} 위 {floorY - LandingY:0.00}m); " +
+                                  $"서서 통과 {(reached ? "성공" : "실패")} (끝 위치 {log.End.x:0.00}, {log.End.z:0.00}, 굴 안 진행 {Vector3.Dot(log.End - c.foot, c.dir):0.00}/{goalAlong:0.00}m), 끼임 {stuck}");
+
+                if (depth < 2.0f) failures.Add($"{c.label}: 미너가 굴을 거의 못 팠다 (깊이 {depth:0.0}m)");
+                if (!reached) failures.Add($"{c.label}: 서서 굴 끝까지 못 갔다");
+                if (stuck > 0) failures.Add($"{c.label}: 끼임 {stuck}프레임");
+
+                rig.Teleport(new Vector3(LandingX, LandingY + 0.1f, LandingZ), 90f);
+                rig.Idle(10);
+            }
+
+            Debug.Log(report.ToString());
+            Assert.IsEmpty(failures, string.Join(" / ", failures));
+        }
+
         // --- 3. 실제 이동 ---
 
         [UnityTest]

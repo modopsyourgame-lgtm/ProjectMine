@@ -55,7 +55,7 @@ namespace ProjectMine.Tests
             {
                 if (f.Density[DensityField.Index(i, j, k)] >= DensityScale.Iso) continue;
                 float x = WorldSettings.SampleCenter(i), y = WorldSettings.SampleCenterY(j), z = WorldSettings.SampleCenter(k);
-                bool inTrench = x > 1.5f && x < 15.5f && z > 29.5f && z < 33.5f && y > -5.6f;
+                bool inTrench = x > 1.5f && x < 15.5f && z > 29.5f && z < 33.5f && y > -6.0f;   // 경사로 밑 바닥은 박스 윗면 0.9m 아래 (TerrainGenerator.RampClearance) — 끝(x=11)에서 y≈-5.9
                 if (inTrench) airInside++; else airOutside++;
             }
 
