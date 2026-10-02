@@ -176,6 +176,54 @@ namespace ProjectMine.Tests
             Assert.Greater(progress[progress.Count - 1], 0f);
         }
 
+        public sealed class ProgressCase
+        {
+            public PickaxeTier Tier;
+            public BlockType Host;
+            public float Yc, HalfHeight, HostHalfHeight;
+            public override string ToString() => $"{Tier} {Host}";
+        }
+
+        static readonly ProgressCase[] ProgressCases =
+        {
+            new ProgressCase { Tier = PickaxeTier.Wood, Host = BlockType.Dirt, Yc = -2f, HalfHeight = 1.5f, HostHalfHeight = 1.9f },
+            new ProgressCase { Tier = PickaxeTier.Wood, Host = BlockType.WeakStone, Yc = -7f, HalfHeight = 2.4f, HostHalfHeight = 5.5f },
+            new ProgressCase { Tier = PickaxeTier.Wood, Host = BlockType.HardStone, Yc = -19f, HalfHeight = 2.4f, HostHalfHeight = 5.5f },
+            new ProgressCase { Tier = PickaxeTier.Drill, Host = BlockType.WeakStone, Yc = -7f, HalfHeight = 2.4f, HostHalfHeight = 5.5f },
+            new ProgressCase { Tier = PickaxeTier.Drill, Host = BlockType.HardStone, Yc = -19f, HalfHeight = 2.4f, HostHalfHeight = 5.5f },
+        };
+
+        [UnityTest]
+        public IEnumerator 걸으며_연속_굴착할_때_진행률_표시가_얼마나_오르는지_측정한다([ValueSource(nameof(ProgressCases))] ProgressCase pc)
+        {
+            // 측정만 한다(단언은 최소한). 조준점이 한 자리 파기 기준점에서 반지름의 0.35배 넘게 옮겨 가면 새 자리 파기라 진행률이 0 부터 다시 오른다 —
+            // 연한 재질에서 앞으로 나아가며 파면 표시가 노랑까지 가기 전에 계속 리셋되는지 본다. 값(0.35)은 손맛이라 바꾸지 않는다.
+            var stage = new MiningRig.Stage(b, pc.Host, pc.Yc, halfHeight: pc.HalfHeight, hostHalfHeight: pc.HostHalfHeight);
+            MiningRig.Equip(b, pc.Tier);
+            var pilot = new MiningRig.Pilot(b, stage.EyeAt(4f), Vector3.right);
+            var ledger = new MiningRig.Ledger(miner);
+
+            const int ticks = 200;
+            float max = 0f, sum = 0f, previous = 0f;
+            int resets = 0;
+            for (int t = 0; t < ticks; t++)
+            {
+                pilot.Follow();
+                ledger.Step();
+                float p = miner.Progress01;
+                sum += p;
+                if (p > max) max = p;
+                if (p < previous - 0.05f) resets++;   // 눈에 띄게 줄어들면 새 자리 파기(리셋)로 센다
+                previous = p;
+            }
+
+            Color atMax = Color.Lerp(indicator.idleColor, indicator.breakingColor, max);
+            Debug.Log($"[검증] 걸으며 연속 굴착 {pc.Tier} / {pc.Host} {ledger.Ticks}틱({ledger.Ticks * MiningRig.TickDt:0.#}초, 반지름 {miner.CarveRadius}m, 리셋 거리 {miner.CarveRadius * 0.35f:0.00}m): " +
+                      $"진행률 최대 {max:0.00} / 평균 {sum / ticks:0.00}, 리셋 {resets}번(평균 {(resets > 0 ? (float)ticks / (resets + 1) : ticks):0.#}틱마다), 최대일 때 색 ({atMax.r:0.00}, {atMax.g:0.00}, {atMax.b:0.00}) — 흰 ({indicator.idleColor.r:0.00}, {indicator.idleColor.g:0.00}, {indicator.idleColor.b:0.00}) → 노랑 ({indicator.breakingColor.r:0.00}, {indicator.breakingColor.g:0.00}, {indicator.breakingColor.b:0.00})");
+            Assert.AreEqual(ticks, ledger.Ticks, "측정 중 깎기 틱이 끊겼다");
+            yield return null;
+        }
+
         [UnityTest]
         public IEnumerator 고리_반지름이_도구에_맞게_바뀐다()
         {

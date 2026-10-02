@@ -647,11 +647,13 @@ namespace ProjectMine.Tests
                 max = Mathf.Max(max, hit.Distance);
             }
             float mean = sum / 4f;
+            float eyeHeight = b.PlayerController.EyeHeight;
 
             // 터널 축에서 r + 0.5(지지 반지름) 보다 먼 표본은 하나도 안 바뀐다 — 위아래로 한 칸 더 파는 규칙 같은 것이 없다
             int changed = CountChanged(before, p => Mathf.Sqrt((p.y - stage.Yc) * (p.y - stage.Yc) + (p.z - stage.Zc) * (p.z - stage.Zc)) <= radius + TerrainCarver.EdgeWidth + 1e-3f, out int outside);
             Debug.Log($"[검증] {tier} 터널({reason}, {ledger.Ticks}틱) 단면 반지름(x={x}): {sb}평균 {mean:0.00}m = 고리 반지름 {radius}m 의 {mean / radius * 100:0}%, 바뀐 표본 {changed}개, 축에서 r+0.5 밖 {outside}개\n" +
-                      $"        (조준점이 깎이는 면을 따라 앞으로 가는 연속 굴착이라 구덩이 한 군데를 끝까지 파는 EditMode 측정(고리와 같음)보다 얇다 — 중심이 구가 다 파이기 전에 앞으로 옮겨 간다)");
+                      $"        (조준점이 깎이는 면을 따라 앞으로 가는 연속 굴착이라 구덩이 한 군데를 끝까지 파는 EditMode 측정(고리와 같음)보다 얇다 — 중심이 구가 다 파이기 전에 앞으로 옮겨 간다)\n" +
+                      $"        눈높이 {eyeHeight:0.00}m 에서 수평으로 겨눠 판 굴의 바닥 = 발보다 {eyeHeight - min:0.00}m 위 (고리 반지름 기준이면 {eyeHeight - radius:0.00}m; 걸어 오를 수 있는 단차 stepOffset 은 최대 0.3m)");
             Assert.AreEqual(0, outside, "구 지지 반지름(r+0.5) 밖(터널 위·아래·옆)의 표본이 바뀌었다");
             Assert.LessOrEqual(max, radius + 0.1f, $"{tier} 터널이 고리 반지름보다 넓다");
             Assert.GreaterOrEqual(min, radius * 0.6f, $"{tier} 터널이 고리 반지름의 60% 보다 얇다 — 범위 표시가 실제 굴과 너무 다르다");

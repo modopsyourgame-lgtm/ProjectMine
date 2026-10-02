@@ -20,7 +20,8 @@ namespace ProjectMine.Tests
     /// Update/LateUpdate(VoxelWorld 재생성)/물리까지 포함된 진짜 프레임 간격을 본다 — 60fps(captureDeltaTime=1/60) 로 10초(600프레임, 깎기 틱 200번).
     ///
     /// -nographics 배치모드라 GPU/렌더 비용은 빠져 있다 — CPU 스파이크만 본 값이다.
-    /// 프레임 간격은 Time.unscaledDeltaTime 이 아니라 Stopwatch 로 잰다: captureDeltaTime 이 켜져 있으면 그 값이 고정으로 읽혀서 실제 시간이 아니다.
+    /// 프레임 간격은 Stopwatch 로 잰다. Time.unscaledDeltaTime 도 같이 읽어 로그에 남긴다 — 실측: captureDeltaTime(고정 시간 증분)이 켜진 상태에서도
+    /// 그 값은 고정값이 아니라 실제 프레임 간격을 따라간다(로그의 "unscaledDeltaTime" 평균이 Stopwatch 평균과 같다). 단언은 Stopwatch 값으로 한다.
     /// 깎기 틱은 20Hz 라 60fps 에서 세 프레임에 한 번만 돈다 — 평균이 희석되지 않게 "틱이 돈 프레임" 만 따로도 낸다.
     ///
     /// 잡음: 다른 Unity/빌드가 같은 컴퓨터에서 도는 동안 아무 일도 안 하는 프레임에도 20~45ms 가 튄다(실측: 깎기 틱이 없고 다시 만든 청크도 0개인 프레임).
@@ -103,6 +104,7 @@ namespace ProjectMine.Tests
             public int Frame;
             public double Ms;
             public double TickMs;   // PlayerMiner.Tick 안(조준 레이마칭 + 깎기 계산)에 쓴 시간
+            public double UnscaledMs;   // Time.unscaledDeltaTime (참고용)
             public bool Ticked;
             public int Rebuilt;
             public float MeshMs, UploadMs, ColliderMs;
@@ -164,6 +166,7 @@ namespace ProjectMine.Tests
                     Frame = f,
                     Ms = (now - last) * 1000.0 / Stopwatch.Frequency,
                     TickMs = (t1 - t0) * 1000.0 / Stopwatch.Frequency,
+                    UnscaledMs = Time.unscaledDeltaTime * 1000.0,
                     Ticked = ticked,
                     Rebuilt = world.LastRebuiltChunkCount,
                     MeshMs = world.LastFlushMeshMs,
@@ -213,6 +216,7 @@ namespace ProjectMine.Tests
             sb.AppendLine($"        잡음 바닥(깎기 없이 {BaselineFrames}프레임): 평균 {baseline.Average():0.00}  p95 {Percentile(baseline, 0.95):0.00}  p99 {Percentile(baseline, 0.99):0.00}  최악 {baseline.Max():0.00} ms");
             sb.AppendLine($"        시도: {attempts}");
             sb.AppendLine($"        틱 프레임 평균 단계별: Tick(조준+깎기 계산) {carve.Average(s => s.TickMs):0.00} ms");
+            sb.AppendLine($"        참고 Time.unscaledDeltaTime(captureDeltaTime={Time.captureDeltaTime * 1000f:0.00}ms 상태): 평균 {best.Samples.Average(s => s.UnscaledMs):0.00} / 최소 {best.Samples.Min(s => s.UnscaledMs):0.00} / 최대 {best.Samples.Max(s => s.UnscaledMs):0.00} ms (Stopwatch 평균 {all.Average():0.00} ms)");
             foreach (var s in best.Samples.OrderByDescending(x => x.Ms).Take(3))
             {
                 double flush = s.MeshMs + s.UploadMs + s.ColliderMs;
