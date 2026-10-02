@@ -296,6 +296,7 @@ namespace ProjectMine.Game
             Miner.world = world;
             Miner.cam = PlayerCamera;
             Miner.Inventory = Inventory;
+            Miner.groundBlocker = surface != null ? surface.EntranceRamp : null;   // B-1: 경사로 박스 위를 겨누면 그 밑 지형이 조준되지 않게
             Miner.Unequip();   // SPEC 1장 루프: 사금을 팔아 나무 곡괭이부터 산다
 
             Panning = playerGo.AddComponent<GoldPanning>();

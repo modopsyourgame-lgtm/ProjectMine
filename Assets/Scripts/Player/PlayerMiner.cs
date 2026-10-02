@@ -181,8 +181,8 @@ namespace ProjectMine.Player
         public ItemType TargetDrop { get; private set; }
 
         /// <summary>
-        /// 깎기 진행률 0~1 — 이번 "한 자리 파기" 동안 구 안의 깎을 수 있는 질량이 얼마나 줄었는가 (조준점이 반지름의 0.35배
-        /// 이상 옮겨가거나 손을 떼면 처음부터). 표시 색이 흰색에서 노랑으로 차오르는 데 쓴다.
+        /// 깎기 진행률 0~1 — 이번 "한 자리 파기"(고정된 구 하나) 동안 그 구 안의 깎을 수 있는 질량이 얼마나 줄었는가 (구가 다 파이거나
+        /// 시선이 구 중심에서 반지름의 0.35배 이상 벗어나거나 손을 떼면 처음부터). 표시 색이 흰색에서 노랑으로 차오르는 데 쓴다.
         /// </summary>
         public float Progress01 { get; private set; }
 
@@ -202,8 +202,25 @@ namespace ProjectMine.Player
 
         float carveClock;
         Vector3 sessionAnchor;
+        Vector3 sessionNormal;
         bool sessionActive;
         float sessionMass0;
+
+        /// <summary>직전 틱이 이 구에서 아무것도 못 깎았는가(구가 다 파였거나 남은 게 못 깎는 재질). 참이면 다음 프레임에 새 점을 잡는다.</summary>
+        bool anchorSpent;
+
+        /// <summary>앞 구를 다 파고 남은 작업량 (경도·m³). 다음 구의 첫 틱에 더한다.</summary>
+        float carryWork;
+
+        /// <summary>한 틱에 이 부피(m³) 이하밖에 못 깎으면 그 구는 다 판 것으로 본다 (밀도는 1/32768 단위라 그보다 작은 몫은 반올림에 먹힌다).</summary>
+        const float SpentVolume = 1e-5f;
+
+        /// <summary>
+        /// 지금 깎는 구의 중심과 그 자리의 표면 법선. 깎는 동안에는 처음 겨눈 점에 고정되고(조준점은 깎는 만큼 물러난다), 아니면 조준점이다.
+        /// 범위 표시 고리가 이것을 따라가야 "고리 = 실제로 파이는 구" 가 된다.
+        /// </summary>
+        public Vector3 CarveCenter => sessionActive ? sessionAnchor : TargetPoint;
+        public Vector3 CarveNormal => sessionActive ? sessionNormal : TargetNormalF;
 
         void Update()
         {
@@ -244,27 +261,40 @@ namespace ProjectMine.Player
                 EndSession();
                 wasMining = false;
                 carveClock = 0f;
+                carryWork = 0f;
                 return;
             }
 
             if (!wasMining) { wasMining = true; MiningStarted?.Invoke(); }
 
-            // 조준점이 많이 옮겨가면 새 자리 파기 — 진행률 기준을 다시 잡는다.
-            if (sessionActive && (hit.Point - sessionAnchor).sqrMagnitude > Sqr(CarveRadius * 0.35f)) EndSession();
+            // 한 자리 파기는 처음 겨눈 점을 구 중심으로 고정해 그 구를 끝까지 깎는다. 조준점(밀도 0.5 면에 닿는 점)은 깎는 만큼 안쪽으로
+            // 물러나므로 매 틱 조준점을 따라가면 구가 다 파이기 전에 중심이 앞으로 가 버려 굴이 고리보다 얇아졌다(곡괭이 80%, 드릴 74% — 실측).
+            // 조준선이 그 중심 근처(반지름의 0.35배)를 계속 지나는 동안만 고정이고, 시선이 벗어나거나 구가 다 파이면 새 자리다.
+            if (sessionActive && (anchorSpent || DistanceToRaySqr(sessionAnchor, cam.transform.position, cam.transform.forward) > Sqr(CarveRadius * 0.35f)))
+                EndSession();
 
             float interval = 1f / Mathf.Max(1f, carveTickHz);
             carveClock += deltaTime;
             int ticks = 0;
             while (carveClock >= interval - 1e-5f && ticks < MaxTicksPerFrame)
             {
-                CarveTick(hit.Point, interval);
+                CarveTick(sessionActive ? sessionAnchor : hit.Point, hit.Normal, interval);
                 carveClock -= interval;
                 ticks++;
+                if (anchorSpent) break;   // 이 구는 다 팠다 — 남은 틱은 다음 프레임에 새로 겨눈 점에서 (조준점은 이미 안쪽으로 물러나 있다)
             }
             if (ticks == MaxTicksPerFrame) carveClock = 0f;   // 밀린 틱은 버린다 — 한 프레임에 몰아 깎지 않는다
         }
 
         static float Sqr(float v) => v * v;
+
+        /// <summary>점 p 에서 광선(origin, 단위 dir)까지 거리의 제곱. 광선 뒤쪽이면 origin 까지 거리.</summary>
+        static float DistanceToRaySqr(Vector3 p, Vector3 origin, Vector3 dir)
+        {
+            Vector3 v = p - origin;
+            float t = Vector3.Dot(v, dir);
+            return t <= 0f ? v.sqrMagnitude : (v - dir * t).sqrMagnitude;
+        }
 
         /// <summary>조준선이 밀도 지형 앞에서 지상 구조물(<see cref="groundBlocker"/>)에 먼저 닿는가.</summary>
         bool BlockedByGround(Vector3 origin, Vector3 direction, float terrainDistance)
@@ -316,14 +346,25 @@ namespace ProjectMine.Player
             Blocker = MiningBlocker.None;
         }
 
-        void CarveTick(Vector3 center, float dt)
+        void CarveTick(Vector3 center, Vector3 normal, float dt)
         {
             PrepareOreLimits();
 
-            float work = CarveSpeed * dt;
+            float baseWork = CarveSpeed * dt;
+            float work = baseWork + carryWork;
+            carryWork = 0f;
             carver.Carve(world, center, CarveRadius, work, pickaxeTier, blocked, volumeCap, LastCarve);
             CarveTickCount++;
             TotalCarvedVolume += LastCarve.RemovedVolume;
+
+            // 이 구를 다 팠는가: 남은 깎을 질량이 처음의 0.1% 이하(밀도는 1/32768 단위라 그 이하는 반올림에 먹힌다)거나 아예 한 틱을 못 깎았다.
+            float mass0 = sessionActive ? sessionMass0 : Mathf.Max(LastCarve.MassBefore, 1e-6f);
+            bool exhausted = LastCarve.MassAfter <= Mathf.Max(mass0 * 1e-3f, 1e-4f);
+            anchorSpent = exhausted || LastCarve.RemovedVolume <= SpentVolume;
+
+            // 다 파서 남은 작업은 버리지 않고 다음 구의 첫 틱에 얹는다 — 구 하나 끝낼 때마다 반 틱씩 새면 드릴로 흙을 팔 때 속도가 몇 % 처진다
+            // (속도 = 배율/경도 m³/초 규약, 20장). 인벤 상한(volumeCap)으로 깎이지 못한 몫은 일부러 버리는 것이라 여기 안 들어온다.
+            if (exhausted && LastCarve.WorkSpent > 0f) carryWork = Mathf.Clamp(work - LastCarve.WorkSpent, 0f, baseWork);
 
             // 광석: 깎은 부피를 누적해 1m³ 마다 아이템 1개 (광석 1개 = 광석 재질 1m³, TerrainGenerator.OreVolumePerItem).
             if (LastCarve.RemovedVolume > 0f)
@@ -334,6 +375,7 @@ namespace ProjectMine.Player
             {
                 sessionActive = true;
                 sessionAnchor = center;
+                sessionNormal = normal;
                 sessionMass0 = Mathf.Max(LastCarve.MassBefore, 1e-6f);
             }
             Progress01 = Mathf.Clamp01(1f - LastCarve.MassAfter / sessionMass0);
@@ -390,6 +432,7 @@ namespace ProjectMine.Player
         void EndSession()
         {
             sessionActive = false;
+            anchorSpent = false;
             Progress01 = 0f;
         }
 
@@ -407,6 +450,7 @@ namespace ProjectMine.Player
             Blocker = MiningBlocker.None;
             TargetDrop = ItemType.None;
             carveClock = 0f;
+            carryWork = 0f;
             EndSession();
         }
 

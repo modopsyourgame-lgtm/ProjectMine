@@ -89,7 +89,8 @@ namespace ProjectMine.Player
                 return;
             }
 
-            SetTarget(miner.TargetPoint, miner.TargetNormalF, miner.CarveRadius, ColorFor(miner));
+            // 깎는 동안에는 구 중심이 처음 겨눈 점에 고정되므로 고리도 거기에 둔다 (조준점은 깎는 만큼 물러난다).
+            SetTarget(miner.CarveCenter, miner.CarveNormal, miner.CarveRadius, ColorFor(miner));
         }
 
         /// <summary>

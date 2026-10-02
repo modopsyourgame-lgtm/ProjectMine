@@ -267,7 +267,7 @@ namespace ProjectMine.Player
                 return;
             }
 
-            // 광맥은 MiningBlockerText 가 이미 "[Q] 추출기" 를 낸다(파괴 불가 사유 중 하나) — 여기서 따로 안 만든다.
+            // 광맥은 MiningBlockerText 가 "광맥은 깎을 수 없다" 를 낸다(파괴 불가 사유 중 하나; B-1 에서 추출기 연결은 막혔다) — 여기서 따로 안 만든다.
             ShowStanding(MiningBlockerText.Of(miner.Blocker, miner.TargetType));
         }
 
