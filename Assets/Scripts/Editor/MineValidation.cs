@@ -118,6 +118,11 @@ namespace ProjectMine.EditorTools
             ("entrance", BuildEntranceScene),
         };
 
+        /// <summary>
+        /// B-1 밀도 지형 장면 전부(번호 70~79) — 실제 깎기 코드로 굴·동굴·구덩이를 파고 사진을 찍는다. 진입점은 <see cref="RunTerrainValidation"/>.
+        /// </summary>
+        public static void CaptureTerrainB1(string outputDir) => CaptureTerrainScenes(outputDir, null);
+
         /// <summary>B-1 지형 장면을 전부(또는 only 에 적힌 것만) 찍는다. 파일 이름은 NN_이름.png.</summary>
         /// <returns>예외가 난 장면 수 (0 이면 정상).</returns>
         static int CaptureTerrainScenes(string outputDir, string[] only)
