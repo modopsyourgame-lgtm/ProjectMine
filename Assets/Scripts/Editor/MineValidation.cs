@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using ProjectMine.Items;
 using ProjectMine.Economy;
@@ -55,7 +56,7 @@ namespace ProjectMine.EditorTools
             try
             {
                 if (!ValidateAllShaders()) exitCode = 1;
-                CaptureTerrainB1(GetOutputDir());
+                if (CaptureTerrainScenes(GetOutputDir(), EnvList("SHOT_ONLY")) > 0) exitCode = 1;
             }
             catch (Exception e)
             {
@@ -65,77 +66,904 @@ namespace ProjectMine.EditorTools
             EditorApplication.Exit(exitCode);
         }
 
+        /// <summary>쉼표로 나눈 환경변수. 비었으면 null.</summary>
+        static string[] EnvList(string name)
+        {
+            string raw = Environment.GetEnvironmentVariable(name);
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            return Array.ConvertAll(raw.Split(','), s => s.Trim());
+        }
+
+        // ─────────────────────────────────────────────────────────────────────────────
+        // B-1 밀도 지형 스크린샷 (번호 70번대)
+        //
+        // 장면마다 새 월드를 만들고 실제 깎기 코드(TerrainCarver)로 판다 — 사진이 게임에서 나올 수 있는 모양이어야 한다.
+        // 광맥은 못 깎아서 구덩이 속에 기둥으로 남는다(게임에서도 그렇다). 그래서 굴·동굴은 광맥이 없는 자리를 찾아 파고,
+        // 지층 띠를 보는 긴 구덩이만 광맥 재질을 모암으로 되돌린다(로그에 개수를 남긴다).
+        // 환경변수 SHOT_ONLY=tunnel,cave 처럼 장면 이름을 쉼표로 주면 그 장면만 찍는다.
+        // ─────────────────────────────────────────────────────────────────────────────
+
+        /// <summary>플레이어 눈높이 (지면 위, m).</summary>
+        const float EyeHeight = 1.56f;
+
+        sealed class ShotSpec
+        {
+            public string File;        // "NN_이름.png"
+            public string Caption;
+            public Vector3 Position;
+            public Vector3 LookAt;
+            public float Fov = 60f;
+            public Action Prepare;     // 촬영 직전 (표시기 놓기 등)
+            public Action Cleanup;     // 촬영 직후
+        }
+
+        sealed class TerrainScene
+        {
+            public string Name;
+            public GameObject Root;
+            public VoxelWorld World;
+            public readonly List<ShotSpec> Shots = new List<ShotSpec>();
+        }
+
+        static readonly (string name, Func<TerrainScene> build)[] TerrainSceneBuilders =
+        {
+            ("seams", BuildSeamsScene),
+            ("tunnel", BuildTunnelScene),
+            ("cave", BuildCaveScene),
+            ("lump", BuildLumpScene),
+            ("vein", BuildVeinScene),
+            ("swatch", BuildSwatchScene),
+            ("strata", BuildStrataScene),
+            ("tiers", BuildTiersScene),
+            ("entrance", BuildEntranceScene),
+        };
+
         /// <summary>
-        /// B-1 밀도 지형 장면. 실제 깎기 코드(<see cref="TerrainCarver"/>)로 굴·구덩이를 파고 사진을 찍는다.
-        /// 번호는 70번대 (옛 스크린샷 01~68 뒤).
+        /// B-1 밀도 지형 장면 전부(번호 70~79) — 실제 깎기 코드로 굴·동굴·구덩이를 파고 사진을 찍는다. 진입점은 <see cref="RunTerrainValidation"/>.
         /// </summary>
-        public static void CaptureTerrainB1(string outputDir)
+        public static void CaptureTerrainB1(string outputDir) => CaptureTerrainScenes(outputDir, null);
+
+        /// <summary>B-1 지형 장면을 전부(또는 only 에 적힌 것만) 찍는다. 파일 이름은 NN_이름.png.</summary>
+        /// <returns>예외가 난 장면 수 (0 이면 정상).</returns>
+        static int CaptureTerrainScenes(string outputDir, string[] only)
         {
             Directory.CreateDirectory(outputDir);
 
-            var root = new GameObject("TerrainB1World");
+            var camGo = new GameObject("ValidationCamera");
+            var cam = camGo.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.02f, 0.02f, 0.03f, 1f);
+            cam.nearClipPlane = 0.05f;
+            cam.farClipPlane = 300f;
+
+            int failures = 0;
             try
             {
-                var world = root.AddComponent<VoxelWorld>();
-                world.logStatsOnGenerate = false;
-                world.Generate();
-
-                var carver = new TerrainCarver();
-                var result = new CarveResult();
-
-                // 구 하나를 끝까지 깎는다 (포화할 때까지 — 사진용이라 시간 개념 없이 한 번에).
-                void Dig(Vector3 p, float r, PickaxeTier tier)
+                foreach (var (name, build) in TerrainSceneBuilders)
                 {
-                    for (int i = 0; i < 12; i++)
+                    if (only != null && Array.IndexOf(only, name) < 0) continue;
+
+                    TerrainScene scene = null;
+                    try
                     {
-                        carver.Carve(world, p, r, 40f, tier, null, null, result);
-                        if (result.ChangedSamples == 0) break;
+                        scene = build();
+                        foreach (var shot in scene.Shots)
+                        {
+                            shot.Prepare?.Invoke();
+                            cam.fieldOfView = shot.Fov;
+                            Shoot(cam, outputDir, shot.File, shot.Position, shot.LookAt, shot.Caption);
+                            shot.Cleanup?.Invoke();
+                        }
+                    }
+                    catch (Exception e)
+                    {
+                        failures++;
+                        Debug.LogError($"[검증] 장면 '{name}' 예외: {e}");
+                    }
+                    finally
+                    {
+                        if (scene != null && scene.Root != null) UnityEngine.Object.DestroyImmediate(scene.Root);
                     }
                 }
-
-                // 1) 단면 구덩이: 드릴 구를 격자로 겹쳐 지표에서 깊이 ~27m(암반 B 아래)까지 판다 — 지층·암반층 색 대비용.
-                for (float y = -0.5f; y > -27.5f; y -= 1.0f)
-                    for (float x = 30f; x <= 36f; x += 1.5f)
-                        for (float z = 30f; z <= 36f; z += 1.5f)
-                            Dig(new Vector3(x, y, z), 1.6f, PickaxeTier.Drill);
-
-                // 2) 곡괭이 갱도: 약한 돌 층(깊이 5~6)을 x 방향으로 곡괭이 구 두 줄(위·아래)로 판다 — 서서 지나갈 수 있는 폭.
-                for (float x = 8f; x <= 29.5f; x += 0.5f)
-                {
-                    Dig(new Vector3(x, -5.0f, 33f), 0.8f, PickaxeTier.Iron);
-                    Dig(new Vector3(x, -5.8f, 33f), 0.8f, PickaxeTier.Iron);
-                    Dig(new Vector3(x, -4.4f, 33f), 0.8f, PickaxeTier.Iron);
-                }
-                world.FlushDirtyChunks();
-
-                var camGo = new GameObject("ValidationCamera");
-                var cam = camGo.AddComponent<Camera>();
-                cam.clearFlags = CameraClearFlags.SolidColor;
-                cam.backgroundColor = new Color(0.02f, 0.02f, 0.03f, 1f);
-                cam.nearClipPlane = 0.05f;
-                cam.farClipPlane = 300f;
-                cam.fieldOfView = 60f;
-
-                Shoot(cam, outputDir, "70_b1_overview.png",
-                      new Vector3(22f, 14f, 22f), new Vector3(33f, -12f, 33f),
-                      "B-1 개요: 드릴 구로 판 단면 구덩이와 곡괭이 갱도 입구(지표면은 y=0 평면)");
-
-                Shoot(cam, outputDir, "71_b1_pit_wall_strata.png",
-                      new Vector3(32f, -8f, 33f), new Vector3(37.5f, -11f, 33f),
-                      "B-1 구덩이 벽: 지층(흙/약한 돌/암반 A/단단한 돌) 색 띠 — 둥글게 깎인 벽에도 지층 경계는 수평");
-
-                Shoot(cam, outputDir, "72_b1_pickaxe_tunnel.png",
-                      new Vector3(10f, -4.4f, 33f), new Vector3(24f, -4.7f, 33f),
-                      "B-1 곡괭이 갱도 안 (눈높이 1.56m, 반지름 0.8m 구 두 줄 + 윗줄)");
-
-                Shoot(cam, outputDir, "73_b1_pit_deep.png",
-                      new Vector3(33f, -18f, 31.5f), new Vector3(33f, -26f, 37f),
-                      "B-1 구덩이 깊은 곳: 단단한 돌 / 암반 B(자주) / 심층암 경계");
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(camGo);
             }
+            return failures;
+        }
+
+        // ── 장면 도구 ──
+
+        static TerrainScene NewTerrainScene(string name)
+        {
+            var root = new GameObject("TerrainB1_" + name);
+            var world = root.AddComponent<VoxelWorld>();
+            world.logStatsOnGenerate = false;
+            world.Generate();
+            return new TerrainScene { Name = name, Root = root, World = world };
+        }
+
+        static readonly TerrainCarver SceneCarver = new TerrainCarver();
+        static readonly CarveResult SceneResult = new CarveResult();
+
+        /// <summary>Dig 누적 기록 — 로그에 숫자를 남기려는 것.</summary>
+        sealed class DigStats
+        {
+            public int Calls;
+            public int Changed;            // 밀도가 바뀐 표본 수의 합
+            public float Removed;          // 깎인 부피 합 (m³)
+            public float BedrockA;         // 그중 암반 A 부피
+            public int SkippedAtEnd;       // 마지막 틱에서 구 안에 남은, 못 깎는 고체 표본 수
+        }
+
+        /// <summary>구 하나를 포화할 때까지 깎는다 (한 번 조준해서 다 파일 때까지 — 시간은 사진에 무의미해서 틱을 몰아 쓴다).</summary>
+        static void Dig(VoxelWorld world, Vector3 p, float r, PickaxeTier tier, bool[] blocked = null, DigStats stats = null)
+        {
+            for (int i = 0; i < 12; i++)
+            {
+                SceneCarver.Carve(world, p, r, 40f, tier, blocked, null, SceneResult);
+                if (stats != null)
+                {
+                    stats.Calls++;
+                    stats.Changed += SceneResult.ChangedSamples;
+                    stats.Removed += SceneResult.RemovedVolume;
+                    stats.BedrockA += SceneResult.VolumeByMaterial[(int)BlockType.BedrockA];
+                    stats.SkippedAtEnd = SceneResult.SkippedSolidSamples;
+                }
+                if (SceneResult.ChangedSamples == 0) break;
+            }
+        }
+
+        /// <summary>
+        /// 구 격자로 파낸 타원형 방 하나. floor 는 방 바닥 중심. 아래 층 구 중심이 바닥 + 1.6, 위 층(안쪽만)이 + 3.2 라
+        /// 천장은 가운데가 4.8m, 가장자리가 3.2m 로 낮아지는 둥근 지붕이다. 구 중심에 결정적인 흔들림(±0.25m)을 줘서 벽이 한결같지 않게 한다.
+        /// </summary>
+        static void CarveRoom(VoxelWorld world, Vector3 floor, int halfX, int halfZ, bool[] blocked = null)
+        {
+            const float step = 1.6f;
+            var rng = new System.Random(4242);
+            float J() => ((float)rng.NextDouble() - 0.5f) * 0.5f;
+
+            for (int iz = -halfZ; iz <= halfZ; iz++)
+            for (int ix = -halfX; ix <= halfX; ix++)
+            {
+                float nx = ix / (halfX + 0.5f), nz = iz / (halfZ + 0.5f);
+                float e = nx * nx + nz * nz;
+                if (e > 1f) continue;
+
+                Vector3 c = floor + new Vector3(ix * step, 0f, iz * step);
+                Dig(world, c + new Vector3(J(), 1.6f, J()), 1.6f, PickaxeTier.Drill, blocked);
+                if (e < 0.55f) Dig(world, c + new Vector3(J(), 3.2f, J()), 1.6f, PickaxeTier.Drill, blocked);
+            }
+        }
+
+        /// <summary>범위 안의 광맥 고체 표본 수.</summary>
+        static int CountVeinSamples(VoxelWorld world, Vector3 min, Vector3 max)
+        {
+            var f = world.Field;
+            int i0 = Mathf.Max(0, WorldSettings.SampleIndexOf(min.x)), i1 = Mathf.Min(DensityField.SX - 1, WorldSettings.SampleIndexOf(max.x));
+            int j0 = Mathf.Max(0, WorldSettings.SampleIndexOfY(min.y)), j1 = Mathf.Min(DensityField.SY - 1, WorldSettings.SampleIndexOfY(max.y));
+            int k0 = Mathf.Max(0, WorldSettings.SampleIndexOf(min.z)), k1 = Mathf.Min(DensityField.SZ - 1, WorldSettings.SampleIndexOf(max.z));
+
+            int count = 0;
+            for (int j = j0; j <= j1; j++)
+            for (int k = k0; k <= k1; k++)
+            for (int i = i0; i <= i1; i++)
+            {
+                int n = DensityField.Index(i, j, k);
+                if (f.Density[n] >= DensityScale.Iso && VeinDistribution.IsVein((BlockType)f.Material[n])) count++;
+            }
+            return count;
+        }
+
+        /// <summary>범위 안의 광맥 재질을 그 깊이의 모암으로 되돌린다 (지층 띠 구덩이 전용). 바꾼 표본 수를 돌려준다.</summary>
+        static int ClearVeins(VoxelWorld world, Vector3 min, Vector3 max)
+        {
+            var f = world.Field;
+            int i0 = Mathf.Max(0, WorldSettings.SampleIndexOf(min.x)), i1 = Mathf.Min(DensityField.SX - 1, WorldSettings.SampleIndexOf(max.x));
+            int j0 = Mathf.Max(0, WorldSettings.SampleIndexOfY(min.y)), j1 = Mathf.Min(DensityField.SY - 1, WorldSettings.SampleIndexOfY(max.y));
+            int k0 = Mathf.Max(0, WorldSettings.SampleIndexOf(min.z)), k1 = Mathf.Min(DensityField.SZ - 1, WorldSettings.SampleIndexOf(max.z));
+
+            int count = 0;
+            for (int j = j0; j <= j1; j++)
+            {
+                byte host = (byte)WorldSettings.BlockAtDepth(TerrainGenerator.DepthOfLayer(j));
+                for (int k = k0; k <= k1; k++)
+                for (int i = i0; i <= i1; i++)
+                {
+                    int n = DensityField.Index(i, j, k);
+                    if (!VeinDistribution.IsVein((BlockType)f.Material[n])) continue;
+                    f.Material[n] = host;
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// 광맥이 없는 터를 찾는다: prefer 에 가까운 순으로 (x,z 2m 격자) 반폭 halfX/halfZ, 높이 yMin~yMax 상자에
+        /// 광맥 표본이 하나도 없는 첫 자리. 입구 트렌치 근처(x&lt;24, z 24~40)와 맵 가장자리는 피한다.
+        /// </summary>
+        static bool FindClearSite(VoxelWorld world, float halfX, float halfZ, float yMin, float yMax, Vector2 prefer, out Vector2 center)
+        {
+            var candidates = new List<Vector2>();
+            for (float x = halfX + 2f; x <= WorldSettings.SizeX - halfX - 2f; x += 2f)
+            for (float z = halfZ + 2f; z <= WorldSettings.SizeZ - halfZ - 2f; z += 2f)
+            {
+                if (x - halfX < 24f && z + halfZ > 24f && z - halfZ < 40f) continue;
+                candidates.Add(new Vector2(x, z));
+            }
+            candidates.Sort((a, b) => (a - prefer).sqrMagnitude.CompareTo((b - prefer).sqrMagnitude));
+
+            foreach (var c in candidates)
+            {
+                if (CountVeinSamples(world, new Vector3(c.x - halfX, yMin, c.y - halfZ), new Vector3(c.x + halfX, yMax, c.y + halfZ)) != 0) continue;
+                center = c;
+                return true;
+            }
+            center = prefer;
+            return false;
+        }
+
+        /// <summary>(x,z) 위 start 높이에서 아래로 마칭해 닿는 바닥 높이. 못 찾으면 NaN.</summary>
+        static float FloorYAt(VoxelWorld world, float x, float z, float startY)
+        {
+            return VoxelRaycast.Raycast(world, new Vector3(x, startY, z), Vector3.down, 12f, out var hit) ? hit.Point.y : float.NaN;
+        }
+
+        /// <summary>서 있는 눈 위치: (x,z) 의 바닥 + 눈높이. 바닥을 못 찾으면 fallbackY.</summary>
+        static Vector3 EyeAt(VoxelWorld world, float x, float z, float startY, float fallbackY)
+        {
+            float floor = FloorYAt(world, x, z, startY);
+            if (float.IsNaN(floor))
+            {
+                Debug.LogWarning($"[검증] 바닥을 못 찾았다 ({x:0.0},{startY:0.0},{z:0.0}) — 눈 높이 {fallbackY:0.00} 로 대신한다");
+                return new Vector3(x, fallbackY, z);
+            }
+            return new Vector3(x, floor + EyeHeight, z);
+        }
+
+        /// <summary>고체 표본 중 구 안에 든 호스트 재질만 mat 로 바꾼다 (밀도는 그대로) — 이미 깎인 벽 뒤에 광석이 묻힌 것처럼 보이게.</summary>
+        static int StampMaterialSphere(VoxelWorld world, Vector3 c, float r, BlockType mat)
+        {
+            var f = world.Field;
+            int i0 = Mathf.Max(0, WorldSettings.SampleIndexOf(c.x - r)), i1 = Mathf.Min(DensityField.SX - 1, WorldSettings.SampleIndexOf(c.x + r));
+            int j0 = Mathf.Max(0, WorldSettings.SampleIndexOfY(c.y - r)), j1 = Mathf.Min(DensityField.SY - 1, WorldSettings.SampleIndexOfY(c.y + r));
+            int k0 = Mathf.Max(0, WorldSettings.SampleIndexOf(c.z - r)), k1 = Mathf.Min(DensityField.SZ - 1, WorldSettings.SampleIndexOf(c.z + r));
+
+            int count = 0;
+            for (int j = j0; j <= j1; j++)
+            for (int k = k0; k <= k1; k++)
+            for (int i = i0; i <= i1; i++)
+            {
+                var p = new Vector3(WorldSettings.SampleCenter(i), WorldSettings.SampleCenterY(j), WorldSettings.SampleCenter(k));
+                if ((p - c).sqrMagnitude >= r * r) continue;
+                int n = DensityField.Index(i, j, k);
+                if (f.Density[n] < DensityScale.Iso || !OreDistribution.CanHostOre((BlockType)f.Material[n])) continue;
+                f.Material[n] = (byte)mat;
+                count++;
+            }
+            if (count > 0) world.MarkDirtyRange(i0, j0, k0, i1, j1, k1);
+            return count;
+        }
+
+        /// <summary>광석 덩어리 하나 (6방향 연결, 같은 재질).</summary>
+        sealed class LumpInfo
+        {
+            public BlockType Type;
+            public int Samples;
+            public Vector3 Centroid, Min, Max;
+            public List<int> Members;   // 표본 번호 (DensityField.Index)
+        }
+
+        /// <summary>
+        /// 덩어리 표본의 재질을 깎기 금지용 임시 번호(255)로 바꾸거나 되돌린다 — 같은 종류의 다른 덩어리는 평소처럼 깎이고
+        /// 이 덩어리만 벽에 혹으로 남게 하려는 것이다 (재질 전체를 막으면 방 안의 다른 구리 덩어리가 바닥에 남는다).
+        /// </summary>
+        const byte ProtectedMaterial = 255;
+
+        static void SetLumpProtected(VoxelWorld w, LumpInfo lump, bool on)
+        {
+            var f = w.Field;
+            foreach (int n in lump.Members) f.Material[n] = on ? ProtectedMaterial : (byte)lump.Type;
+        }
+
+        /// <summary>같은 광석 재질 표본의 연결 덩어리를 크기 내림차순으로 (minSamples 이상만).</summary>
+        static List<LumpInfo> FindLumps(VoxelWorld world, int minSamples, Func<BlockType, bool> isTarget)
+        {
+            var f = world.Field;
+            var visited = new bool[f.Density.Length];
+            var stack = new Stack<int>();
+            var result = new List<LumpInfo>();
+
+            for (int n0 = 0; n0 < f.Density.Length; n0++)
+            {
+                if (visited[n0]) continue;
+                var type = (BlockType)f.Material[n0];
+                if (!isTarget(type) || f.Density[n0] < DensityScale.Iso) continue;
+
+                var info = new LumpInfo { Type = type, Min = Vector3.one * float.MaxValue, Max = Vector3.one * float.MinValue, Members = new List<int>() };
+                Vector3 sum = Vector3.zero;
+                stack.Push(n0);
+                visited[n0] = true;
+                while (stack.Count > 0)
+                {
+                    int n = stack.Pop();
+                    info.Members.Add(n);
+                    int i = n % DensityField.SX, k = n / DensityField.SX % DensityField.SZ, j = n / (DensityField.SX * DensityField.SZ);
+                    var p = new Vector3(WorldSettings.SampleCenter(i), WorldSettings.SampleCenterY(j), WorldSettings.SampleCenter(k));
+                    info.Samples++;
+                    sum += p;
+                    info.Min = Vector3.Min(info.Min, p);
+                    info.Max = Vector3.Max(info.Max, p);
+
+                    TryVisit(f, visited, stack, type, i - 1, j, k);
+                    TryVisit(f, visited, stack, type, i + 1, j, k);
+                    TryVisit(f, visited, stack, type, i, j - 1, k);
+                    TryVisit(f, visited, stack, type, i, j + 1, k);
+                    TryVisit(f, visited, stack, type, i, j, k - 1);
+                    TryVisit(f, visited, stack, type, i, j, k + 1);
+                }
+                if (info.Samples < minSamples) continue;
+                info.Centroid = sum / info.Samples;
+                result.Add(info);
+            }
+            result.Sort((a, b) => b.Samples.CompareTo(a.Samples));
+            return result;
+        }
+
+        static void TryVisit(DensityField f, bool[] visited, Stack<int> stack, BlockType type, int i, int j, int k)
+        {
+            if (!DensityField.InRange(i, j, k)) return;
+            int n = DensityField.Index(i, j, k);
+            if (visited[n] || f.Material[n] != (byte)type || f.Density[n] < DensityScale.Iso) return;
+            visited[n] = true;
+            stack.Push(n);
+        }
+
+        // ── 장면: 이음매 (70) ──
+
+        /// <summary>
+        /// 청크 이음매·법선 점검. 청크는 8m 마다 갈라지므로 (32, -8, 32) 는 청크 8개가 만나는 한 점이다.
+        /// 거기에 구 8개로 작은 방을 파서, 방 벽을 청크 경계 세 평면(x=32, y=-8, z=32)이 지나게 한다 — 틈이나 어두운 줄이 있으면 여기서 보인다.
+        /// </summary>
+        static TerrainScene BuildSeamsScene()
+        {
+            var s = NewTerrainScene("seams");
+            var w = s.World;
+
+            // 청크 모서리(8의 배수 좌표) 중 광맥이 없는 곳을 (32,-8,32) 에 가까운 순으로 찾는다.
+            var corner = new Vector3(32f, -8f, 32f);
+            float best = float.MaxValue;
+            foreach (float cy in new[] { -8f, -16f, -24f })
+            foreach (float cx in new[] { 24f, 32f, 40f, 48f })
+            foreach (float cz in new[] { 32f, 40f, 48f, 24f })
+            {
+                if (cx < 24f + 0.1f && cz > 20f && cz < 44f) continue;
+                var c = new Vector3(cx, cy, cz);
+                if (CountVeinSamples(w, c - Vector3.one * 5f, c + Vector3.one * 5f) != 0) continue;
+                float d = (c - new Vector3(32f, -8f, 32f)).sqrMagnitude;
+                if (d < best) { best = d; corner = c; }
+            }
+
+            var stats = new DigStats();
+            for (int sx = -1; sx <= 1; sx += 2)
+            for (int sy = -1; sy <= 1; sy += 2)
+            for (int sz = -1; sz <= 1; sz += 2)
+                Dig(w, corner + new Vector3(sx * 1.0f, sy * 0.8f, sz * 1.0f), 1.6f, PickaxeTier.Drill, null, stats);
+
+            // 지표의 구덩이도 한 점(32, 0, 32)에서 청크 네 개를 가른다. 드릴 구 하나를 지표에 얹어 판다.
+            Dig(w, new Vector3(32f, -0.3f, 32f), 1.6f, PickaxeTier.Drill);
+            w.FlushDirtyChunks();
+            Debug.Log($"[검증] 이음매 장면: 모서리 {corner} (청크 8개의 공통 꼭짓점), 방 깎은 표본 {stats.Changed:N0}개 / {stats.Removed:0.0}m³, 주변 5m 광맥 표본 0개");
+
+            Vector3 eyeCorner = EyeAt(w, corner.x - 1.1f, corner.z - 1.1f, corner.y, corner.y - 0.9f);
+            s.Shots.Add(new ShotSpec
+            {
+                File = "70_b1_seams_corner_room.png",
+                Position = eyeCorner,
+                LookAt = corner + new Vector3(2f, eyeCorner.y - corner.y + 0.2f, 2f),
+                Caption = $"청크 8개가 만나는 점 {corner} 에 판 방 안 — 벽을 청크 경계 평면 셋이 지나간다. 틈·어두운 줄·검은 면이 없어야 한다",
+            });
+            s.Shots.Add(new ShotSpec
+            {
+                File = "70b_b1_seams_surface_pit.png",
+                Position = new Vector3(28.6f, 1.56f, 28.6f),
+                LookAt = new Vector3(32f, -0.6f, 32f),
+                Caption = "지표 구덩이(32,0,32, 드릴 1.6m) — x=32/z=32 청크 경계가 지표 평면과 구덩이 벽을 가른다",
+            });
+            return s;
+        }
+
+        // ── 장면: 곡괭이 갱도 (71) ──
+
+        /// <summary>
+        /// 곡괭이(반지름 0.8)로 입구 착지면에서 동쪽으로 파 내려간 갱도. 플레이어가 하듯 발치·허리·머리 높이를 번갈아 조준해
+        /// 구 세 개를 한 단계로 판다(폭 약 2.6m, 높이 약 2.6m). 완만한 내리막(약 8도)이라 입구에서 갱도 끝이 한눈에 보인다.
+        /// 광맥은 못 깎아 갱도를 막으므로 이 구간의 광맥만 모암으로 되돌렸다(개수는 로그).
+        /// </summary>
+        static TerrainScene BuildTunnelScene()
+        {
+            var s = NewTerrainScene("tunnel");
+            var w = s.World;
+
+            const float x0 = 15f, x1 = 38f, z = 31.5f, drop = 3.2f, startFloor = -5f;
+            float FloorAt(float x) => startFloor - drop * (x - x0) / (x1 - x0);
+
+            int cleared = ClearVeins(w, new Vector3(x0 - 1f, startFloor - drop - 2f, z - 3.5f), new Vector3(x1 + 2f, startFloor + 3f, z + 3.5f));
+
+            var stats = new DigStats();
+            for (float x = x0; x <= x1 + 0.01f; x += 0.5f)
+            {
+                float floor = FloorAt(x);
+                Dig(w, new Vector3(x, floor + 0.8f, z - 0.55f), 0.8f, PickaxeTier.Iron, null, stats);
+                Dig(w, new Vector3(x, floor + 0.8f, z + 0.55f), 0.8f, PickaxeTier.Iron, null, stats);
+                Dig(w, new Vector3(x, floor + 1.8f, z), 0.8f, PickaxeTier.Iron, null, stats);
+            }
+            w.FlushDirtyChunks();
+
+            float xe = x0 + 1.5f;
+            Vector3 eye = EyeAt(w, xe, z, FloorAt(xe) + 1.8f, FloorAt(xe) + EyeHeight);
+            Vector3 look = new Vector3(x0 + 16f, FloorAt(x0 + 16f) + 1.2f, z);
+            Debug.Log($"[검증] 갱도: x {x0:0.0}~{x1:0.0} z {z:0.0}, 광맥 표본 {cleared}개를 모암으로 되돌림, 틱 {stats.Calls}회, 깎은 표본 {stats.Changed:N0}개 / {stats.Removed:0.0}m³, 눈 {eye}");
+
+            s.Shots.Add(new ShotSpec
+            {
+                File = "71_b1_tunnel_pickaxe.png",
+                Position = eye,
+                LookAt = look,
+                Caption = "곡괭이로 판 갱도 안 — 눈높이(바닥+1.56m), 입구 쪽에서 갱도 끝을 본다",
+            });
+
+            // 71b: 입구 착지면(경사로 끝)에 서서 갱도 입구를 본다 — 플레이어가 처음 만나는 모습.
+            Vector3 eyeMouth = EyeAt(w, 12.6f, z, startFloor + 1.8f, startFloor + EyeHeight);
+            s.Shots.Add(new ShotSpec
+            {
+                File = "71b_b1_tunnel_mouth.png",
+                Position = eyeMouth,
+                LookAt = new Vector3(x0 + 5f, FloorAt(x0 + 5f) + 1.0f, z),
+                Caption = "입구 착지면(x=12.6, 바닥+1.56m)에서 갱도 입구를 본 모습",
+            });
+
+            // 78a~c: 같은 갱도의 막다른 끝에서, 깎일 범위 표시(곡괭이 반지름 0.8m)가 벽·바닥·천장에서 어떻게 보이는지.
+            // 밝은 약한 돌 배경이라 흰 고리에 가장 불리하다. 게임에서는 표시기가 하나뿐이라 장면마다 하나만 놓는다.
+            float xc = x1 - 3.4f;
+            Vector3 eyeEnd = EyeAt(w, xc, z, FloorAt(xc) + 1.8f, FloorAt(xc) + EyeHeight);
+            Vector3 lookEnd = new Vector3(x1 + 0.4f, eyeEnd.y - 0.1f, z);
+            var indicators = new List<CarveIndicator>();
+
+            void AddIndicatorShot(string file, string caption, string name, float az, float el, Color color)
+            {
+                Vector3 aim = AimPoint(w, eyeEnd, lookEnd, az, el);
+                s.Shots.Add(new ShotSpec
+                {
+                    File = file,
+                    Position = eyeEnd,
+                    LookAt = aim,
+                    Caption = caption,
+                    Prepare = () => PlaceIndicators(w, eyeEnd, lookEnd, new[] { new IndicatorSpec(name, az, el, 0.8f, color) }, indicators),
+                    Cleanup = () => ClearIndicators(indicators),
+                });
+            }
+
+            AddIndicatorShot("78a_b1_indicator_wall.png", "깎일 범위 표시 — 막다른 벽에서 (흰색 = 조준만, 곡괭이 반지름 0.8m), 벽까지 약 4m",
+                             "wall", 0f, 0f, IndicatorIdle);
+            AddIndicatorShot("78b_b1_indicator_floor.png", "깎일 범위 표시 — 바닥에서 (노랑 = 깎는 중 70%)",
+                             "floor", 0f, -24f, IndicatorBreaking);
+            AddIndicatorShot("78c_b1_indicator_ceiling.png", "깎일 범위 표시 — 천장에서 (빨강 = 못 깎음)",
+                             "ceiling", 0f, 24f, IndicatorBlocked);
+            return s;
+        }
+
+        /// <summary>눈에서 base 를 향하는 방향을 (az, el)도 돌려 쏴서 닿는 점. 빗나가면 3m 앞.</summary>
+        static Vector3 AimPoint(VoxelWorld w, Vector3 eye, Vector3 baseLook, float az, float el)
+        {
+            Quaternion facing = Quaternion.LookRotation((baseLook - eye).normalized, Vector3.up);
+            Vector3 dir = facing * Quaternion.Euler(-el, az, 0f) * Vector3.forward;
+            return VoxelRaycast.Raycast(w, eye, dir, 14f, out var hit) ? hit.Point : eye + dir * 3f;
+        }
+
+        // ── 깎일 범위 표시기 도구 ──
+
+        static readonly Color IndicatorIdle = new Color(0.95f, 0.95f, 0.95f, 1f);
+        static readonly Color IndicatorBreaking = Color.Lerp(new Color(0.95f, 0.95f, 0.95f, 1f), new Color(1f, 0.78f, 0.15f, 1f), 0.7f);
+        static readonly Color IndicatorBlocked = new Color(0.95f, 0.22f, 0.18f, 1f);
+        static readonly Color IndicatorFull = new Color(0.30f, 0.60f, 1f, 1f);
+
+        /// <summary>눈에서 정면(look 방향)을 기준으로 az(오른쪽 +) / el(위 +) 도만큼 돌린 방향으로 쏴서 표시기 하나를 놓는다.</summary>
+        struct IndicatorSpec
+        {
+            public string Name;
+            public float Azimuth, Elevation, Radius;
+            public Color Color;
+
+            public IndicatorSpec(string name, float azimuth, float elevation, float radius, Color color)
+            {
+                Name = name; Azimuth = azimuth; Elevation = elevation; Radius = radius; Color = color;
+            }
+        }
+
+        static void ClearIndicators(List<CarveIndicator> list)
+        {
+            foreach (var i in list) if (i != null) UnityEngine.Object.DestroyImmediate(i.gameObject);
+            list.Clear();
+        }
+
+        static void PlaceIndicators(VoxelWorld w, Vector3 eye, Vector3 look, IndicatorSpec[] specs, List<CarveIndicator> list)
+        {
+            ClearIndicators(list);
+            Quaternion facing = Quaternion.LookRotation((look - eye).normalized, Vector3.up);
+
+            foreach (var sp in specs)
+            {
+                Vector3 dir = facing * Quaternion.Euler(-sp.Elevation, sp.Azimuth, 0f) * Vector3.forward;
+                if (!VoxelRaycast.Raycast(w, eye, dir, 14f, out var hit))
+                {
+                    Debug.LogWarning($"[검증] 표시기 '{sp.Name}': 조준이 빗나갔다 ({eye} → {dir})");
+                    continue;
+                }
+                var go = new GameObject("CarveIndicator_" + sp.Name);
+                var ind = go.AddComponent<CarveIndicator>();
+                ind.SetTarget(hit.Point, hit.Normal, sp.Radius, sp.Color);
+                list.Add(ind);
+                Debug.Log($"[검증] 표시기 '{sp.Name}': 점 {hit.Point}, 법선 {hit.Normal}, 반지름 {sp.Radius}, 거리 {hit.Distance:0.00}m, 재질 {hit.Type}");
+            }
+        }
+
+        // ── 장면: 드릴 동굴 (72, 78d) ──
+
+        static TerrainScene BuildCaveScene()
+        {
+            var s = NewTerrainScene("cave");
+            var w = s.World;
+
+            // 단단한 돌 층(깊이 12~24) 안의 방. 바닥 -19, 천장 약 -14.2 — 암반 A(-12~-10) 아래에 있어 드릴로 뚫어야 하는 위치다.
+            float floorY = -19f;
+            const int halfX = 3, halfZ = 2;
+            float halfSizeX = halfX * 1.6f + 1.6f, halfSizeZ = halfZ * 1.6f + 1.6f;
+            FindClearSite(w, halfSizeX + 1f, halfSizeZ + 1f, floorY - 1f, floorY + 6f, new Vector2(44f, 44f), out var site);
+            Debug.Log($"[검증] 동굴 자리 ({site.x:0.0}, {site.y:0.0}), 광맥 표본 {CountVeinSamples(w, new Vector3(site.x - halfSizeX, floorY - 1f, site.y - halfSizeZ), new Vector3(site.x + halfSizeX, floorY + 6f, site.y + halfSizeZ))}개");
+
+            var before = w.Field.TotalMass();
+            CarveRoom(w, new Vector3(site.x, floorY, site.y), halfX, halfZ);
+            w.FlushDirtyChunks();
+            Debug.Log($"[검증] 동굴: 깎인 질량 {before - w.Field.TotalMass():0.0}m³ (드릴 구 반지름 1.6m)");
+
+            // 눈은 방 서쪽 끝 바닥 위, 방 안쪽(동북동)을 본다.
+            Vector3 eye = EyeAt(w, site.x - 3.4f, site.y - 1.6f, floorY + 3f, floorY + EyeHeight);
+            Vector3 look = new Vector3(site.x + 2.5f, eye.y + 0.1f, site.y + 1.2f);
+
+            s.Shots.Add(new ShotSpec
+            {
+                File = "72_b1_cave_drill.png",
+                Position = eye,
+                LookAt = look,
+                Caption = "드릴(반지름 1.6m)로 판 큰 동굴 안 — 둥근 천장과 겹친 구 자국의 벽",
+            });
+
+            // 78d: 드릴(1.6)과 곡괭이(0.8) 고리의 크기 차이를 같은 벽에서 비교. 동쪽 벽 가까이 서서 본다.
+            // 드릴 쪽은 흰색, 곡괭이 쪽은 파랑(인벤 가득)으로 칠해 색 하나를 더 보여 준다.
+            Vector3 eyeWall = EyeAt(w, site.x + 2.6f, site.y - 0.8f, floorY + 3f, floorY + EyeHeight);
+            Vector3 lookWall = new Vector3(site.x + 8f, eyeWall.y + 0.3f, site.y - 0.8f);
+            var indicators = new List<CarveIndicator>();
+            s.Shots.Add(new ShotSpec
+            {
+                File = "78d_b1_indicator_radius.png",
+                Position = eyeWall,
+                LookAt = lookWall,
+                Caption = "깎일 범위 표시 반지름 비교: 같은 벽에 드릴(1.6m, 흰색, 왼쪽) / 곡괭이(0.8m, 파랑 = 인벤 가득, 오른쪽)",
+                Prepare = () => PlaceIndicators(w, eyeWall, lookWall, new[]
+                {
+                    new IndicatorSpec("wall_drill", -18f, 2f, 1.6f, IndicatorIdle),
+                    new IndicatorSpec("wall_pick", 16f, 0f, 0.8f, IndicatorFull),
+                }, indicators),
+                Cleanup = () => ClearIndicators(indicators),
+            });
+            return s;
+        }
+
+        // ── 장면: 광석 덩어리 (73) ──
+
+        // 광석 덩어리는 깊이 12~24m(광석이 덜 빽빽한 단단한 돌 층)에서 높이 3m·폭 5.5m 이하인 것 중 가장 큰 것 —
+        // 눈높이에서 벽 3m 앞이면 수직 시야가 3.5m, 수평 시야가 6m 라 그 안에 덩어리가 통째로 들어온다.
+        static TerrainScene BuildLumpScene() =>
+            BuildExposureScene("lump", "73_b1_ore_lump.png", "광석 덩어리", OreDistribution.IsOre, 40, int.MaxValue, 5.0f, 2.5f, 3.0f, 12f, 24f);
+
+        // 광맥은 3m 정육면체라 3m 앞에서는 수직 시야(3.5m)를 거의 다 채운다 — "기둥이 화면을 다 가리지 않게" 4.8m 앞에서 본다.
+        static TerrainScene BuildVeinScene() =>
+            BuildExposureScene("vein", "73b_b1_vein.png", "광맥", VeinDistribution.IsVein, 100, int.MaxValue, 5.0f, 2.6f, 4.8f, 5f, 36f);
+
+        /// <summary>
+        /// 가장 큰 덩어리(광석 덩어리 또는 광맥)를 찾아 그 옆에 방을 판다 — 해당 재질은 깎지 않게 막아(blocked) 덩어리가 벽에서
+        /// 혹처럼 드러나게 한다. 덩어리 목록은 TerrainDiagnostics.OreLumps 와 같은 연결 규칙(6방향·같은 재질)으로 이 파일에서 직접 센다(위치가 필요해서).
+        /// 깊이 창(depthMin~depthMax m) 안에서 못 찾으면 창을 깊이 58 까지 넓힌다. 방 안에 다른 광맥이 걸리면 그 덩어리는 건너뛴다.
+        /// </summary>
+        static TerrainScene BuildExposureScene(string sceneName, string file, string label, Func<BlockType, bool> isTarget,
+                                               int minSamples, int maxSamples, float maxWidth, float maxHeight, float faceDistance,
+                                               float depthMin, float depthMax)
+        {
+            var s = NewTerrainScene(sceneName);
+            var w = s.World;
+
+            var lumps = FindLumps(w, minSamples, isTarget);
+            lumps.RemoveAll(l => l.Samples > maxSamples || (l.Max - l.Min).x > maxWidth || (l.Max - l.Min).z > maxWidth || (l.Max - l.Min).y > maxHeight);
+            var inWindow = lumps.FindAll(l => -l.Centroid.y >= depthMin && -l.Centroid.y <= depthMax);
+            string Describe(LumpInfo l) => $"{l.Type} {l.Samples * WorldSettings.SampleVolume:0.0}m³ @({l.Centroid.x:0.0},{l.Centroid.y:0.0},{l.Centroid.z:0.0})";
+            Debug.Log($"[검증] {label} {lumps.Count}개({minSamples}표본 이상), 깊이 {depthMin}~{depthMax}m 안 {inWindow.Count}개. 창 안 상위: " +
+                      string.Join(", ", inWindow.GetRange(0, Mathf.Min(6, inWindow.Count)).ConvertAll(Describe)));
+
+            // 방향: +x, -x, +z, -z. 방은 덩어리 면에서 바깥으로 타원 반길이 halfAlong 만큼 뻗는다.
+            Vector3[] dirs = { Vector3.right, Vector3.left, Vector3.forward, Vector3.back };
+            const int halfAlong = 3, halfLat = 2;
+            float roomLen = halfAlong * 1.6f + 1.6f;   // 방 중심에서 끝까지 (m)
+            float roomWid = halfLat * 1.6f + 1.6f;
+
+            bool TryBuild(LumpInfo lump)
+            {
+                foreach (var d in dirs)
+                {
+                    bool alongX = Mathf.Abs(d.x) > 0.5f;
+                    float ext = alongX ? (lump.Max.x - lump.Min.x) * 0.5f : (lump.Max.z - lump.Min.z) * 0.5f;
+                    float floorY = lump.Centroid.y - 1.9f;
+                    Vector3 roomCenter = lump.Centroid + d * (ext + roomLen - 0.9f);
+                    roomCenter.y = floorY;
+
+                    float hx = (alongX ? roomLen : roomWid) + 1f, hz = (alongX ? roomWid : roomLen) + 1f;
+                    if (roomCenter.x - hx < 2f || roomCenter.x + hx > 62f || roomCenter.z - hz < 2f || roomCenter.z + hz > 62f) continue;
+                    if (roomCenter.x - hx < 24f && roomCenter.z + hz > 24f && roomCenter.z - hz < 40f) continue;   // 입구 트렌치
+                    var bmin = new Vector3(Mathf.Min(roomCenter.x - hx, lump.Min.x - 1f), floorY - 1f, Mathf.Min(roomCenter.z - hz, lump.Min.z - 1f));
+                    var bmax = new Vector3(Mathf.Max(roomCenter.x + hx, lump.Max.x + 1f), floorY + 6f, Mathf.Max(roomCenter.z + hz, lump.Max.z + 1f));
+                    // 방 상자에 걸린 광맥: 대상이 광맥이면 대상 자신 말고 다른 광맥이 걸린 방향은 건너뛰고,
+                    // 대상이 광석 덩어리면 걸린 광맥을 모암으로 되돌린다(광맥은 못 깎아 방에 기둥으로 남기 때문 — 개수는 로그).
+                    int veinSamples = CountVeinSamples(w, bmin, bmax);
+                    int cleared = 0;
+                    if (VeinDistribution.IsVein(lump.Type))
+                    {
+                        if (veinSamples > lump.Samples) continue;
+                    }
+                    else if (veinSamples > 0)
+                    {
+                        cleared = ClearVeins(w, bmin, bmax);
+                    }
+
+                    var blocked = new bool[256];
+                    blocked[ProtectedMaterial] = true;
+                    bool protect = !VeinDistribution.IsVein(lump.Type);   // 광맥은 어차피 못 깎는다
+                    if (protect) SetLumpProtected(w, lump, true);
+                    CarveRoom(w, roomCenter, alongX ? halfAlong : halfLat, alongX ? halfLat : halfAlong, blocked);
+                    if (protect) SetLumpProtected(w, lump, false);
+                    w.FlushDirtyChunks();
+
+                    // 눈은 덩어리 면(중심에서 반 크기 떨어진 곳)에서 faceDistance 앞.
+                    float standOff = ext + faceDistance;
+                    Vector3 camXZ = lump.Centroid + d * standOff;
+                    Vector3 eye = EyeAt(w, camXZ.x, camXZ.z, floorY + 3f, floorY + EyeHeight);
+                    Debug.Log($"[검증] {label} 장면: {Describe(lump)}, 크기 {lump.Max - lump.Min}, 방 방향 {d}, 방 중심 {roomCenter}, 눈 {eye}, 덩어리까지 {standOff:0.0}m, 방에서 모암으로 되돌린 광맥 표본 {cleared}개");
+
+                    s.Shots.Add(new ShotSpec
+                    {
+                        File = file,
+                        Position = eye,
+                        LookAt = new Vector3(lump.Centroid.x, Mathf.Max(lump.Centroid.y, eye.y - 1f), lump.Centroid.z),
+                        Caption = $"{label}({lump.Type} {lump.Samples * WorldSettings.SampleVolume:0.0}m³)이 벽에서 드러난 모습 — 눈높이, 덩어리 중심까지 {standOff:0.0}m",
+                    });
+                    return true;
+                }
+                return false;
+            }
+
+            foreach (var lump in inWindow)
+                if (TryBuild(lump)) return s;
+
+            foreach (var lump in lumps)
+            {
+                if (-lump.Centroid.y > 58f) continue;
+                if (TryBuild(lump)) return s;
+            }
+
+            Debug.LogWarning($"[검증] {label} 장면: 조건에 맞는 덩어리를 못 찾았다");
+            return s;
+        }
+
+        // ── 장면: 광석 색 견본 (74) ──
+
+        /// <summary>
+        /// 구리·철·금·다이아·에메랄드를 단단한 돌 벽에 박아 모암 대비를 한 장에 본다. 진짜 덩어리는 깊이마다 종류가 달라(다이아·에메랄드는 40 아래)
+        /// 한 장면에 다 못 모이므로 벽 뒤에 광석 재질 구를 묻은 견본이다 — 깎인 벽이 구를 자르는 자리에 원형 광석면이 드러난다.
+        /// </summary>
+        static TerrainScene BuildSwatchScene()
+        {
+            var s = NewTerrainScene("swatch");
+            var w = s.World;
+
+            float floorY = -17f;   // 단단한 돌(깊이 12~24)
+            const int halfX = 3, halfZ = 1;
+            float hx = halfX * 1.6f + 2.6f, hz = halfZ * 1.6f + 2.6f;
+            FindClearSite(w, hx, hz, floorY - 1f, floorY + 6f, new Vector2(44f, 20f), out var site);
+
+            CarveRoom(w, new Vector3(site.x, floorY, site.y), halfX, halfZ);
+            w.FlushDirtyChunks();
+
+            BlockType[] ores = { BlockType.CopperOre, BlockType.IronOre, BlockType.GoldOre, BlockType.DiamondOre, BlockType.EmeraldOre };
+            float zEye = site.y - 0.2f;
+            for (int n = 0; n < ores.Length; n++)
+            {
+                float x = site.x + (n - 2) * 1.4f;
+                float y = floorY + 1.6f;
+                if (!VoxelRaycast.Raycast(w, new Vector3(x, y, zEye), Vector3.forward, 8f, out var hit))
+                {
+                    Debug.LogWarning($"[검증] 견본 {ores[n]}: 벽을 못 찾았다");
+                    continue;
+                }
+                // 벽이 휘어 구가 표본을 몇 개 못 거치면(다이아몬드가 2개였다) 6개 이상이 될 때까지 구를 키운다.
+                int stamped = 0;
+                float radius = 0.72f;
+                for (; radius <= 1.12f && stamped < 6; radius += 0.1f)
+                    stamped += StampMaterialSphere(w, hit.Point - hit.Normal * 0.25f, radius, ores[n]);
+                Debug.Log($"[검증] 견본 {ores[n]}: 벽 (x {x:0.0}, z {hit.Point.z:0.00}), 칠한 표본 {stamped}개 (구 반지름 {radius - 0.1f:0.00}m)");
+            }
+            w.FlushDirtyChunks();
+
+            Vector3 eye = EyeAt(w, site.x, zEye, floorY + 3f, floorY + EyeHeight);
+            s.Shots.Add(new ShotSpec
+            {
+                File = "74_b1_ore_swatch.png",
+                Position = eye,
+                LookAt = new Vector3(site.x, eye.y - 0.1f, site.y + 3f),
+                Caption = "광석 색 견본 — 왼쪽부터 구리·철·금·다이아·에메랄드가 단단한 돌 벽에서 구분되는가 (벽까지 약 3.4m)",
+            });
+            return s;
+        }
+
+        // ── 장면: 지층 띠 (75, 76, 77) ──
+
+        /// <summary>
+        /// 지표에서 깊이 44까지 판 길고 넓은 구덩이(x 24~46, z 약 29~38). 드릴 구를 격자로 겹쳐 판다.
+        /// 한쪽 끝에서 반대쪽 끝 벽을 보면 구덩이 벽의 지층 띠(암반 A 깊이 10~11 / B 25~26 / C 38~39)가 수평으로 가로지른다.
+        /// 광맥 재질은 이 구덩이 안에서만 모암으로 되돌렸다.
+        /// </summary>
+        static TerrainScene BuildStrataScene()
+        {
+            var s = NewTerrainScene("strata");
+            var w = s.World;
+
+            const float xa = 24f, xb = 46f;
+            float[] lanes = { 30.5f, 32f, 33.5f, 35f, 36.5f };
+            int cleared = ClearVeins(w, new Vector3(xa - 3f, -46f, 26f), new Vector3(xb + 3f, 1f, 41f));
+
+            var drill = new DigStats();
+            for (float y = -1.0f; y > -43.0f; y -= 1.5f)
+                for (float x = xa; x <= xb + 0.01f; x += 1.5f)
+                    foreach (float z in lanes)
+                        Dig(w, new Vector3(x, y, z), 1.6f, PickaxeTier.Drill, null, drill);
+            w.FlushDirtyChunks();
+            Debug.Log($"[검증] 지층 구덩이: x {xa}~{xb}, z {lanes[0]}~{lanes[lanes.Length - 1]} (+-1.6), 깊이 0~43. 광맥 표본 {cleared}개를 모암으로 되돌림, " +
+                      $"틱 {drill.Calls}회, 깎은 표본 {drill.Changed:N0}개 / {drill.Removed:0}m³ (그중 암반 A {drill.BedrockA:0.0}m³)");
+
+            float zc = 33.5f;
+            Vector3 farEnd(float y) => new Vector3(xb + 1.4f, y, zc);
+
+            s.Shots.Add(new ShotSpec
+            {
+                File = "75_b1_strata_A_B.png",
+                Position = new Vector3(xa + 0.6f, -17.5f, zc),
+                LookAt = farEnd(-17.5f),
+                Caption = "구덩이 벽 지층 띠(관찰용 카메라 — 구덩이 허공 깊이 17.5): 암반 A(청록, 깊이 10~11)와 암반 B(자주, 25~26)가 수평 띠로 보이는가",
+            });
+            s.Shots.Add(new ShotSpec
+            {
+                File = "76_b1_strata_B_C.png",
+                Position = new Vector3(xa + 0.6f, -32f, zc),
+                LookAt = farEnd(-32f),
+                Caption = "구덩이 벽 지층 띠(관찰용 카메라 — 깊이 32): 암반 B(자주)와 암반 C(거의 검정, 38~39), 아래 규암(남색)",
+            });
+
+            return s;
+        }
+
+        // ── 장면: 곡괭이 등급 비교 (77) ──
+
+        /// <summary>
+        /// 눈높이(바닥 -12.6 + 1.56 = -11.04)가 암반 A 띠(y -12~-10)의 한가운데에 오도록 드릴로 판 작은 방 안에서, 그 벽의 띠 높이에
+        /// 곡괭이(반지름 0.8m)를 세 번 조준한다 — 게임과 같이 조준점 재질을 그 티어가 못 깎으면 아무것도 안 깎는다.
+        ///   왼쪽  나무로 띠 한가운데(y -11) 조준: 못 깎음 (빨강 고리)
+        ///   가운데 나무로 띠 바로 위(y -9.7, 약한 돌) 조준: 위쪽 돌만 깎이고 띠는 평평하게 남음
+        ///   오른쪽 철로 띠 한가운데 조준: 띠째 깎임
+        /// </summary>
+        static TerrainScene BuildTiersScene()
+        {
+            var s = NewTerrainScene("tiers");
+            var w = s.World;
+
+            const float floorY = -12.6f;
+            const int halfX = 2, halfZ = 1;
+            float hx = halfX * 1.6f + 1.6f + 1f, hz = halfZ * 1.6f + 1.6f + 1f;
+            FindClearSite(w, hx, hz, floorY - 1f, floorY + 6f, new Vector2(44f, 20f), out var site);
+            CarveRoom(w, new Vector3(site.x, floorY, site.y), halfX, halfZ);
+            w.FlushDirtyChunks();
+
+            float zEye = site.y + 0.8f;   // 벽(약 site.y+3.2)까지 2.4m
+            Vector3 eye = EyeAt(w, site.x, zEye, floorY + 3f, floorY + EyeHeight);
+            Debug.Log($"[검증] 곡괭이 비교 방: 자리 ({site.x:0.0},{site.y:0.0}), 눈 {eye} (띠 한가운데 y -11 과 {Mathf.Abs(eye.y + 11f):0.00}m 차이)");
+
+            float[] tx = { site.x - 1.7f, site.x, site.x + 1.7f };
+            float[] ty = { -11.0f, -9.7f, -11.0f };
+            PickaxeTier[] tt = { PickaxeTier.Wood, PickaxeTier.Wood, PickaxeTier.Iron };
+            string[] names = { "나무 @띠 한가운데", "나무 @띠 바로 위", "철 @띠 한가운데" };
+            var wallHits = new Vector3[3];
+            var stats = new DigStats[3];
+            for (int n = 0; n < 3; n++)
+            {
+                stats[n] = new DigStats();
+                if (!VoxelRaycast.Raycast(w, new Vector3(tx[n], ty[n], zEye), Vector3.forward, 8f, out var hit))
+                {
+                    Debug.LogWarning($"[검증] 곡괭이 비교 {names[n]}: 벽을 못 찾았다");
+                    continue;
+                }
+                wallHits[n] = hit.Point;
+                bool gate = BlockDatabase.CanBreak(hit.Type, tt[n]);
+                if (gate) Dig(w, hit.Point, 0.8f, tt[n], null, stats[n]);
+                Debug.Log($"[검증] 곡괭이 비교 {names[n]}: 조준점 {hit.Point} 재질 {hit.Type}, 거리 {hit.Distance:0.00}m, 관문 통과={gate}, " +
+                          $"바뀐 표본 {stats[n].Changed}개, 깎인 부피 {stats[n].Removed:0.000}m³ (암반 A {stats[n].BedrockA:0.000}m³), 구 안에 남은 못 깎는 고체 {stats[n].SkippedAtEnd}개");
+            }
+            w.FlushDirtyChunks();
+
+            var indicators = new List<CarveIndicator>();
+            s.Shots.Add(new ShotSpec
+            {
+                File = "77_b1_pickaxe_tiers.png",
+                Position = eye,
+                LookAt = new Vector3(site.x, eye.y + 0.3f, site.y + 5f),
+                Caption = "곡괭이 등급 비교(왼쪽부터): 나무로 암반 A 한가운데 조준=못 깎음(빨강 고리) / 나무로 띠 바로 위 조준=띠만 평평하게 남음 / 철로 조준=띠째 깎임 (눈높이, 벽까지 약 2.4m)",
+                Prepare = () =>
+                {
+                    ClearIndicators(indicators);
+                    if (wallHits[0] == Vector3.zero) return;
+                    var go = new GameObject("CarveIndicator_wood_blocked");
+                    var ind = go.AddComponent<CarveIndicator>();
+                    ind.SetTarget(wallHits[0], w.Field.SurfaceNormal(wallHits[0]), 0.8f, IndicatorBlocked);
+                    indicators.Add(ind);
+                },
+                Cleanup = () => ClearIndicators(indicators),
+            });
+            return s;
+        }
+
+        // ── 장면: 입구 (79) ──
+
+        /// <summary>지상 평지에서 경사로 입구를 내려다보는 장면. 경사로 박스는 SurfaceWorld 가 만든다.</summary>
+        static TerrainScene BuildEntranceScene()
+        {
+            var s = NewTerrainScene("entrance");
+
+            var surfaceGo = new GameObject("SurfaceWorld");
+            surfaceGo.transform.SetParent(s.Root.transform, false);
+            surfaceGo.AddComponent<SurfaceWorld>().Build(s.World);
+
+            float rampZ = 31.5f;
+            s.Shots.Add(new ShotSpec
+            {
+                File = "79_b1_entrance.png",
+                Position = new Vector3(0.6f, 1.56f, rampZ),
+                LookAt = new Vector3(12f, -4.6f, rampZ),
+                Caption = "광산 입구 앞(x=0.6, 트렌치 시작 1.4m 전)에서 경사로 아래를 내려다본 모습 (눈높이 1.56m): 경사로 박스, 트렌치 벽, 착지면",
+            });
+            s.Shots.Add(new ShotSpec
+            {
+                File = "79b_b1_entrance_rim.png",
+                Position = new Vector3(3.2f, 1.56f, 29.2f),
+                LookAt = new Vector3(11f, -4f, 31.8f),
+                Caption = "트렌치 가장자리(z=29.2)에 서서 경사로 아래를 본 모습 (눈높이 1.56m)",
+            });
+            s.Shots.Add(new ShotSpec
+            {
+                File = "79c_b1_entrance_ground.png",
+                Position = new Vector3(-12f, 1.56f, rampZ),
+                LookAt = new Vector3(8f, -1.5f, rampZ),
+                Caption = "지상 평지(x=-12)에서 광산 입구 쪽을 본 모습 — 지상 박스 바닥(초록)과 광산 지표(흙)가 y=0 에서 이어진다",
+            });
+            return s;
         }
 
         static string GetOutputDir()

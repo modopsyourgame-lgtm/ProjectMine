@@ -49,7 +49,35 @@ namespace ProjectMine.Voxel
         static readonly int[] EdgeA = { 0, 2, 4, 6, 0, 1, 4, 5, 0, 1, 2, 3 };
         static readonly int[] EdgeB = { 1, 3, 5, 7, 2, 3, 6, 7, 4, 5, 6, 7 };
 
-        // 재질 -> 색 / 가중치. 광석·광맥은 가중치를 키워 모암과 섞여도 덩어리 색이 살게 한다.
+        // ── 색 ──
+        //
+        // 정점 색 = 재질 색 x 법선 음영 (조명이 없는 씬이라 구워 넣는다). 스크린샷으로 확인한 사실 둘:
+        //
+        //  1) 이 프로젝트는 Linear 색 공간인데 VoxelUnlit 이 정점 색 바이트를 **선형 값 그대로** 출력하고 프레임버퍼가 sRGB 로 인코딩한다.
+        //     그래서 화면 색은 재질 색보다 밝고 대비가 눌린다(BedrockA (40,110,118) x 음영 약 0.8 이 스크린샷에서 (98,157,162) 로 찍혔다).
+        //     음영 계수는 그 위에서 s^0.45 로 눌려 보여서, 옛 6면 음영(위 1.00 / 아래 0.42 / ±x 0.78 / ±z 0.62)이 화면에서는
+        //     1.00 / 0.67 / 0.89 / 0.80 으로 나왔다 — 입체감이 약한 이유 중 하나다. <see cref="ShadeGamma"/> 가 이를 보정한다.
+        //  2) 정점 색은 삼각형 안에서 보간되므로 재질 경계는 정점 하나(0.5m)만큼은 번진다. 정점을 쪼개거나 셰이더가 재질을 알지 않는 한
+        //     더 선명하게 할 수 없다. 대신 이 셀의 8 꼭짓점 색을 평균내지 않고(경계가 0.5~1m 로 번졌다) 정점에 가장 가까운 고체 꼭짓점의
+        //     재질 하나를 고른다.
+
+        /// <summary>
+        /// 음영 계수를 이 값으로 거듭제곱해서 구워 넣는다. VoxelUnlit 이 정점 색을 선형으로 내보내 프레임버퍼가 다시 sRGB 로 올리므로(위 1),
+        /// 2.2 제곱을 미리 해 두면 화면에서 음영 비율이 <see cref="Shade"/> 에 적은 값 그대로 보인다.
+        /// **셰이더가 정점 색을 sRGB 로 보고 선형으로 바꾸는 한 줄(SRGBToLinear)을 갖게 되면 이 값을 1 로 되돌려야 한다** — 안 그러면 두 번 어두워진다.
+        /// </summary>
+        public const float ShadeGamma = 2.2f;
+
+        /// <summary>
+        /// 재질 색도 선형으로 바꿔 굽는다(켜면 화면에 BlockDatabase 색이 그대로 나온다 — 훨씬 어둡고 선명하다). 기본은 꺼짐:
+        /// 지금까지 모든 화면이 밝은 팔레트였고, 켜면 지형 전체가 어두워져 설치물(컨베이어·기계 등 정상 색 공간으로 그려지는 것들)과의 색 대비도
+        /// 달라지는 전역 룩 결정이다.
+        /// 켤 때는 8비트라 아주 어두운 색(바닥 암반 등)에서 띠가 질 수 있다 — 근본 해결은 셰이더 쪽 변환이고, 그러면 이건 꺼 둔 채
+        /// <see cref="ShadeGamma"/> 만 1 로 바꾸면 된다. 필드(const 아님)인 이유: 켜고 끄는 분기가 컴파일 경고(CS0162)를 안 내게.
+        /// </summary>
+        public static readonly bool LinearPalette = false;
+
+        // 재질 -> 색 / 가중치. 광석·광맥은 가중치로 "가까운 승부" 에서 이긴다.
         static readonly Color32[] MaterialColor = BuildMaterialColors();
         static readonly float[] MaterialWeight = BuildMaterialWeights();
 
@@ -58,9 +86,14 @@ namespace ProjectMine.Voxel
             var table = new Color32[256];
             for (int i = 0; i < table.Length; i++) table[i] = new Color32(255, 0, 255, 255);
             foreach (BlockType t in System.Enum.GetValues(typeof(BlockType)))
-                table[(int)t] = BlockDatabase.Color(t);
+            {
+                Color32 c = BlockDatabase.Color(t);
+                table[(int)t] = LinearPalette ? new Color32(ToLinearByte(c.r), ToLinearByte(c.g), ToLinearByte(c.b), 255) : c;
+            }
             return table;
         }
+
+        static byte ToLinearByte(byte srgb) => (byte)Mathf.RoundToInt(Mathf.GammaToLinearSpace(srgb / 255f) * 255f);
 
         static float[] BuildMaterialWeights()
         {
@@ -71,8 +104,18 @@ namespace ProjectMine.Voxel
             return table;
         }
 
-        /// <summary>정점 색을 섞을 때 광석/광맥 표본이 갖는 가중치 (모암 1). 클수록 덩어리 색이 진하다.</summary>
-        public const float OreColorWeight = 3f;
+        /// <summary>
+        /// 광석/광맥 표본이 정점 색을 고르는 "거리 점수" 에 곱해지는 가중치 (모암 1). 1.5 면 모암 꼭짓점이 광석 꼭짓점보다 1.5배 가까워야 모암이 이긴다 —
+        /// 작은 광석 덩어리가 모암에 먹히지 않을 만큼만 올렸다(3 으로 두면 덩어리가 실제보다 눈에 띄게 부풀어 보였다).
+        /// </summary>
+        public const float OreColorWeight = 1.5f;
+
+        /// <summary>
+        /// 정점에서 똑같이 가까운 꼭짓점끼리 겨룰 때(지층 경계 줄의 정점은 위·아래 꼭짓점이 정확히 같은 거리다) 위쪽 표본에 주는 덤.
+        /// 안 두면 매번 같은 줄이 어느 쪽이 이길지 흔들리고, 평균으로 되돌리면 경계가 1m 로 번진다. 위쪽이 이기면 층 경계가
+        /// 실제보다 0.25m 아래로 보인다(경계 줄이 위 재질이고, 보간 구간이 그 줄 아래 0.5m).
+        /// </summary>
+        const float UpperTieBias = 0.03f;
 
         readonly ushort[] dens = new ushort[P * P * P];
         readonly byte[] mats = new byte[P * P * P];
@@ -244,20 +287,24 @@ namespace ProjectMine.Voxel
             n = m < 1e-3f ? Vector3.up : n / m;
             v.normal = n;
 
-            // 색: 고체 꼭짓점의 재질 색을 가중 평균. 광석·광맥 표본은 가중치가 커서 덩어리 색이 살아남는다.
-            float r = 0f, g = 0f, bl = 0f, wsum = 0f;
+            // 색: 이 셀의 고체 꼭짓점 중 정점에 가장 가까운 것의 재질 색 (위 "색" 절 2). 가까움 = 정점 위치에 대한 삼선형 가중치,
+            // 광석·광맥은 OreColorWeight 배로 쳐 준다. 정점 위치는 이 셀의 표본 8개로만 정해지므로 이웃 청크와 같은 색이 나온다.
+            float vpx = sx * inv, vpy = sy * inv, vpz = sz * inv;   // 정점의 셀 안 위치 (0..1)
+            float bestScore = -1f;
+            int bestMat = 0;
             for (int c = 0; c < 8; c++)
             {
                 if ((mask >> c & 1) == 0) continue;
                 int idx = b + (c & 1) + (c >> 1 & 1) * StrideY + (c >> 2 & 1) * StrideZ;
                 int mat = mats[idx];
-                float w = MaterialWeight[mat];
-                Color32 col = MaterialColor[mat];
-                r += col.r * w; g += col.g * w; bl += col.b * w;
-                wsum += w;
+                float closeness = ((c & 1) != 0 ? vpx : 1f - vpx) * ((c >> 1 & 1) != 0 ? vpy : 1f - vpy) * ((c >> 2 & 1) != 0 ? vpz : 1f - vpz);
+                float score = MaterialWeight[mat] * (closeness + ((c >> 1 & 1) != 0 ? UpperTieBias : 0f));
+                if (score > bestScore) { bestScore = score; bestMat = mat; }
             }
-            float shade = Shade(n) / wsum;
-            v.color = new Color32(ToByte(r * shade), ToByte(g * shade), ToByte(bl * shade), 255);
+
+            Color32 col = MaterialColor[bestMat];
+            float shade = Shade(n);
+            v.color = new Color32(ToByte(col.r * shade), ToByte(col.g * shade), ToByte(col.b * shade), 255);
 
             if (vertexCount == vertices.Length) System.Array.Resize(ref vertices, vertices.Length * 2);
             vertices[vertexCount] = v;
@@ -266,12 +313,14 @@ namespace ProjectMine.Voxel
 
         /// <summary>
         /// 조명이 없는 씬이라(SPEC 9장) 법선으로 음영을 정점 색에 굽는다. 옛 블록 면 음영(위 1.00 / 아래 0.42 /
-        /// ±x 0.78 / ±z 0.62)을 법선의 연속 함수로 이은 것이다 — 기존 룩을 유지한다.
+        /// ±x 0.78 / ±z 0.62)을 법선의 연속 함수로 이은 것이다 — 이 값들이 **화면에서** 그 비율로 보이도록
+        /// <see cref="ShadeGamma"/> 로 거듭제곱해서 돌려준다 (위 "색" 절 1: 안 그러면 화면에서는 1.00 / 0.67 / 0.89 / 0.80 으로 눌린다).
         /// </summary>
         static float Shade(Vector3 n)
         {
             float s = 0.70f + 0.30f * n.y + 0.08f * (n.x * n.x - n.z * n.z);
-            return s < 0.30f ? 0.30f : (s > 1f ? 1f : s);
+            s = s < 0.30f ? 0.30f : (s > 1f ? 1f : s);
+            return Mathf.Pow(s, ShadeGamma);
         }
 
         static byte ToByte(float v) => (byte)(v < 0f ? 0 : (v > 255f ? 255 : v + 0.5f));
