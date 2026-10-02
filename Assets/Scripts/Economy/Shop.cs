@@ -176,6 +176,7 @@ namespace ProjectMine.Economy
                 case ShopGoodKind.Lever: return ItemType.Lever;
                 case ShopGoodKind.Dock: return ItemDatabase.ItemOf((DockMode)good.Variant);
                 case ShopGoodKind.Vendor: return ItemType.Vendor;
+                case ShopGoodKind.Unloader: return ItemType.Unloader;
                 case ShopGoodKind.Furnace: return ItemType.Furnace;
                 case ShopGoodKind.Caster: return ItemType.Caster;
                 case ShopGoodKind.Combiner: return ItemType.Combiner;
@@ -200,6 +201,7 @@ namespace ProjectMine.Economy
                 case ShopGoodKind.Lever:
                 case ShopGoodKind.Dock:
                 case ShopGoodKind.Vendor:
+                case ShopGoodKind.Unloader:
                 case ShopGoodKind.Furnace:
                 case ShopGoodKind.Caster:
                 case ShopGoodKind.Combiner:
@@ -266,6 +268,7 @@ namespace ProjectMine.Economy
                     case ShopGoodKind.Lever:
                     case ShopGoodKind.Dock:
                     case ShopGoodKind.Vendor:
+                    case ShopGoodKind.Unloader:
                     case ShopGoodKind.Furnace:
                     case ShopGoodKind.Caster:
                     case ShopGoodKind.Combiner:
@@ -316,6 +319,7 @@ namespace ProjectMine.Economy
                 case ShopGoodKind.Lever:
                 case ShopGoodKind.Dock:
                 case ShopGoodKind.Vendor:
+                case ShopGoodKind.Unloader:
                 case ShopGoodKind.Furnace:
                 case ShopGoodKind.Caster:
                 case ShopGoodKind.Combiner:

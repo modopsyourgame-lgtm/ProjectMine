@@ -89,6 +89,8 @@ namespace ProjectMine.World
         /// 벨트 위 아이템·정밀 컨베이어 표식에 쓰는 색. 광석은 지층 블록 색과 맞춘다(같은 광종이 벨트
         /// 위와 지층에서 다르게 보이면 안 된다). 사금·주괴·합금(2d-2)은 광석 블록이 없어 직접 정한다.
         /// </summary>
+        public static Color ItemColorOf(ItemType item) => BeltItemColor(item);
+
         static Color32 BeltItemColor(ItemType item)
         {
             switch (item)

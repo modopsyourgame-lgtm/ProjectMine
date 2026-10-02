@@ -55,6 +55,13 @@ namespace ProjectMine.Player
         public DockView casterView;
         public DockView combinerView;
 
+        [Header("2e-2 후속 언로더")]
+        /// <summary>
+        /// 언로더의 지정 창. **정밀 컨베이어의 지정 창(PrecisionConveyorView)을 그대로 재사용**한다 — 종류를 하나 고르거나 해제하는
+        /// 같은 모양이라 제목·해제 문구·상태 줄 수만 바꾼 다른 인스턴스다(GameBootstrap 이 Configure 한다).
+        /// </summary>
+        public PrecisionConveyorView unloaderView;
+
         /// <summary>진단용 누계. 레일 홀드가 실제로 반복됐는지 테스트가 센다.</summary>
         public int placedRails;
         public int removedRails;
@@ -66,6 +73,7 @@ namespace ProjectMine.Player
         Furnace openFurnace;
         Caster openCaster;
         Combiner openCombiner;
+        Unloader openUnloader;
 
         /// <summary>설치물 UI 가 열릴 때 플레이어 쪽 인벤으로 쓴다.</summary>
         public Inventory playerInventory;
@@ -288,6 +296,9 @@ namespace ProjectMine.Player
             if (TryGetAimCaster(out _)) return "[E] 주조기";
             if (TryGetAimCombiner(out _)) return "[E] 조합기";
 
+            // 2e-2 후속: 조준선이 지나는 언로더 — 같은 이유로 수레·상점보다 먼저다(하역장·적재장 옆에 놓는 물건이라).
+            if (TryGetAimUnloader(out _)) return "[E] 언로더";
+
             if (NearShop) return "[E] 상점";
 
             // F(탑승)는 3m 안이거나 조준 중이면 뜬다 — E(수레 인벤)보다 범위가 넓다(조준은 사거리까지).
@@ -297,12 +308,13 @@ namespace ProjectMine.Player
             if (cartPlaced && (cartNear || AimHitsCart()))
                 return cart.IsTraveling ? null : cartNear ? "[E] 수레   [F] 탑승" : "[F] 탑승";
 
-            var nearest = yard.NearestPlaceable(transform.position, placeableRange);
+            var nearest = PickNearbyPlaceable();
             if (nearest is Extractor) return "[E] 추출기";
             if (nearest is StorageBox nearBox) return $"[E] {nearBox.DisplayName}";
             if (nearest is Lever) return "[E] 레버";
             if (nearest is Dock nearDock) return $"[E] {DockDisplayName(nearDock)}";
             if (nearest is Vendor) return "[E] 판매기";
+            if (nearest is Unloader) return "[E] 언로더";
             if (nearest is Furnace) return "[E] 용광로";
             if (nearest is Caster) return "[E] 주조기";
             if (nearest is Combiner) return "[E] 조합기";
@@ -427,6 +439,14 @@ namespace ProjectMine.Player
             {
                 what += $" ({plan.Facing.DisplayName()} 오름)";
             }
+            else if (plan.Pick.Kind == PlaceableKind.Unloader)
+            {
+                // 어느 쪽으로 내보내고 몇 개의 저장고에서 꺼내는지를 놓기 전에 글로도 말한다(고스트의 화살표·연결관과 같은 정보).
+                int sources = UnloaderShape.IntakeCount(plan.IntakeMask);
+                what += sources > 0
+                    ? $" ({plan.Facing.DisplayName()}쪽으로 · 저장고 {sources}개에서)"
+                    : $" ({plan.Facing.DisplayName()}쪽으로 · 붙은 저장고 없음)";
+            }
 
             if (plan.Stock <= 0) return $"{what} {OutOfStockHint(plan.Pick)}";
             if (!plan.Allowed) return $"{what} — {plan.Reason}";
@@ -469,6 +489,9 @@ namespace ProjectMine.Player
             /// <summary>컨베이어가 아이템을 내보낼 방향. 바라보는 쪽 + R 회전.</summary>
             public Facing Facing;
             public bool LiftUp;
+
+            /// <summary>언로더가 이 칸에 놓이면 저장고가 붙는 쪽(비트 k = 절대 방향 k, 앞은 뺀다). 고스트의 연결관·안내가 본다.</summary>
+            public int IntakeMask;
 
             /// <summary>추출기가 붙을 광맥 원점.</summary>
             public Vector3Int VeinOrigin;
@@ -596,6 +619,23 @@ namespace ProjectMine.Player
                     return true;
                 }
 
+                case PlaceableKind.Unloader:
+                {
+                    // 방향 = 내보내는 쪽 = 바라보는 쪽 + R 회전 (컨베이어·레일과 같은 규약).
+                    plan.Facing = FacingForRail();
+                    if (!TryGetAimCell(out plan.Cell))
+                    {
+                        plan.Allowed = false;
+                        plan.Reason = AimReason;
+                        return true;
+                    }
+                    plan.HasCell = true;
+                    plan.IntakeMask = yard.StorageMaskAround(plan.Cell, plan.Facing);
+                    plan.Allowed = yard.CanInstallUnloader(plan.Cell, out string why) && plan.Stock > 0;
+                    plan.Reason = why;
+                    return true;
+                }
+
                 case PlaceableKind.Furnace:
                 case PlaceableKind.Caster:
                 case PlaceableKind.Combiner:
@@ -631,7 +671,10 @@ namespace ProjectMine.Player
             }
         }
 
-        /// <summary>레일 방향: 바라보는 쪽 + R 회전. 경사 레일은 오르는 쪽, 평 레일은 이웃이 없을 때 그리는 축.</summary>
+        /// <summary>
+        /// 레일 방향: 바라보는 쪽 + R 회전. 경사 레일은 오르는 쪽, 평 레일은 이웃이 없을 때 그리는 축.
+        /// **언로더의 방향(내보내는 쪽)도 같은 식이다**(2e-2 후속).
+        /// </summary>
         public Facing FacingForRail()
         {
             Facing f = FacingNow();
@@ -697,6 +740,9 @@ namespace ProjectMine.Player
                 }
                 case PlaceableKind.Vendor:
                     ghost.ShowVendor(plan.Cell, plan.Allowed, reason);
+                    break;
+                case PlaceableKind.Unloader:
+                    ghost.ShowUnloader(plan.Cell, plan.Facing, plan.IntakeMask, plan.Allowed, reason);
                     break;
                 case PlaceableKind.Furnace:
                     ghost.ShowFurnace(plan.Cell, plan.Allowed, reason);
@@ -822,7 +868,7 @@ namespace ProjectMine.Player
         }
 
         /// <summary>
-        /// R — 방향 회전. 컨베이어를 들고 있을 때만 먹는다.
+        /// R — 방향 회전. 컨베이어를 들고 있을 때만 먹는다(레일 2c, 언로더 2e-2 후속도).
         /// 수평 종류는 90도씩 시계방향(북→동→남→서). 수직은 올림/내림을 뒤집는다 —
         /// 수직의 수평 방향(어느 쪽에서 받는가)은 몸을 돌려 정한다. 8가지를 한 키로 돌리면 못 쓴다.
         /// 예전의 "R = 종류 순환" 은 핫바가 대신한다. 되돌리지 않는다.
@@ -830,7 +876,8 @@ namespace ProjectMine.Player
         public void HandleRotate()
         {
             if (hotbar == null || !hotbar.TryGetPlaceable(out var pick)) return;
-            if (pick.Kind != PlaceableKind.Conveyor && pick.Kind != PlaceableKind.Rail) return;   // 레일도 R 로 돈다 (2c)
+            if (pick.Kind != PlaceableKind.Conveyor && pick.Kind != PlaceableKind.Rail
+                && pick.Kind != PlaceableKind.Unloader) return;   // 레일도 R 로 돈다 (2c), 언로더도 (내보내는 쪽 — 2e-2 후속)
 
             SyncRotationTo(pick);
             if (pick.Kind == PlaceableKind.Conveyor && (ConveyorKind)pick.Variant == ConveyorKind.Vertical) liftDown = !liftDown;
@@ -849,9 +896,11 @@ namespace ProjectMine.Player
         ///    안 그러면 SPEC 15장이 권한 자리(하역장 옆)에 놓은 판매기가 수레에 항상 가려진다)
         /// 5. 조준한 용광로·주조기·조합기가 있으면 그것을 연다 (판매기와 같은 이유 — 셋 다 서로 면에
         ///    맞닿는 배치가 정상이라 아이밍 우선순위가 없으면 이웃 기계·수레에 가려진다, SPEC 16장)
+        /// 5-1. 조준선이 지나는 칸에 언로더가 있으면 그것을 연다 (2e-2 후속 — 하역장·적재장 옆에 놓는 물건이라 같은 이유)
         /// 6. 상점 앞이면 상점을 연다
         /// 7. 설치된 수레가 3m 안이면 수레 인벤을 연다 (달리는 중이면 거부)
-        /// 8. 가장 가까운 상자·추출기·레버·하역장·판매기·용광로·주조기·조합기
+        /// 8. 가장 가까운 상자·추출기·레버·하역장·판매기·언로더·용광로·주조기·조합기 — **다만 조준선이 지나는 칸에 언로더나 저장고가
+        ///    있으면 그것이 먼저**다(<see cref="PickNearbyPlaceable"/>: 언로더는 늘 저장고 바로 옆이라 거리로만 고르면 조준한 것과 다른 쪽이 열린다)
         ///
         /// 수레 밀기는 없다 — 수레는 레일 전용 설치물이다 (SPEC 4-1). 테스트에서 키보드 없이 부를 수 있게 입력에서 분리해 뒀다.
         /// </summary>
@@ -869,6 +918,7 @@ namespace ProjectMine.Player
             if (furnaceView != null && furnaceView.IsOpen) { SetFurnaceOpen(null); return; }
             if (casterView != null && casterView.IsOpen) { SetCasterOpen(null); return; }
             if (combinerView != null && combinerView.IsOpen) { SetCombinerOpen(null); return; }
+            if (unloaderView != null && unloaderView.IsOpen) { SetUnloaderOpen(null); return; }
 
             // 모달은 한 번에 하나다. 인벤(TAB)·ESC 메뉴가 열려 있으면 E 는 아무것도 열지 않는다 —
             // 예전엔 인벤 위에서 E 를 누르면 상점이 인벤 차단판 아래에 열려 마우스가 닿지 않는 채 겹쳤다.
@@ -906,6 +956,9 @@ namespace ProjectMine.Player
             if (TryGetAimCaster(out var aimCaster)) { SetCasterOpen(aimCaster); return; }
             if (TryGetAimCombiner(out var aimCombiner)) { SetCombinerOpen(aimCombiner); return; }
 
+            // 2e-2 후속: 조준선이 지나는 언로더 — 하역장·적재장 옆(수레 3m 안)에 놓는 물건이라 같은 이유로 수레·상점보다 먼저다.
+            if (TryGetAimUnloader(out var aimUnloader)) { SetUnloaderOpen(aimUnloader); return; }
+
             if (NearShop) { SetShopOpen(true); return; }
 
             // 달리는 수레는 열 수 없다 — 주행이 끝나면 다시. 설치돼 있고 손닿는 거리(3m)일 때만 — 멀리서 달리는 수레가
@@ -916,7 +969,7 @@ namespace ProjectMine.Player
 
             // 2a: 가까운 추출기나 상자를 연다 (2c: 레버·하역장도 — 가장 가까운 것이 레버인데 아무 일도 없으면 안 된다)
             if (yard == null) return;
-            var nearest = yard.NearestPlaceable(transform.position, placeableRange);
+            var nearest = PickNearbyPlaceable();
             if (nearest is Extractor extractor)
                 SetMachineOpen(true, extractor.Inventory, ExtractorSpec.DisplayName(extractor.Tier),
                                allowPut: false,
@@ -932,6 +985,8 @@ namespace ProjectMine.Player
                 SetDockOpen(nearDock);
             else if (nearest is Vendor nearVendor)
                 SetVendorOpen(nearVendor);
+            else if (nearest is Unloader nearUnloader)
+                SetUnloaderOpen(nearUnloader);
             else if (nearest is Furnace nearFurnace)
                 SetFurnaceOpen(nearFurnace);
             else if (nearest is Caster nearCaster)
@@ -1060,6 +1115,10 @@ namespace ProjectMine.Player
 
                 case PlaceableKind.Vendor:
                     yard.InstallVendor(plan.Cell, heldSlot);
+                    break;
+
+                case PlaceableKind.Unloader:
+                    yard.InstallUnloader(plan.Cell, plan.Facing, heldSlot);
                     break;
 
                 case PlaceableKind.Furnace:
@@ -1303,7 +1362,7 @@ namespace ProjectMine.Player
         // 다시 보는 것으로 충분하다고 판단했다(9절 "안 만든 것"). Q 홀드의 보간은 그대로다(placeSeed 등, 아래).
 
         /// <summary>철거 대상 종류. 하이라이트·안내·실제 철거가 모두 이 하나로 나뉜다.</summary>
-        public enum RemovalKind { Cart, Conveyor, Rail, Extractor, Box, Lever, Dock, Vendor, Furnace, Caster, Combiner }
+        public enum RemovalKind { Cart, Conveyor, Rail, Extractor, Box, Lever, Dock, Vendor, Furnace, Caster, Combiner, Unloader }
 
         /// <summary>
         /// 철거 대상 하나. Cell 은 늘 있다(칸이 곧 자리인 물건들의 정체성 — 수레는 서 있는 레일 칸). Object 는
@@ -1437,7 +1496,11 @@ namespace ProjectMine.Player
             if (TryGetAimCombiner(out var aimCombiner))
             { target = new RemovalTarget(RemovalKind.Combiner, aimCombiner.Cell, aimCombiner, "조합기"); return true; }
 
-            var nearest = yard.NearestPlaceable(transform.position, placeableRange);
+            // 2e-2 후속: 조준한 언로더 — 저장고 바로 옆이라 거리로 고르면 조준한 것과 다른 쪽이 걷힌다.
+            if (TryGetAimUnloader(out var aimUnloader))
+            { target = new RemovalTarget(RemovalKind.Unloader, aimUnloader.Cell, aimUnloader, "언로더"); return true; }
+
+            var nearest = PickNearbyPlaceable();
             if (nearest is Extractor extractor)
             { target = new RemovalTarget(RemovalKind.Extractor, Extractor.CellOf(extractor.VeinOrigin), extractor, ExtractorSpec.DisplayName(extractor.Tier)); return true; }
             if (nearest is StorageBox box)
@@ -1448,6 +1511,8 @@ namespace ProjectMine.Player
             { target = new RemovalTarget(RemovalKind.Dock, dock.Cell, dock, DockDisplayName(dock)); return true; }
             if (nearest is Vendor vendor)
             { target = new RemovalTarget(RemovalKind.Vendor, vendor.Cell, vendor, "자동 판매기"); return true; }
+            if (nearest is Unloader unloader)
+            { target = new RemovalTarget(RemovalKind.Unloader, unloader.Cell, unloader, "언로더"); return true; }
             if (nearest is Furnace furnace)
             { target = new RemovalTarget(RemovalKind.Furnace, furnace.Cell, furnace, "용광로"); return true; }
             if (nearest is Caster caster)
@@ -1588,6 +1653,11 @@ namespace ProjectMine.Player
                     if (notifyOnFail) Notice(FullInventoryReason);
                     return false;
 
+                case RemovalKind.Unloader:
+                    if (target.Object is Unloader unloader && yard.RemoveUnloader(unloader)) return true;
+                    if (notifyOnFail) Notice(FullInventoryReason);
+                    return false;
+
                 case RemovalKind.Furnace:
                     if (target.Object is Furnace furnace && yard.RemoveFurnace(furnace)) return true;
                     if (notifyOnFail) Notice(FullInventoryReason);
@@ -1705,6 +1775,10 @@ namespace ProjectMine.Player
                     return;
                 case RemovalKind.Vendor:
                     ghost.ShowVendor(target.Cell, false, target.DisplayName, shake);
+                    return;
+                case RemovalKind.Unloader:
+                    if (target.Object is Unloader removingUnloader)
+                        ghost.ShowUnloader(target.Cell, removingUnloader.Facing, removingUnloader.IntakeMask, false, target.DisplayName, shake);
                     return;
                 case RemovalKind.Furnace:
                     ghost.ShowFurnace(target.Cell, false, target.DisplayName, shake);
@@ -2005,6 +2079,85 @@ namespace ProjectMine.Player
             combiner = yard.CombinerAtCell(cell);
             return combiner != null;
         }
+
+        // ── 2e-2 후속 언로더 ──
+
+        /// <summary>
+        /// 조준선(굴착 사거리, 블록에 맞았으면 거기까지)이 지나는 첫 **언로더** 또는 **저장고**. <see cref="TryGetAimStation"/> 처럼
+        /// 레이를 0.2m 씩 걸어 지나는 칸을 차례로 본다 — 몸통에 콜라이더가 없어 조준 칸 하나만 보면 몸통을 보고 눌러도 뒤 바닥 칸이
+        /// 잡힌다. unloaderOnly 면 저장고는 건너뛴다(E 우선순위에서 수레·상점보다 먼저 보는 것은 언로더뿐이다).
+        /// </summary>
+        bool TryGetAimedCell(bool unloaderOnly, out Unloader unloader, out StorageBox box)
+        {
+            unloader = null; box = null;
+            if (yard == null || miner == null || miner.cam == null) return false;
+            var cam = miner.cam.transform;
+            float limit = miner.HasTarget ? Mathf.Min(miner.reach, miner.TargetDistance + 0.5f) : miner.reach;
+            Vector3 origin = cam.position, dir = cam.forward;
+            Vector3Int last = new Vector3Int(int.MinValue, 0, 0);
+            for (float t = 0f; t <= limit; t += 0.2f)
+            {
+                Vector3 p = origin + dir * t;
+                var c = new Vector3Int(Mathf.FloorToInt(p.x), Mathf.FloorToInt(p.y), Mathf.FloorToInt(p.z));
+                if (c == last) continue;
+                last = c;
+                unloader = yard.UnloaderAtCell(c);
+                if (unloader != null) return true;
+                if (unloaderOnly) continue;
+                box = yard.BoxAtCell(c);
+                if (box != null) return true;
+            }
+            return false;
+        }
+
+        /// <summary>조준선이 지나는 언로더. 판매기 등과 같은 이유로 수레·상점보다 먼저 본다(HandleInteract 5-1).</summary>
+        public bool TryGetAimUnloader(out Unloader unloader) => TryGetAimedCell(true, out unloader, out _);
+
+        /// <summary>
+        /// "가장 가까운 설치물" 을 고르되, **조준선이 지나는 칸에 언로더나 저장고가 있으면 그것이 먼저**다(3m 안일 때).
+        /// 언로더는 늘 저장고 바로 옆(1m)이라, 거리로만 고르면 컨테이너를 똑바로 보고 E·X 를 눌러도 몸에 더 가까운 언로더가
+        /// 열리거나 철거된다 — 가벼운 상자 대신 언로더를 걷어 가는 일도 생긴다. 조준한 것이 없으면 예전 그대로 거리다.
+        /// E 의 안내([E] 무엇)·실제 열기·철거 대상이 모두 이 하나를 쓴다 — 안내와 동작이 어긋나지 않게.
+        /// </summary>
+        Component PickNearbyPlaceable()
+        {
+            if (yard == null) return null;
+            if (TryGetAimedCell(false, out var aimedUnloader, out var aimedBox))
+            {
+                Component aimed = aimedUnloader != null ? (Component)aimedUnloader : aimedBox;
+                Vector3 d = aimed.transform.position - transform.position;
+                d.y = 0f;
+                if (d.magnitude <= placeableRange) return aimed;
+            }
+            return yard.NearestPlaceable(transform.position, placeableRange);
+        }
+
+        /// <summary>
+        /// 언로더 UI 를 연다(unloader != null) / 닫는다(null). **정밀 컨베이어의 지정 창을 재사용한다** —
+        /// SetPrecisionOpen 과 같은 모양이고, 무엇을 할지(지정 바꾸기·해제)만 다르다. 창 안의 상태(지정·꺼내는 저장고·출구·개수)는
+        /// 열려 있는 동안 매 프레임 다시 읽는다.
+        /// </summary>
+        public void SetUnloaderOpen(Unloader unloader)
+        {
+            if (unloaderView == null) return;
+            if (unloader != null)
+            {
+                if (gate != null && gate.AnyOpen && !unloaderView.IsOpen) return;
+                openUnloader = unloader;
+                unloaderView.Status = () => yard != null ? yard.UnloaderStatus(openUnloader) : "";
+                unloaderView.OnPick = item => yard?.SetUnloaderFilter(openUnloader, item);
+                unloaderView.OnClear = () => yard?.SetUnloaderFilter(openUnloader, ItemType.None);
+                unloaderView.OnClose = () => SetUnloaderOpen(null);
+                ShowModal(unloaderView, true);
+            }
+            else
+            {
+                ShowModal(unloaderView, false);
+                openUnloader = null;
+            }
+        }
+
+        public Unloader OpenUnloader => openUnloader;
 
         /// <summary>용광로 UI. 상태를 읽기만 하는 창이라 DockView 를 그대로 다른 인스턴스로 쓴다(판매기와 같은 방식).</summary>
         public void SetFurnaceOpen(Furnace furnace)

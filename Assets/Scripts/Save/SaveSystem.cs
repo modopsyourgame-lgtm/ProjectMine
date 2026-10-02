@@ -208,7 +208,23 @@ namespace ProjectMine.Save
             CaptureConveyors(file, yard);
             CaptureRails(file, yard);
             CaptureVendors(file, yard);
+            CaptureUnloaders(file, yard);
             CaptureSmelters(file, yard);
+        }
+
+        /// <summary>2e-2 후속 언로더. 자리·내보내는 방향·지정 종류뿐 — 붙은 저장고는 저장하지 않는다(UnloaderSave 주석 참고).</summary>
+        static void CaptureUnloaders(SaveFile file, MachineYard yard)
+        {
+            var unloaders = new List<UnloaderSave>();
+            foreach (var u in yard.Unloaders)
+                if (u != null)
+                    unloaders.Add(new UnloaderSave
+                    {
+                        cellX = u.Cell.x, cellY = u.Cell.y, cellZ = u.Cell.z,
+                        facing = (int)u.Facing,
+                        filterItem = (int)u.Filter,
+                    });
+            file.machines.unloaders = unloaders.ToArray();
         }
 
         /// <summary>2d-1 자동 판매기. 상태가 없다 — 자리와 누계뿐.</summary>
@@ -383,6 +399,21 @@ namespace ProjectMine.Save
             if (file.machines.vendors != null)
                 foreach (var v in file.machines.vendors)
                     yard.RestoreVendor(new Vector3Int(v.cellX, v.cellY, v.cellZ), v.soldCount, v.revenue);
+
+            // 2e-2 후속: 언로더도 순서가 상관없다 — 붙은 저장고·출구 벨트를 저장하지 않고 매 Step 이웃에서 다시 찾는다.
+            // 방향은 0~3 으로 걸러 읽고(깨진 파일이 범위 밖 값을 줘도 Facing 의 4방위 안에 든다), 벨트를 탈 수 없는 지정 종류는
+            // 미지정으로 복원한다 — 그 언로더만 조용히 "아무것도 안 꺼내는 것" 이 되지 않게 경고를 남긴다.
+            if (file.machines.unloaders != null)
+                foreach (var u in file.machines.unloaders)
+                {
+                    var filter = (ItemType)u.filterItem;
+                    if (filter != ItemType.None && !ItemDatabase.IsFilterable(filter))
+                    {
+                        Debug.LogWarning($"[세이브] 언로더 @ ({u.cellX},{u.cellY},{u.cellZ}) 의 지정 종류 {u.filterItem} 는 벨트를 탈 수 없다 — 지정 없이 복원한다");
+                        filter = ItemType.None;
+                    }
+                    yard.RestoreUnloader(new Vector3Int(u.cellX, u.cellY, u.cellZ), (Facing)(u.facing & 3), filter);
+                }
 
             // 2d-2: 용광로/주조기/조합기도 순서가 상관없다 — 주조기·조합기는 붙은 용광로를 저장하지 않고
             // 매 프레임 인접 칸에서 다시 찾으므로(FurnaceSave 주석), 용광로가 먼저 복원되지 않아도 된다.

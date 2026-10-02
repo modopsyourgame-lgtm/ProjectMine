@@ -528,6 +528,16 @@ namespace ProjectMine.World
             return true;
         }
 
+        /// <summary>
+        /// target 칸의 벨트가 from 칸에서 오는 것을 입력으로 **인정하는가** — 지금 자리가 있든 없든 상관없다(연결 여부만).
+        /// 언로더의 출구가 벨트에 물려 있는지 화면에 알려 줄 때 쓴다. 실제로 지금 넣을 수 있는가는 <see cref="Accepts"/>.
+        /// </summary>
+        public bool AcceptsFrom(Vector3Int target, Vector3Int from)
+        {
+            int i = IndexAt(target);
+            return i >= 0 && CouldAccept(i, from);
+        }
+
         /// <summary>from 칸에 인접한, 받아 줄 수 있는 벨트가 하나라도 있는가 (칸이 차 있어도 true).</summary>
         public bool HasConnection(Vector3Int from)
         {

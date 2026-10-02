@@ -57,6 +57,9 @@ namespace ProjectMine.Game
         public DockView DockView { get; private set; }
         public DockView VendorView { get; private set; }
         public PrecisionConveyorView PrecisionView { get; private set; }
+
+        /// <summary>2e-2 후속 언로더의 지정 창 — 정밀 컨베이어의 지정 창(PrecisionConveyorView)을 재사용한 다른 인스턴스.</summary>
+        public PrecisionConveyorView UnloaderView { get; private set; }
         public DockView FurnaceView { get; private set; }
         public DockView CasterView { get; private set; }
         public DockView CombinerView { get; private set; }
@@ -226,6 +229,11 @@ namespace ProjectMine.Game
                 Yard.containerMaterial = surface.CreateUnlitMaterial(StorageSpec.BodyColor(StorageTier.Container));
                 Yard.storageAccentMaterial = surface.CreateUnlitMaterial(StorageSpec.AccentColor);
 
+                // 2e-2 후속 언로더 — 호박색 몸통(다른 설치물과 안 겹치는 색) + 어두운 주둥이·출력 화살표(위 저장고 어두운 색 재사용) +
+                // 저장고 쪽의 밝은 연결관·입력 화살촉(호박색 위에서 잘 갈리는 크림색). 어두운 것 = 나가는 쪽, 밝은 것 = 들어오는 쪽.
+                Yard.unloaderMaterial = surface.CreateUnlitMaterial(new Color(0.88f, 0.58f, 0.12f));
+                Yard.unloaderIntakeMaterial = surface.CreateUnlitMaterial(new Color(1.0f, 0.97f, 0.75f));
+
                 // 2d-2 용광로/주조기/조합기 몸통 — 중립 회갈색 셋, 서로 살짝만 다르게(형태로 이미 구분된다).
                 Yard.furnaceMaterial = surface.CreateUnlitMaterial(new Color(0.34f, 0.30f, 0.28f));
                 Yard.casterMaterial = surface.CreateUnlitMaterial(new Color(0.40f, 0.36f, 0.30f));
@@ -359,6 +367,13 @@ namespace ProjectMine.Game
             precisionGo.transform.SetParent(transform, false);
             PrecisionView = precisionGo.AddComponent<PrecisionConveyorView>();
 
+            // 2e-2 후속 언로더 지정 창 — 정밀 컨베이어 지정 창의 다른 인스턴스(제목·해제 문구·상태 4줄만 다르다).
+            // 처음 그려지기 전에 Configure 해야 상태 줄 수가 반영된다.
+            var unloaderGo = new GameObject("UnloaderUI");
+            unloaderGo.transform.SetParent(transform, false);
+            UnloaderView = unloaderGo.AddComponent<PrecisionConveyorView>();
+            UnloaderView.Configure("언로더", "해제 — 아무 종류나 꺼낸다", 4);
+
             // 2d-2 용광로/주조기/조합기 UI. 셋 다 DockView 와 모양이 같아(제목+상태+닫기) 같은 클래스를 쓴다.
             var furnaceGo = new GameObject("FurnaceUI");
             furnaceGo.transform.SetParent(transform, false);
@@ -453,6 +468,7 @@ namespace ProjectMine.Game
             Interactor.dockView = DockView;
             Interactor.vendorView = VendorView;
             Interactor.precisionView = PrecisionView;
+            Interactor.unloaderView = UnloaderView;
             Interactor.furnaceView = FurnaceView;
             Interactor.casterView = CasterView;
             Interactor.combinerView = CombinerView;
@@ -492,6 +508,7 @@ namespace ProjectMine.Game
             Gate.Register(DockView);
             Gate.Register(VendorView);
             Gate.Register(PrecisionView);
+            Gate.Register(UnloaderView);
             Gate.Register(FurnaceView);
             Gate.Register(CasterView);
             Gate.Register(CombinerView);

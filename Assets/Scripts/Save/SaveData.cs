@@ -137,6 +137,22 @@ namespace ProjectMine.Save
         public FurnaceSave[] furnaces = Array.Empty<FurnaceSave>();
         public CasterSave[] casters = Array.Empty<CasterSave>();
         public CombinerSave[] combiners = Array.Empty<CombinerSave>();
+
+        /// <summary>2e-2 후속 (버전 13). 언로더 — 자리·내보내는 방향·지정 종류. 붙은 저장고·출구 벨트는 저장하지 않는다(매 프레임 이웃에서 다시 찾는다).</summary>
+        public UnloaderSave[] unloaders = Array.Empty<UnloaderSave>();
+    }
+
+    /// <summary>
+    /// 2e-2 후속 언로더. 버퍼가 없어 내용물이 없다 — 자리(cell), **내보내는 방향(facing, Facing 0~3)**, 지정 종류(filterItem, ItemType).
+    /// 지정이 없으면 0. 어느 저장고에서 꺼내는지는 저장하지 않는다 — 주조기가 용광로를 찾듯 매 프레임 이웃에서 다시 찾으므로
+    /// 복원 순서가 상관없고 "끊어진 링크" 라는 상태가 없다.
+    /// </summary>
+    [Serializable]
+    public class UnloaderSave
+    {
+        public int cellX, cellY, cellZ;
+        public int facing;
+        public int filterItem;
     }
 
     /// <summary>2d-1 자동 판매기. 상태가 없다 — 자리와 누계(팔린 개수·매출)뿐.</summary>
@@ -293,6 +309,8 @@ namespace ProjectMine.Save
         /// <summary>
         /// 형식이 바뀔 때마다 올린다. 저장 대상이 추가되면 반드시 함께 올려야 한다.
         ///
+        /// 13 — 2e-2 후속. 언로더(칸·내보내는 방향·지정 종류) 추가 — MachineSave.unloaders. 옛 파일은 이 배열이 없어 언로더 없이
+        ///     읽히지만(우연히 맞는다), 형식이 바뀌었으니 버전을 올려 거부한다(12 이전 파일은 읽지 않는다).
         /// 12 — 2e-2. 저장고 상위 티어(금고 60칸·컨테이너 100칸) 추가. BoxSave 에 tier 필드가 늘었다 —
         ///     칸 배열(slotTypes/slotCounts)의 길이가 티어의 칸 수와 같다. 옛 파일은 이 필드가 없어 상자로
         ///     읽히지만(우연히 맞는다), 형식이 바뀌었으니 버전을 올려 거부한다.
@@ -321,7 +339,7 @@ namespace ProjectMine.Save
         /// 2 — 광산수레(위치 + 인벤 20칸 + 보유 여부) 추가.
         /// 1 — 첫 형식. 플레이어 / 경제 / 인벤 / 곡괭이 / 복셀 델타.
         /// </summary>
-        public const int CurrentVersion = 12;
+        public const int CurrentVersion = 13;
 
         /// <summary>슬롯은 하나면 충분하다 (SPEC 10장).</summary>
         public const string FileName = "save01.json";

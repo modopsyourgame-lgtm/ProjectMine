@@ -523,10 +523,10 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 버전을_12로_올렸고_구버전_파일을_거부한다()
+        public IEnumerator 버전을_13으로_올렸고_구버전_파일을_거부한다()
         {
-            Assert.AreEqual(12, SaveFormat.CurrentVersion,
-                            "저장고 상위 티어(금고·컨테이너)가 늘었으면 버전이 12여야 한다");
+            Assert.AreEqual(13, SaveFormat.CurrentVersion,
+                            "언로더(2e-2 후속)가 늘었으면 버전이 13이어야 한다 (12: 저장고 상위 티어)");
 
             var save = SaveSystem.Save(bootstrap.World, bootstrap.PlayerController.transform,
                                        bootstrap.PlayerController, bootstrap.Inventory,

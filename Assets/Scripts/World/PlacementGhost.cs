@@ -59,6 +59,9 @@ namespace ProjectMine.World
         public Facing Facing { get; private set; }
         public bool LiftUp { get; private set; }
 
+        /// <summary>언로더 미리보기일 때 그린 연결관 마스크(비트 k = 절대 방향 k 에 저장고가 붙었다). 테스트가 본다.</summary>
+        public int IntakeMask { get; private set; }
+
         public void Build(SurfaceWorld surface)
         {
             if (surface == null) return;
@@ -219,6 +222,32 @@ namespace ProjectMine.World
             Draw(cube, allowed ? okPlate : blockedPlate,
                  ConveyorShape.FloorCenter(cell) + new Vector3(0f, Vendor.BodySize.y * 0.5f, 0f) + shake,
                  Quaternion.identity, Vendor.BodySize);
+        }
+
+        /// <summary>
+        /// 언로더 미리보기(SPEC 19장). 실물과 **같은 부품표**(<see cref="UnloaderShape"/>)로 그린다 — 몸통은 판, 주둥이·화살표는
+        /// 어두운 색, 붙은 저장고 쪽 연결관은 밝은 색이다. 그래서 고스트에서도 "화살표·주둥이 쪽으로 나가고, 연결관이 뻗은 저장고에서
+        /// 꺼낸다" 가 읽힌다. 색은 다른 고스트와 같은 초록/빨강(놓을 수 있는가)이라 새 의미를 만들지 않는다.
+        /// </summary>
+        public void ShowUnloader(Vector3Int cell, Facing facing, int intakeMask, bool allowed, string reason, Vector3 shake = default)
+        {
+            Visible = true;
+            Cell = cell;
+            Allowed = allowed;
+            Reason = reason;
+            Facing = facing;
+            IntakeMask = intakeMask & ~(1 << (int)facing);
+
+            if (!Begin()) return;
+
+            plateParts.Clear();
+            stripeParts.Clear();
+            chevronParts.Clear();
+            UnloaderShape.Emit(cell, facing, IntakeMask, plateParts, chevronParts, stripeParts);
+
+            DrawAll(plateParts, allowed ? okPlate : blockedPlate, shake);
+            DrawAll(chevronParts, allowed ? okChevron : blockedChevron, shake);
+            DrawAll(stripeParts, allowed ? okStripe : blockedStripe, shake);
         }
 
         /// <summary>용광로 미리보기. 실물 몸통(Furnace.BodySize) 그대로.</summary>

@@ -728,10 +728,10 @@ namespace ProjectMine.Tests
             Assert.AreEqual(0, Inv.TotalCount(ItemType.Container));
             Assert.AreEqual(2, Inv.TotalCount(ItemType.Vault));
 
-            // 상자·금고·컨테이너는 "상자" 구획에 판매기와 함께 들어간다
+            // 상자·금고·컨테이너는 "저장고" 구획에 판매기·언로더(2e-2 후속)와 함께 들어간다
             var inSection = new List<string>();
             foreach (var g in ShopCatalog.Of(ShopGoodKind.StorageBox)) inSection.Add(g.DisplayName);
-            Assert.AreEqual(new[] { "상자", "금고", "컨테이너", "자동 판매기" }, inSection.ToArray());
+            Assert.AreEqual(new[] { "상자", "금고", "컨테이너", "자동 판매기", "언로더" }, inSection.ToArray());
             yield return null;
         }
 

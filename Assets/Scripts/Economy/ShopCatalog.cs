@@ -17,6 +17,7 @@ namespace ProjectMine.Economy
         Furnace,   // 용광로 (2d-2)
         Caster,    // 주조기 (2d-2)
         Combiner,  // 조합기 (2d-2)
+        Unloader,  // 언로더 (2e-2 후속) — 저장고 → 컨베이어
     }
 
     /// <summary>
@@ -64,6 +65,7 @@ namespace ProjectMine.Economy
             ShopGoodKind.Furnace => "용광로",
             ShopGoodKind.Caster => "주조기",
             ShopGoodKind.Combiner => "조합기",
+            ShopGoodKind.Unloader => "언로더",
             _ => Kind.ToString(),
         };
 
@@ -81,6 +83,7 @@ namespace ProjectMine.Economy
             ShopGoodKind.Furnace => PriceTable.FurnacePrice,
             ShopGoodKind.Caster => PriceTable.CasterPrice,
             ShopGoodKind.Combiner => PriceTable.CombinerPrice,
+            ShopGoodKind.Unloader => PriceTable.UnloaderPrice,
             _ => 0,
         };
 
@@ -100,7 +103,8 @@ namespace ProjectMine.Economy
                                  || Kind == ShopGoodKind.Vendor
                                  || Kind == ShopGoodKind.Furnace
                                  || Kind == ShopGoodKind.Caster
-                                 || Kind == ShopGoodKind.Combiner;
+                                 || Kind == ShopGoodKind.Combiner
+                                 || Kind == ShopGoodKind.Unloader;
 
         /// <summary>
         /// 한 번에 여러 개 사는 버튼을 붙일 것인가.
@@ -115,7 +119,10 @@ namespace ProjectMine.Economy
         public string SectionTitle => Kind switch
         {
             ShopGoodKind.Pickaxe => "곡괭이",
-            ShopGoodKind.Minecart => "광산수레",
+            // 2e-2 후속: 광산수레는 "레일" 구획으로 옮겼다. 상품 한 개짜리 구획이 제목 한 줄(28px)+간격(4px)을 통째로 먹는데,
+            // 언로더 1행(28px)이 늘면서 상점 패널이 1080 천장에 닿았기 때문이다 — 그리고 수레는 레일 위에서만 움직이고 놓이는
+            // 레일 전용 설치물(SPEC 4-1)이라 레일 구획이 오히려 자연스럽다(레버·하역장이 이미 거기 얹혀 있다).
+            ShopGoodKind.Minecart => "레일",
             ShopGoodKind.Extractor => "추출기",
             ShopGoodKind.StorageBox => "저장고",   // 상자·금고·컨테이너 (2e-2 전에는 "상자" 구획이었다)
             ShopGoodKind.Conveyor => "컨베이어",
@@ -126,6 +133,8 @@ namespace ProjectMine.Economy
             // "레일" 구획에 얹혀가는 것과 같은 이유로 상자 구획에 함께 둔다(둘 다 "벨트 끝에 놓는
             // 고정 설치물"이라 어색하지 않다). ShopView 패널 높이를 아껴야 했다(2d-1).
             ShopGoodKind.Vendor => "저장고",
+            // 언로더도 "저장고" 구획에 둔다 — 저장고에서 벨트로 꺼내는 부속이라 저장고 옆이 제자리이고, 새 구획을 열 자리도 없다.
+            ShopGoodKind.Unloader => "저장고",
             // 용광로·주조기·조합기도 같은 이유로 새 구획을 열지 않는다 — "추출기" 구획에 얹는다
             // (둘 다 "자원을 자동으로 만들어 내는 생산 설치물"이라 어색하지 않다). 새 구획을 열면
             // 제목+3행(약 128px)이 늘어 1080 캔버스 천장을 넘겼다 — 기존 구획에 얹으면 행 3개(90px)만 는다(2d-2).
@@ -186,18 +195,17 @@ namespace ProjectMine.Economy
             new ShopGood(ShopGoodKind.Dock, (int)DockMode.Load),
 
             new ShopGood(ShopGoodKind.Vendor),
+            new ShopGood(ShopGoodKind.Unloader),
         };
 
         /// <summary>표시 순서대로의 구획 목록. UI 가 이 순서로 묶어 그린다.</summary>
         public static readonly ShopGoodKind[] Sections =
         {
             ShopGoodKind.Pickaxe,
-            ShopGoodKind.Minecart,
             ShopGoodKind.Extractor,
-            ShopGoodKind.StorageBox,
+            ShopGoodKind.StorageBox,   // 판매기·언로더도 이 구획에 함께 (SectionTitle 이 같다)
             ShopGoodKind.Conveyor,
-            ShopGoodKind.Rail,   // 레버·하역장도 이 구획에 함께 (SectionTitle 이 같다)
-            // 판매기는 여기 없다 — StorageBox 와 SectionTitle 이 같아 "저장고" 구획에 이미 함께 그려진다.
+            ShopGoodKind.Rail,         // 광산수레·레버·하역장·적재장도 이 구획에 함께 (SectionTitle 이 같다)
         };
 
         /// <summary>구획에 속한 상품. 구획은 SectionTitle 이 같은 것끼리 — 레일 구획엔 레버·하역장도 든다.</summary>

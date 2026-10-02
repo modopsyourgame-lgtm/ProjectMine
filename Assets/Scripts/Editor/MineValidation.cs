@@ -152,6 +152,7 @@ namespace ProjectMine.EditorTools
                 CaptureFurnaceCasterCombiner(cam, outputDir, root);
                 CaptureDeepStrataAndDrill(cam, outputDir, root);
                 CaptureStorageTiers(cam, outputDir, root);
+                CaptureUnloader(cam, outputDir, root);
             }
             finally
             {
@@ -993,6 +994,119 @@ namespace ProjectMine.EditorTools
                 Shoot(cam, outputDir, "62_storage_tiers_side.png",
                       new Vector3(55.5f, 1.3f, z - 2.2f), new Vector3(61.0f, 0.5f, z + 0.5f),
                       "눈높이에서 비스듬히 — 셋 다 자기 칸 안에 든다(컨테이너도 옆 칸을 안 넘는다). 크기·색·띠가 다 다르다");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                previousRoot.SetActive(true);
+            }
+        }
+
+        /// <summary>
+        /// 2e-2 후속(19장) 검증 — **언로더가 어느 저장고에서 꺼내 어느 쪽으로 내보내는지 눈으로 읽히는가.**
+        /// 사용자에게 넘기는 유일한 질문이 이것이라, 실물(위에서 / 눈높이) · 저장고가 두 쪽에 붙은 모양 · 고스트의 네 방향 · 지정 창을 찍는다.
+        /// 고스트와 실물은 같은 부품표(UnloaderShape)를 읽는다.
+        /// </summary>
+        static void CaptureUnloader(Camera cam, string outputDir, GameObject previousRoot)
+        {
+            previousRoot.SetActive(false);
+
+            var root = new GameObject("UnloaderDemoWorld");
+            try
+            {
+                var world = root.AddComponent<VoxelWorld>();
+                world.logStatsOnGenerate = false;
+                world.Generate();
+
+                var surfaceGo = new GameObject("SurfaceWorld");
+                surfaceGo.transform.SetParent(root.transform, false);
+                var surface = surfaceGo.AddComponent<SurfaceWorld>();
+                surface.Build(world);
+
+                var yardGo = new GameObject("MachineYard");
+                yardGo.transform.SetParent(root.transform, false);
+                var yard = yardGo.AddComponent<MachineYard>();
+                yard.world = world;
+                yard.boxMaterial = surface.CreateUnlitMaterial(StorageSpec.BodyColor(StorageTier.Box));
+                yard.vaultMaterial = surface.CreateUnlitMaterial(StorageSpec.BodyColor(StorageTier.Vault));
+                yard.containerMaterial = surface.CreateUnlitMaterial(StorageSpec.BodyColor(StorageTier.Container));
+                yard.storageAccentMaterial = surface.CreateUnlitMaterial(StorageSpec.AccentColor);
+                yard.unloaderMaterial = surface.CreateUnlitMaterial(new Color(0.88f, 0.58f, 0.12f));
+                yard.unloaderIntakeMaterial = surface.CreateUnlitMaterial(new Color(1.0f, 0.97f, 0.75f));
+                yard.BindConveyors(surface);
+                var net = yard.Conveyors;
+
+                // ── 1. 컨테이너 → 언로더(철 지정) → 벨트 6칸 → 상자. 잠깐 돌려 벨트 위에 아이템이 실린 채로 찍는다 ──
+                const int z = 40;
+                var container = yard.InstallBox(new Vector3Int(46, 0, z), 0f, -1, StorageTier.Container);
+                var unloader = yard.InstallUnloader(new Vector3Int(47, 0, z), Facing.East);
+                for (int x = 48; x <= 53; x++) net.Place(new Vector3Int(x, 0, z), ConveyorKind.Straight, Facing.East, true);
+                var sink = yard.InstallBox(new Vector3Int(54, 0, z), 0f, -1, StorageTier.Box);
+                container.Inventory.Add(ItemType.IronOre, 40);
+                container.Inventory.Add(ItemType.CopperOre, 40);
+                yard.SetUnloaderFilter(unloader, ItemType.IronOre);
+                for (int i = 0; i < 100; i++) yard.Step(0.05f);   // 5초 — 벨트에 철이 줄지어 흐른다
+                Debug.Log($"[검증] 언로더 데모 — {unloader}, 컨테이너 철 {container.Inventory.TotalCount(ItemType.IronOre)} / 구리 {container.Inventory.TotalCount(ItemType.CopperOre)}, " +
+                          $"받는 상자 {sink.Inventory.TotalCount()}개, 벨트 위 {net.ItemCount}개, 연결관 마스크 {unloader.IntakeMask} (북=1 동=2 남=4 서=8)");
+
+                yard.ConveyorRenderer.Render(net);
+                Shoot(cam, outputDir, "64_unloader_top.png",
+                      new Vector3(47.9f, 2.7f, z - 3.0f), new Vector3(47.9f, 0.3f, z + 0.4f),
+                      "컨테이너(왼쪽) → 언로더(호박색) → 벨트(철이 흐른다) → 상자. 윗면: 밝은 화살촉이 컨테이너 쪽에서 중심으로 들어오고(들어오는 곳), 어두운 화살표가 벨트 쪽을 가리킨다(나가는 곳). 앞 오른쪽 모서리의 작은 표식 = 철 지정");
+
+                yard.ConveyorRenderer.Render(net);
+                Shoot(cam, outputDir, "65_unloader_eye.png",
+                      new Vector3(49.6f, 1.25f, z - 3.0f), new Vector3(47.2f, 0.4f, z + 0.5f),
+                      "눈높이(남동쪽에서) — 몸통 앞의 주둥이가 벨트 위에 얹혀 있고, 윗면 화살표가 벨트 쪽을 가리키며, 컨테이너가 반대편(서)에 붙어 있다");
+
+                // ── 2. 저장고가 두 쪽(서·북)에 붙은 언로더 — 밝은 입력 화살촉이 저장고마다 하나씩 ──
+                const int z2 = 30;
+                yard.InstallBox(new Vector3Int(29, 0, z2), 0f, -1, StorageTier.Box);
+                yard.InstallBox(new Vector3Int(30, 0, z2 + 1), 0f, -1, StorageTier.Vault);
+                var two = yard.InstallUnloader(new Vector3Int(30, 0, z2), Facing.East);
+                for (int x = 31; x <= 34; x++) net.Place(new Vector3Int(x, 0, z2), ConveyorKind.Straight, Facing.East, true);
+                yard.Step(0.05f);
+                Debug.Log($"[검증] 언로더 데모 2 — 서(상자)·북(금고)에 저장고, 연결관 마스크 {two.IntakeMask} (북=1 동=2 남=4 서=8 → 북+서 = 9)");
+                yard.ConveyorRenderer.Render(net);
+                Shoot(cam, outputDir, "66_unloader_two_storages.png",
+                      new Vector3(30.9f, 3.0f, z2 - 2.6f), new Vector3(30.7f, 0.3f, z2 + 0.4f),
+                      "저장고가 두 쪽에 붙은 언로더(동쪽으로) — 서쪽 상자와 북쪽 금고 쪽에서 밝은 입력 화살촉이 하나씩 들어온다. 앞(동)은 늘 출구라 입력이 없고 어두운 화살표가 벨트를 가리킨다");
+
+                // ── 3. 고스트 — R 로 돌린 네 방향을 2x2 로. 각 칸 서쪽에 상자, 앞쪽에 벨트 한 칸. 서쪽을 보면 앞이 저장고라 입력이 없다 ──
+                //      배치: 위 줄 = 북·동, 아래 줄 = 남·서
+                const int z3 = 20;
+                var facings = new[] { Facing.North, Facing.East, Facing.South, Facing.West };
+                var ghostCells = new[]
+                {
+                    new Vector3Int(10, 0, z3 + 6), new Vector3Int(16, 0, z3 + 6),
+                    new Vector3Int(10, 0, z3), new Vector3Int(16, 0, z3),
+                };
+                for (int r = 0; r < 4; r++)
+                {
+                    var cell = ghostCells[r];
+                    yard.InstallBox(cell + Facing.West.Delta(), 0f, -1, StorageTier.Box);
+                    if (facings[r] != Facing.West) net.Place(cell + facings[r].Delta(), ConveyorKind.Straight, facings[r], true);
+                    int mask = yard.StorageMaskAround(cell, facings[r]);
+                    yard.Ghost.ShowUnloader(cell, facings[r], mask, true, null);
+                }
+                yard.ConveyorRenderer.Render(net);
+                // ShowUnloader 는 그리기 명령만 낸다 — 같은 프레임에 카메라가 찍으므로 넷이 한 장에 담긴다
+                Shoot(cam, outputDir, "67_unloader_ghost_rotations.png",
+                      new Vector3(13.6f, 7.6f, z3 - 3.2f), new Vector3(13.6f, 0.0f, z3 + 3.4f),
+                      "고스트 — R 로 돌린 네 방향(위 줄 북·동, 아래 줄 남·서). 초록 몸통 위: 어두운 화살표·주둥이 = 나가는 쪽, 밝은 화살촉·연결관 = 꺼내는 저장고(왼쪽 상자). 서쪽을 보면 앞이 저장고라 입력이 없다");
+
+                // ── 4. 지정 창 — 정밀 컨베이어 지정 창을 재사용한 창(제목·해제 문구·상태 4줄만 다르다) ──
+                var uiGo = new GameObject("UnloaderUI");
+                uiGo.transform.SetParent(root.transform, false);
+                var view = uiGo.AddComponent<PrecisionConveyorView>();
+                view.Configure("언로더", "해제 — 아무 종류나 꺼낸다", 4);
+                view.Status = () => yard.UnloaderStatus(unloader);
+                view.UseCameraSpace(cam);
+                view.Open();
+                Shoot(cam, outputDir, "68_unloader_ui.png",
+                      new Vector3(46f, 1.6f, z - 6f), new Vector3(50f, 0.5f, z),
+                      "언로더 지정 창 — 상태 4줄(지정 / 꺼내는 곳 / 내보내는 곳 / 꺼낸 개수), 광석 6 + 주괴·합금 6 버튼, 해제, 닫기");
+                view.Close();
             }
             finally
             {

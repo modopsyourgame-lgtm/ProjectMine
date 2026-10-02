@@ -67,6 +67,8 @@ namespace ProjectMine.UI
         // 담고도 ContentHeight 가 1052 다. 패널은 그보다 조금 큰 1060 — **1080 을 넘지 않는 것은 이제 테스트가 본다**
         // (ShopCatalogTests, UiFactory.ReferenceHeight 와 비교).
         // 오른쪽 열이 또 늘면 이 값을 올리지 말고 행·간격을 더 줄이거나 열을 나눠라 — 올리는 쪽은 1080 에서 끝난다.
+        // 2e-2 후속에서 언로더 1행(28px)이 늘어 ContentHeight 가 1080 이 될 판이었다 — 행·간격을 더 줄이는 대신 "광산수레" 구획(상품 1개가
+        // 제목 28 + 간격 4 를 통째로 먹었다)을 "레일" 구획으로 합쳤다(ShopCatalog.SectionTitle): 1052 + 28 - 32 = 1048.
         const float PanelHeight = 1060f;
 
         /// <summary>상점이 사는 것 = 광석 전부(ItemDatabase.Ores) — Shop.SellEverything 이 도는 목록과 같은 것이다.</summary>
@@ -354,6 +356,7 @@ namespace ProjectMine.UI
                     ShopGoodKind.Furnace => $"초당 {FurnaceSpec.MeltRate:0.#}개 녹임",
                     ShopGoodKind.Caster => $"초당 {FurnaceSpec.CastRate:0.#}개 주조",
                     ShopGoodKind.Combiner => $"초당 {FurnaceSpec.CombineRate:0.#}개 조합",
+                    ShopGoodKind.Unloader => $"초당 {Unloader.ItemsPerSecond:0.#}개 · 저장고 → 벨트",
                     _ => "",
                 };
 

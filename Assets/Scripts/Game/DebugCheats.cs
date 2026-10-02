@@ -14,7 +14,7 @@ namespace ProjectMine.Game
     ///   F5 → 소지금 +10,000
     ///   F6 → 인벤을 광석으로 가득 채우기
     ///   F7 → 곡괭이 3티어 + 드릴 전부 지급
-    ///   F8 → 추출기 3티어 각 5개 + 상자 5개 지급
+    ///   F8 → 추출기 3티어·상자·금고·컨테이너·언로더(2e-2 후속) 각 5개 지급
     ///   F9 → 광산 입구 근처 지표면에 테스트용 광맥 6개 배치
     ///   1/2/3/4 → 곡괭이 티어 전환(4 = 드릴, 2e-1)
     ///
@@ -155,8 +155,9 @@ namespace ProjectMine.Game
             put += Inventory.Add(ItemType.StorageBox, machinesPerPress);
             put += Inventory.Add(ItemType.Vault, machinesPerPress);       // 2e-2
             put += Inventory.Add(ItemType.Container, machinesPerPress);   // 2e-2
+            put += Inventory.Add(ItemType.Unloader, machinesPerPress);    // 2e-2 후속
 
-            Debug.Log($"[치트] 설치물 지급 — 추출기 3티어·상자·금고·컨테이너 각 {machinesPerPress}개 (인벤에 {put}개 들어감)\n" +
+            Debug.Log($"[치트] 설치물 지급 — 추출기 3티어·상자·금고·컨테이너·언로더 각 {machinesPerPress}개 (인벤에 {put}개 들어감)\n" +
                       $"        {Inventory}");
         }
 

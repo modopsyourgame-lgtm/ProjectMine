@@ -51,6 +51,12 @@ namespace ProjectMine.World
         /// <summary>금고·컨테이너의 띠·손잡이·문 틈새. 어두운 색이라 상자와 몸통 색이 비슷해도 한눈에 갈린다.</summary>
         public Material storageAccentMaterial;
 
+        [Header("2e-2 후속 언로더 (없으면 상자 재질로 그린다)")]
+        /// <summary>몸통. 주둥이·화살표는 어두운 색(storageAccentMaterial)을 같이 쓴다.</summary>
+        public Material unloaderMaterial;
+        /// <summary>저장고 쪽의 연결관·윗면 입력 화살촉 — 몸통과 갈리는 밝은 색.</summary>
+        public Material unloaderIntakeMaterial;
+
         [Header("2d-2 용광로 / 주조기 / 조합기")]
         public Material furnaceMaterial;
         public Material casterMaterial;
@@ -171,6 +177,20 @@ namespace ProjectMine.World
         public int VendorCount => vendors.Count;
         public Vendor VendorAtCell(Vector3Int cell) => vendorAt.TryGetValue(cell, out var v) ? v : null;
 
+        // ── 2e-2 후속 언로더 ──
+        readonly List<Unloader> unloaders = new List<Unloader>();
+        readonly Dictionary<Vector3Int, Unloader> unloaderAt = new Dictionary<Vector3Int, Unloader>();
+
+        /// <summary>
+        /// 다음 Step 에서 먼저 볼 언로더 번호 — **마지막으로 꺼낸 언로더의 다음**. 한 저장고에 언로더가 여럿 붙어 재고가
+        /// 모자랄 때 늘 같은 것이 먼저 가져가지 않게 한다(병합·주조기 커서와 같은 라운드로빈, SPEC 19장).
+        /// </summary>
+        int unloaderCursor;
+
+        public IReadOnlyList<Unloader> Unloaders => unloaders;
+        public int UnloaderCount => unloaders.Count;
+        public Unloader UnloaderAtCell(Vector3Int cell) => unloaderAt.TryGetValue(cell, out var u) ? u : null;
+
         // ── 2d-2 용광로·주조기·조합기 ──
         readonly List<Furnace> furnaces = new List<Furnace>();
         readonly Dictionary<Vector3Int, Furnace> furnaceAt = new Dictionary<Vector3Int, Furnace>();
@@ -258,6 +278,8 @@ namespace ProjectMine.World
         /// 벨트 끝이 넣을 인벤. 상자면 그 인벤. **싣기 하역장**이면 그 옆 레일 칸에 수레가 서 있을 때만 수레 인벤 —
         /// 수레가 없거나 달리는 중이거나 내리기 모드면 null 이라 벨트가 선다(역압). 내리기 하역장으로 들어오는 벨트가
         /// 수레에 도로 넣는 순환이 생기지 않는 것도 이 조건 덕이다.
+        /// **언로더는 벨트가 넣는 곳이 아니다** — 여기서 null 이라 언로더를 향한 벨트는 끝에서 멈춘다(역압, SPEC 12·19장).
+        /// 언로더는 저장고에서 벨트로 나가는 한쪽 길뿐이다.
         /// </summary>
         public Items.Inventory SinkAtCell(Vector3Int cell)
         {
@@ -274,6 +296,7 @@ namespace ProjectMine.World
             if (leverAt.ContainsKey(cell)) return "레버";
             if (dockAt.ContainsKey(cell)) return "하역장";
             if (vendorAt.ContainsKey(cell)) return "판매기";
+            if (unloaderAt.ContainsKey(cell)) return "언로더";
             if (furnaceAt.ContainsKey(cell)) return "용광로";
             if (casterAt.ContainsKey(cell)) return "주조기";
             if (combinerAt.ContainsKey(cell)) return "조합기";
@@ -289,6 +312,7 @@ namespace ProjectMine.World
             if (leverAt.ContainsKey(cell)) return "레버";
             if (dockAt.ContainsKey(cell)) return "하역장";
             if (vendorAt.ContainsKey(cell)) return "판매기";
+            if (unloaderAt.ContainsKey(cell)) return "언로더";
             if (furnaceAt.ContainsKey(cell)) return "용광로";
             if (casterAt.ContainsKey(cell)) return "주조기";
             if (combinerAt.ContainsKey(cell)) return "조합기";
@@ -471,8 +495,11 @@ namespace ProjectMine.World
             var cell = Extractor.CellOf(veinOrigin);
             if (Conveyors != null && Conveyors.Has(cell)) { reason = "추출기 자리에 컨베이어가 있다"; return false; }
             if (boxAt.TryGetValue(cell, out var boxOnTop)) { reason = "추출기 자리에 " + Korean.Subject(boxOnTop.DisplayName) + " 있다"; return false; }
-            if (leverAt.ContainsKey(cell) || dockAt.ContainsKey(cell) || (Rails != null && Rails.Has(cell)))
-            { reason = "추출기 자리에 " + Korean.Subject(OccupantOf(cell)) + " 있다"; return false; }   // 2c
+            // 그 밖의 점유(레버·하역장·레일 2c, 판매기·용광로·주조기·조합기 2d, 언로더)는 이름을 OccupantOf 한 곳이 안다.
+            // 예전엔 여기에 레버·하역장·레일만 손으로 적혀 있어서, 판매기·용광로·주조기·조합기가 선 칸에도 추출기가 겹쳐
+            // 설 수 있었다(2e-2 후속에서 언로더를 이 검사에 넣다가 발견해 함께 고쳤다).
+            string occupant = OccupantOf(cell);
+            if (occupant != null) { reason = "추출기 자리에 " + Korean.Subject(occupant) + " 있다"; return false; }
             if (world != null && cell.y < 0 && WorldSettings.InBounds(cell.x, cell.y, cell.z))
             {
                 var block = world.GetBlock(cell.x, cell.y, cell.z);
@@ -817,6 +844,262 @@ namespace ProjectMine.World
             return n;
         }
 
+        // ═══════════════════════════════════════════════════════════════════
+        // 2e-2 후속 — 언로더 (붙은 저장고 → 앞쪽 컨베이어, SPEC 19장)
+        // ═══════════════════════════════════════════════════════════════════
+        //
+        // Vendor·용광로와 같은 모양(List + Dictionary<Vector3Int,T>, Spawn/Install/Remove/Restore)이다. 다른 점 셋:
+        //  1) **방향(Facing)이 있다** — 내보내는 쪽. R 로 돌리고, 저장한다.
+        //  2) 저장하는 것은 자리·방향·지정 종류뿐이다. 붙은 저장고·출구 벨트는 매 Step 이웃에서 다시 찾는다
+        //     (주조기가 용광로를 찾는 것과 같다) — 복원 순서가 상관없고 "끊어진 링크" 라는 상태가 없다.
+        //  3) **버퍼가 없다** — 철거해도 돌려줄 내용물이 없다(인벤에 아이템 하나 들어갈 자리만 본다).
+
+        /// <summary>
+        /// 바닥에 놓는 1칸 설치물의 공통 자리 판정 — 웅덩이·경계·상점 건물·블록 안·추출기 칸·다른 설치물·바닥.
+        /// 상자(<see cref="CanInstallBox"/>)·판매기·용광로가 각자 복사해 둔 것과 같은 규칙이다(위치 제한 없음).
+        /// </summary>
+        bool CheckFloorCell(Vector3Int cell, out string reason)
+        {
+            reason = null;
+            if (Conveyors == null) return true;
+
+            if (cell.y == 0 && SurfaceWorld.IsGroundPlaneCell(cell) && SurfaceWorld.IsPondCell(cell)) { reason = ConveyorNetwork.PondReason; return false; }
+            if (!ConveyorSettings.InBoundsWithSurface(cell)) { reason = "여기엔 놓을 수 없다"; return false; }
+            if (SurfaceWorld.IsBlockedByStructure(cell, out reason)) return false;
+            if (!Conveyors.IsCellFree(cell)) { reason = "블록 안에는 놓을 수 없다"; return false; }
+            if (extractorCells.Contains(cell)) { reason = "추출기가 있는 칸이다"; return false; }
+            string occupant = OccupantOf(cell);
+            if (occupant != null) { reason = $"{Korean.Subject(occupant)} 있는 칸이다"; return false; }
+            if (!Conveyors.HasSupport(cell)) { reason = "바닥이 필요하다 (고체 블록 위에만)"; return false; }
+            return true;
+        }
+
+        /// <summary>
+        /// 이 칸에 언로더를 놓을 수 있는가. 재고를 건드리지 않는다 — 고스트가 묻는다. **붙은 저장고가 있어야 놓이는 것은 아니다** —
+        /// 용광로 옆 주조기처럼 연결은 매 Step 다시 찾으므로(저장고를 나중에 붙여도, 떼도 된다) 놓는 순간에는 묻지 않고,
+        /// 지금 붙은 저장고가 몇 개인지는 <see cref="StorageMaskAround"/> 가 고스트·안내에 알려 준다.
+        /// </summary>
+        public bool CanInstallUnloader(Vector3Int cell, out string reason)
+        {
+            if (unloaderAt.ContainsKey(cell)) { reason = "이미 언로더가 있다"; return false; }
+            return CheckFloorCell(cell, out reason);
+        }
+
+        /// <summary>언로더를 놓는다. 인벤에서 한 개를 뺀다(고른 핫바 칸이 지정되면 그 칸에서). facing 은 **내보내는 쪽**이다.</summary>
+        public Unloader InstallUnloader(Vector3Int cell, Facing facing, int fromSlot = -1)
+        {
+            if (!CanInstallUnloader(cell, out _)) return null;
+            if (!Consume(Items.ItemType.Unloader, fromSlot)) return null;
+
+            var unloader = SpawnUnloader(cell, facing, Items.ItemType.None);
+            Debug.Log($"[언로더] 설치 @ 칸 {cell} → {facing.DisplayName()}쪽, 붙은 저장고 {UnloaderShape.IntakeCount(unloader.IntakeMask)}개 — 설치된 언로더 {unloaders.Count}개");
+            return unloader;
+        }
+
+        Unloader SpawnUnloader(Vector3Int cell, Facing facing, Items.ItemType filter)
+        {
+            var go = new GameObject($"Unloader_{cell.x}_{cell.y}_{cell.z}");
+            go.transform.SetParent(transform, false);
+            go.transform.position = ConveyorShape.FloorCenter(cell);
+
+            var unloader = go.AddComponent<Unloader>();
+            unloader.Bind(cell, facing);
+            var body = unloaderMaterial != null ? unloaderMaterial : boxMaterial;
+            var dark = storageAccentMaterial != null ? storageAccentMaterial : body;
+            var light = unloaderIntakeMaterial != null ? unloaderIntakeMaterial : body;
+            unloader.BuildBody(body, dark, light);
+            unloader.SetFilter(filter);   // 벨트를 탈 수 없는 종류면 거부돼 미지정으로 남는다
+            RefreshUnloaderMarker(unloader);
+            unloader.SetIntakeMask(StorageMaskAround(cell, facing));
+
+            unloaders.Add(unloader);
+            unloaderAt[cell] = unloader;
+            return unloader;
+        }
+
+        /// <summary>
+        /// 철거. 버퍼가 없어 돌려줄 내용물이 없다 — 인벤에 언로더 한 개 들어갈 자리만 본다(없으면 거부).
+        /// 꺼내던 저장고에서는 아무것도 사라지지 않는다.
+        /// </summary>
+        public bool RemoveUnloader(Unloader unloader)
+        {
+            if (unloader == null || !unloaders.Contains(unloader)) return false;
+            if (!CanTakeBack(Items.ItemType.Unloader)) return false;
+
+            unloaders.Remove(unloader);
+            unloaderAt.Remove(unloader.Cell);
+            PlayerInventory?.Add(Items.ItemType.Unloader, 1);
+            Debug.Log($"[언로더] 철거 @ 칸 {unloader.Cell} — 꺼낸 개수 {unloader.Moved}개는 기록에서 사라진다");
+
+            Destroy(unloader.gameObject);
+            return true;
+        }
+
+        /// <summary>세이브 복원 전용 — 재고 검사 없이 놓는다. 벨트를 탈 수 없는 지정 종류는 미지정으로 복원된다.</summary>
+        public Unloader RestoreUnloader(Vector3Int cell, Facing facing, Items.ItemType filter)
+        {
+            if (unloaderAt.ContainsKey(cell)) return null;
+            return SpawnUnloader(cell, facing, filter);
+        }
+
+        /// <summary>지정 종류를 바꾼다(UI 가 부른다). 벨트를 탈 수 없는 종류는 거부하고 false. None 이면 지정 해제.</summary>
+        public bool SetUnloaderFilter(Unloader unloader, Items.ItemType item)
+        {
+            if (unloader == null || !unloaders.Contains(unloader)) return false;
+            if (!unloader.SetFilter(item)) return false;
+            RefreshUnloaderMarker(unloader);
+            return true;
+        }
+
+        readonly Dictionary<Items.ItemType, Material> unloaderMarkerMaterials = new Dictionary<Items.ItemType, Material>();
+
+        /// <summary>지정 종류 표식 재질 — 벨트 위 아이템과 같은 색(ConveyorRenderer.ItemColorOf). 미지정이면 null(표식 없음).</summary>
+        Material UnloaderMarkerMaterial(Items.ItemType item)
+        {
+            if (item == Items.ItemType.None) return null;
+            if (unloaderMarkerMaterials.TryGetValue(item, out var cached) && cached != null) return cached;
+            var made = surface != null ? surface.CreateUnlitMaterial(ConveyorRenderer.ItemColorOf(item)) : boxMaterial;
+            unloaderMarkerMaterials[item] = made;
+            return made;
+        }
+
+        void RefreshUnloaderMarker(Unloader unloader) => unloader.SetMarker(UnloaderMarkerMaterial(unloader.Filter));
+
+        /// <summary>
+        /// cell 의 앞(facing)을 뺀 세 방향 중 **저장고가 붙은 쪽**을 비트로 (비트 k = <see cref="Facing"/> k). 실물의 연결관·고스트의
+        /// 연결관·꺼내는 원천이 전부 이 하나를 본다 — 보이는 것과 꺼내는 곳이 다를 수 없다. 저장하지 않는다(매번 이웃에서).
+        /// </summary>
+        public int StorageMaskAround(Vector3Int cell, Facing facing)
+        {
+            int mask = 0;
+            for (int k = 0; k < 4; k++)
+            {
+                if ((Facing)k == facing) continue;
+                if (boxAt.ContainsKey(cell + ((Facing)k).Delta())) mask |= 1 << k;
+            }
+            return mask;
+        }
+
+        readonly StorageBox[] unloadSources = new StorageBox[4];
+
+        /// <summary>
+        /// 언로더 전부의 한 프레임. 각자 초당 <see cref="Unloader.ItemsPerSecond"/> 개까지 — 크레딧이 1 이 되면 한 개 꺼내고,
+        /// 막혀 있으면 크레딧을 1 에서 멈춘다(풀려도 몰아서 꺼내지 않는다). **시작 위치는 마지막으로 꺼낸 언로더의 다음**이다 —
+        /// 한 저장고에 언로더가 여럿 붙어 재고가 모자랄 때(예: 초당 2개만 들어오는 저장고에 둘) 늘 앞선 것이 가져가 뒤의 것이
+        /// 굶는 일을 막는다. 재고가 넉넉하면 서로 상관없이 각자 초당 2개다.
+        /// </summary>
+        void StepUnloaders(float dt)
+        {
+            int n = unloaders.Count;
+            if (n == 0) return;
+
+            int start = unloaderCursor % n;
+            for (int k = 0; k < n; k++)
+            {
+                int index = (start + k) % n;
+                var u = unloaders[index];
+                if (u == null) continue;
+
+                // 연결관 표식은 실제 이웃에서 다시 — 저장고를 붙이면 생기고 떼면 사라진다.
+                u.SetIntakeMask(StorageMaskAround(u.Cell, u.Facing));
+
+                u.Credit = Mathf.Min(u.Credit + Unloader.ItemsPerSecond * dt, 1f);
+                if (u.Credit < 1f - 1e-4f) continue;   // 1/60 초 프레임에서 30프레임(=0.5초)에 정확히 한 개 — 부동소수 오차로 한 프레임 밀리지 않게
+
+                if (TryUnloadOne(u))
+                {
+                    u.Credit = Mathf.Max(0f, u.Credit - 1f);
+                    unloaderCursor = (index + 1) % n;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 언로더 하나가 한 개 꺼내 앞 벨트에 올린다. 못 하면 false — **이때 저장고에서는 아무것도 빠지지 않는다.**
+        ///  1. 앞 칸의 벨트가 이 언로더 칸을 입력으로 인정하고 **지금 비어 있어야** 한다(아니면 안 꺼낸다 — 막히면 저장고에 그대로).
+        ///  2. 원천은 앞을 뺀 세 방향에 붙은 **저장고**(boxAt)뿐이다. 수레·추출기·용광로·주조기·조합기·판매기는 안 본다.
+        ///  3. 저장고가 여럿이면 커서부터 번갈아, 꺼낼 게 있는 첫 저장고에서 한 개(비었거나 지정 종류가 없는 저장고는 건너뛴다).
+        ///  4. 벨트에 **먼저** 올리고 성공했을 때만 저장고에서 뺀다 (DrainToConveyor 와 같은 순서).
+        /// </summary>
+        bool TryUnloadOne(Unloader u)
+        {
+            if (Conveyors == null || Conveyors.Count == 0) return false;
+
+            Vector3Int front = u.Cell + u.Facing.Delta();
+            int belt = Conveyors.IndexAt(front);
+            if (belt < 0 || !Conveyors.Accepts(belt, u.Cell)) return false;
+
+            int n = 0;
+            for (int k = 0; k < 4; k++)
+            {
+                var side = (Facing)k;
+                if (side == u.Facing) continue;
+                if (boxAt.TryGetValue(u.Cell + side.Delta(), out var box)) unloadSources[n++] = box;
+            }
+            if (n == 0) return false;
+
+            int start = u.SourceCursor % n;
+            for (int j = 0; j < n; j++)
+            {
+                int s = (start + j) % n;
+                var inventory = unloadSources[s].Inventory;
+                var type = PickUnloadType(inventory, u.Filter);
+                if (type == Items.ItemType.None) continue;
+
+                if (!Conveyors.TryInjectInto(front, u.Cell, type)) return false;
+                inventory.Remove(type, 1);
+                u.SourceCursor = (s + 1) % n;
+                u.Moved++;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 이 저장고에서 꺼낼 종류. 지정했으면 그것(없으면 None), 미지정이면 **벨트를 탈 수 있는 종류 중 순서상 첫 번째로
+        /// 들어 있는 것**(<see cref="Items.ItemDatabase.FilterableItems"/> — 광석 6종 다음 주괴·합금 6종, 정밀 컨베이어 지정 목록과
+        /// 같은 순서). 주괴·합금도 꺼낸다 — 보관함 UI 에 행이 없어 손으로 못 꺼내던 것에 처음으로 출구가 생겼다(SPEC 18장 미해결).
+        /// </summary>
+        static Items.ItemType PickUnloadType(Items.Inventory inventory, Items.ItemType filter)
+        {
+            if (filter != Items.ItemType.None)
+                return inventory.TotalCount(filter) > 0 ? filter : Items.ItemType.None;
+            foreach (var type in Items.ItemDatabase.FilterableItems)
+                if (inventory.TotalCount(type) > 0) return type;
+            return Items.ItemType.None;
+        }
+
+        /// <summary>
+        /// 언로더 UI 용 상태 — 지정 / 꺼내는 곳(붙은 저장고) / 내보내는 곳(앞 벨트) / 꺼낸 개수. 꾸미지 않는다(SPEC 19장).
+        /// 어느 저장고에서 어느 쪽으로 나가는지를 글로도 말해 준다 — 몸통의 화살표·연결관과 같은 정보다.
+        /// </summary>
+        public string UnloaderStatus(Unloader u)
+        {
+            if (u == null) return "";
+
+            string pick = u.Filter == Items.ItemType.None
+                ? "지정 없음 — 아무 종류나 꺼낸다"
+                : $"지정: {Items.ItemDatabase.DisplayName(u.Filter)} (이것만 꺼낸다)";
+
+            var names = new List<string>(3);
+            for (int k = 0; k < 4; k++)
+            {
+                var side = (Facing)k;
+                if (side == u.Facing) continue;
+                if (boxAt.TryGetValue(u.Cell + side.Delta(), out var box)) names.Add(box.DisplayName);
+            }
+            string source = names.Count > 0
+                ? $"꺼내는 곳: 붙은 저장고 {names.Count}개 ({string.Join(", ", names)})"
+                : "꺼내는 곳: 붙은 저장고가 없다";
+
+            bool connected = Conveyors != null && Conveyors.AcceptsFrom(u.Cell + u.Facing.Delta(), u.Cell);
+            string outlet = connected
+                ? $"내보내는 곳: {u.Facing.DisplayName()}쪽 벨트"
+                : $"내보내는 곳: {u.Facing.DisplayName()}쪽 — 받아 줄 벨트가 없다";
+
+            return $"{pick}\n{source}\n{outlet}\n꺼낸 개수 {u.Moved:N0}개 · 초당 {Unloader.ItemsPerSecond:0.#}개";
+        }
+
         // --- 찾기 ---
 
         /// <summary>이 지점에서 가장 가까운 설치물. 추출기와 상자를 함께 본다.</summary>
@@ -854,6 +1137,12 @@ namespace ProjectMine.World
                 if (v == null) continue;
                 float d = Flat(v.transform.position, point);
                 if (d < bestDistance) { bestDistance = d; best = v; }
+            }
+            foreach (var u in unloaders)
+            {
+                if (u == null) continue;
+                float d = Flat(u.transform.position, point);
+                if (d < bestDistance) { bestDistance = d; best = u; }
             }
             foreach (var f in furnaces)
             {
@@ -938,6 +1227,9 @@ namespace ProjectMine.World
                 RefreshDockWiring(d);
                 StepDock(d, dt);
             }
+
+            // 2e-2 후속: 언로더도 벨트가 옮기기 전에 저장고에서 꺼내 앞 벨트에 올린다 — 하역장·추출기와 같은 자리.
+            StepUnloaders(dt);
 
             Conveyors?.Tick(dt);
 
@@ -1199,6 +1491,12 @@ namespace ProjectMine.World
                 if (v != null) Destroy(v.gameObject);
             vendors.Clear();
             vendorAt.Clear();
+
+            foreach (var u in unloaders)
+                if (u != null) Destroy(u.gameObject);
+            unloaders.Clear();
+            unloaderAt.Clear();
+            unloaderCursor = 0;
 
             foreach (var f in furnaces)
                 if (f != null) Destroy(f.gameObject);
@@ -1816,6 +2114,6 @@ namespace ProjectMine.World
         public override string ToString() =>
             $"추출기 {byVein.Count}대 / 상자 {boxes.Count}개 / 컨베이어 {(Conveyors != null ? Conveyors.Count : 0)}개" +
             $" / 레일 {(Rails != null ? Rails.Count : 0)}개 / 레버 {levers.Count} / 하역장 {docks.Count} / 판매기 {vendors.Count}" +
-            $" / 용광로 {furnaces.Count} / 주조기 {casters.Count} / 조합기 {combiners.Count}";
+            $" / 언로더 {unloaders.Count} / 용광로 {furnaces.Count} / 주조기 {casters.Count} / 조합기 {combiners.Count}";
     }
 }

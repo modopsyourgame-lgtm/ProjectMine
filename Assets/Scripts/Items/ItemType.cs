@@ -7,7 +7,7 @@ namespace ProjectMine.Items
     /// 인벤에 들어가는 모든 것. SPEC 3장 광석 3종 + 6장 사금 + 4장 곡괭이 3종 + 11장 상자·추출기 3종 + 12장 컨베이어 6종
     /// + 14장 레일 2종·레버·하역장 + 4-1 광산수레(레일 전용 설치물 — 인벤 아이템이다) + 15장 판매기·정밀 컨베이어 2종
     /// (2d-1) + 16장 주괴 3종·합금 3종·용광로·주조기·조합기 (2d-2) + 17장 다이아몬드·에메랄드·드릴 (2e-1)
-    /// + 18장 금고·컨테이너 (2e-2, 저장고 3티어 — 상자 20 뒤의 21·22)
+    /// + 18장 금고·컨테이너 (2e-2, 저장고 3티어 — 상자 20 뒤의 21·22) + 19장 언로더 (2e-2 후속, 하역장·적재장 옆 56)
     /// — 컨베이어는 8종, 설치물은 3종 늘었다가(2d-2) 그대로다, 곡괭이류는 4종(드릴 포함).
     ///
     /// **값을 바꾸지 마라.** 세이브가 (int) 로 그대로 쓴다. 광석 1~4 는 예전 파일과 같고, 다이아몬드·에메랄드(5·6)는
@@ -52,6 +52,7 @@ namespace ProjectMine.Items
         Dock = 53,        // 하역장 (수레 → 벨트/상자, DockMode.Unload)
         Loader = 54,      // 적재장 (벨트/상자 → 수레, DockMode.Load)
         Vendor = 55,      // 자동 판매기 (2d-1)
+        Unloader = 56,    // 언로더 (2e-2 후속, SPEC 19장) — 붙은 저장고 → 앞쪽 컨베이어. 하역장·적재장과 같은 "이송 설치물" 묶음
 
         Minecart = 60,    // 광산수레 (레일 칸에만 설치, 한 대)
 
@@ -83,7 +84,7 @@ namespace ProjectMine.Items
             ItemType.ConveyorVertical, ItemType.ConveyorMerge, ItemType.ConveyorSplit,
             ItemType.ConveyorPrecisionLeft, ItemType.ConveyorPrecisionRight,
             ItemType.Rail, ItemType.RailRamp, ItemType.Lever, ItemType.Dock, ItemType.Loader,
-            ItemType.Vendor,
+            ItemType.Vendor, ItemType.Unloader,
             ItemType.Minecart,
             ItemType.CopperIngot, ItemType.IronIngot, ItemType.GoldIngot,
             ItemType.AlloyCopperIron, ItemType.AlloyCopperGold, ItemType.AlloyIronGold,
@@ -126,6 +127,13 @@ namespace ProjectMine.Items
             || type == ItemType.GoldOre || type == ItemType.GoldDust
             || type == ItemType.DiamondOre || type == ItemType.EmeraldOre;
 
+        /// <summary>
+        /// 벨트를 탈 수 있는 것 = 정밀 컨베이어·언로더가 지정할 수 있는 것 (<see cref="FilterableItems"/> 안에 있는가).
+        /// 언로더의 지정은 저장고에서 꺼내 벨트에 올릴 종류라 설치물·곡괭이 같은 것은 처음부터 못 고른다 —
+        /// 깨진 세이브가 엉뚱한 값을 넣어도 여기서 걸러진다.
+        /// </summary>
+        public static bool IsFilterable(ItemType type) => System.Array.IndexOf(FilterableItems, type) >= 0;
+
         public static bool IsRefined(ItemType type) =>
             type == ItemType.CopperIngot || type == ItemType.IronIngot || type == ItemType.GoldIngot
             || type == ItemType.AlloyCopperIron || type == ItemType.AlloyCopperGold || type == ItemType.AlloyIronGold;
@@ -144,7 +152,7 @@ namespace ProjectMine.Items
         public static bool IsPlaceable(ItemType type) =>
             IsStorage(type) || IsExtractor(type) || IsConveyor(type) || IsRail(type)
             || type == ItemType.Lever || IsDock(type) || type == ItemType.Minecart || type == ItemType.Vendor
-            || IsSmelter(type);
+            || type == ItemType.Unloader || IsSmelter(type);
 
         public static bool IsDock(ItemType type) => type == ItemType.Dock || type == ItemType.Loader;
 
@@ -191,6 +199,7 @@ namespace ProjectMine.Items
             {
                 case PlaceableKind.StorageBox: return ItemOf((StorageTier)p.Variant);
                 case PlaceableKind.Vendor: return ItemType.Vendor;
+                case PlaceableKind.Unloader: return ItemType.Unloader;
                 case PlaceableKind.Minecart: return ItemType.Minecart;
                 case PlaceableKind.Furnace: return ItemType.Furnace;
                 case PlaceableKind.Caster: return ItemType.Caster;
@@ -240,6 +249,7 @@ namespace ProjectMine.Items
             if (type == ItemType.Vault) { placeable = new Placeable(PlaceableKind.StorageBox, (int)StorageTier.Vault); return true; }
             if (type == ItemType.Container) { placeable = new Placeable(PlaceableKind.StorageBox, (int)StorageTier.Container); return true; }
             if (type == ItemType.Vendor) { placeable = new Placeable(PlaceableKind.Vendor); return true; }
+            if (type == ItemType.Unloader) { placeable = new Placeable(PlaceableKind.Unloader); return true; }
             if (type == ItemType.Minecart) { placeable = new Placeable(PlaceableKind.Minecart); return true; }
             if (type == ItemType.Furnace) { placeable = new Placeable(PlaceableKind.Furnace); return true; }
             if (type == ItemType.Caster) { placeable = new Placeable(PlaceableKind.Caster); return true; }
@@ -304,6 +314,7 @@ namespace ProjectMine.Items
                 case ItemType.Dock: return "하역";
                 case ItemType.Loader: return "적재";
                 case ItemType.Vendor: return "판매";
+                case ItemType.Unloader: return "언로";
                 case ItemType.CopperIngot: return "Cu괴";
                 case ItemType.IronIngot: return "Fe괴";
                 case ItemType.GoldIngot: return "Au괴";
@@ -352,6 +363,7 @@ namespace ProjectMine.Items
                 case ItemType.Dock: return "하역장";
                 case ItemType.Loader: return "적재장";
                 case ItemType.Vendor: return "자동 판매기";
+                case ItemType.Unloader: return "언로더";
                 case ItemType.CopperIngot: return "구리 주괴";
                 case ItemType.IronIngot: return "철 주괴";
                 case ItemType.GoldIngot: return "금 주괴";

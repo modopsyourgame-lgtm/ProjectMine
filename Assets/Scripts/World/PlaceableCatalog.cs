@@ -25,6 +25,7 @@ namespace ProjectMine.World
         Caster,    // 주조기 (2d-2)
         Combiner,  // 조합기 (2d-2)
         Minecart,  // 레일 칸에만, 한 대 (SPEC 4-1)
+        Unloader,  // 언로더 (2e-2 후속, SPEC 19장) — 붙은 저장고 → 앞쪽 컨베이어. 방향이 있다(R 로 돌린다)
     }
 
     /// <summary>
@@ -71,6 +72,7 @@ namespace ProjectMine.World
             PlaceableKind.Caster => "주조기",
             PlaceableKind.Combiner => "조합기",
             PlaceableKind.Minecart => "광산수레",
+            PlaceableKind.Unloader => "언로더",
             _ => Kind.ToString(),
         };
 
@@ -88,6 +90,7 @@ namespace ProjectMine.World
             PlaceableKind.Caster => "주조기",
             PlaceableKind.Combiner => "조합기",
             PlaceableKind.Minecart => "수레",
+            PlaceableKind.Unloader => "언로더",
             _ => Kind.ToString(),
         };
 
@@ -140,6 +143,7 @@ namespace ProjectMine.World
             new Placeable(PlaceableKind.Dock, (int)DockMode.Unload),
             new Placeable(PlaceableKind.Dock, (int)DockMode.Load),
             new Placeable(PlaceableKind.Vendor),
+            new Placeable(PlaceableKind.Unloader),
 
             new Placeable(PlaceableKind.Furnace),
             new Placeable(PlaceableKind.Caster),
