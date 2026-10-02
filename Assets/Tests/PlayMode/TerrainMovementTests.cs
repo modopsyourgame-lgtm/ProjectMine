@@ -1177,6 +1177,23 @@ namespace ProjectMine.Tests
             Assert.Greater(hopMinY, -62.3f, "점프 연타 중 바닥 암반 아래로 빠졌다");
         }
 
+        // ═══ 접지 붙이기 질의 마스크 ═══
+
+        [UnityTest]
+        public IEnumerator 접지_붙이기_질의는_플레이어와_충돌하지_않는_수레_레이어를_지면으로_잡지_않는다()
+        {
+            // 물리 질의는 레이어 충돌 행렬을 안 본다. 접지 붙이기가 ~0 으로 쏘면 플레이어와 충돌하지 않게 해 둔 수레(레이어 9)를 지면으로 잡는다.
+            int mask = rig.Player.GroundQueryMask;
+            int own = rig.Player.gameObject.layer;
+            Debug.Log($"[검증] 접지 붙이기 질의 마스크: 플레이어 레이어 {own}, 수레 레이어 {Minecart.CartLayer}, 마스크 0x{mask:X8} " +
+                      $"(수레 레이어 {(((mask >> Minecart.CartLayer) & 1) == 1 ? "포함(!)" : "제외")}, Default 레이어 {((mask & 1) == 1 ? "포함" : "제외(!)")})");
+
+            Assert.AreEqual(Minecart.PlayerLayer, own, "전제: 플레이어는 수레와 짝을 이룬 레이어(8)에 있어야 한다 (GameBootstrap 이 건다)");
+            Assert.AreEqual(0, (mask >> Minecart.CartLayer) & 1, "접지 붙이기가 플레이어와 충돌하지 않는 수레 레이어를 지면으로 본다");
+            Assert.AreEqual(1, mask & 1, "지형·지면이 있는 Default 레이어가 접지 붙이기 마스크에 없다");
+            yield return null;
+        }
+
         // ═══ h. Tick CPU 비용 ═══
 
         [UnityTest]

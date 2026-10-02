@@ -315,13 +315,28 @@ namespace ProjectMine.Player
         [Tooltip("접지가 끊긴 직후(내리막·울퉁불퉁한 굴 바닥) 이 거리 안에 걸을 수 있는 지면이 있으면 발을 그 지면에 붙인다 (m). 0 이면 끈다. 점프·상승 중에는 안 붙인다. 이보다 깊은 낭떠러지는 그대로 떨어진다.")]
         public float groundSnapDistance = 0.3f;
 
+        /// <summary>
+        /// 플레이어가 실제로 부딪히는 레이어만 담은 질의 마스크. 물리 질의(SphereCast 등)는 레이어 충돌 행렬을 안 본다 —
+        /// 그냥 ~0 으로 쏘면 플레이어와 충돌하지 않게 해 둔 광산수레(Minecart.IgnoreCollisionWith 가 레이어 쌍을 끈다)를 지면으로 잘못 잡는다.
+        /// </summary>
+        public int GroundQueryMask
+        {
+            get
+            {
+                int mask = 0, own = gameObject.layer;
+                for (int layer = 0; layer < 32; layer++)
+                    if (!Physics.GetIgnoreLayerCollision(own, layer)) mask |= 1 << layer;
+                return mask;
+            }
+        }
+
         /// <summary>발 밑 groundSnapDistance 안의 걸을 수 있는 지면(기울기 slopeLimit 이내)으로 컨트롤러를 내려 붙인다.</summary>
         void SnapToGround()
         {
             // 캡슐 아래 구보다 조금 작은 구를 조금 위에서 아래로 쏜다 — 시작 위치가 지면과 겹쳐 무시되는 일이 없게. 자기 캡슐은 시작부터 겹치므로 무시된다.
             Vector3 origin = transform.position + Vector3.up * (controller.radius + 0.02f);
             float reach = groundSnapDistance + 0.02f + controller.skinWidth;
-            if (!Physics.SphereCast(origin, controller.radius * 0.95f, Vector3.down, out var hit, reach, ~0, QueryTriggerInteraction.Ignore)) { LastSnapOutcome = 1; return; }
+            if (!Physics.SphereCast(origin, controller.radius * 0.95f, Vector3.down, out var hit, reach, GroundQueryMask, QueryTriggerInteraction.Ignore)) { LastSnapOutcome = 1; return; }
             LastSnapHitNormal = hit.normal;
             LastSnapHitDistance = hit.distance;
             if (hit.normal.y < Mathf.Cos(slopeLimit * Mathf.Deg2Rad)) { LastSnapOutcome = 2; return; }   // 못 걷는 급경사·벽에는 붙지 않는다
