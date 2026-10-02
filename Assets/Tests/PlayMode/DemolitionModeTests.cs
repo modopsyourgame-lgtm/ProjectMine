@@ -793,7 +793,8 @@ namespace ProjectMine.Tests
             Teleport(bootstrap.PlayerController.transform, bootstrap.Surface.ShopDoor);
             string shopHint = Interactor.InteractHint();
 
-            // 광맥(파괴 불가 사유 경로, MiningBlockerText) — "[Q] 추출기" 만, 방법 설명 없음
+            // 광맥(파괴 불가 사유 경로, MiningBlockerText) — 이유 한 줄만, 방법 설명 없음.
+            // B-1: 추출기 설치가 광산 안에서 막혀 있어 옛 "[Q] 추출기" 는 거짓 안내가 된다 -> "광맥은 깎을 수 없다".
             string veinHint = ProjectMine.Player.MiningBlockerText.Of(ProjectMine.Player.MiningBlocker.Unbreakable, BlockType.CopperVein);
 
             var ground = Cell(20, TestDepth, 60); Carve2(ground);
@@ -831,7 +832,8 @@ namespace ProjectMine.Tests
                       $"        설치 거부(레일 없는 바닥에 수레): \"{blockedHint}\"");
 
             Assert.AreEqual("[E] 상점", shopHint);
-            Assert.AreEqual("[Q] 추출기", veinHint);
+            Assert.AreEqual("광맥은 깎을 수 없다", veinHint);
+            StringAssert.DoesNotContain("[Q]", veinHint, "추출기 설치가 막힌 B-1 에서는 [Q] 설치 안내를 띄우지 않는다");
             StringAssert.EndsWith("재고 없음", outOfStockHint);
             StringAssert.DoesNotContain("TAB", outOfStockHint); StringAssert.DoesNotContain("상점에서", outOfStockHint);
             Assert.AreEqual("든 것이 없다", noSelectionNotice);

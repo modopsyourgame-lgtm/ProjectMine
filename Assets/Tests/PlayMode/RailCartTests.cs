@@ -228,6 +228,7 @@ namespace ProjectMine.Tests
         public IEnumerator 입구_경사로_레일을_내려갔다_올라온다()
         {
             int z = (int)SurfaceWorld.LaneZ;
+            LegacyStaging.CarveEntranceRampCells(World);   // B-1: 새 지형 트렌치의 칸 판정을 옛 블록 세계처럼 (LegacyStaging 주석)
             var top = new Vector3Int(SurfaceWorld.TrenchStartX - 1, 0, z);
             Assert.IsTrue(Rails.Place(top, RailKind.Flat, Facing.East), Reason(top, RailKind.Flat, Facing.East));
             for (int x = SurfaceWorld.TrenchStartX; x < SurfaceWorld.TrenchEndX; x++)

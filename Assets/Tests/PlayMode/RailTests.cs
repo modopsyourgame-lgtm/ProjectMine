@@ -241,6 +241,7 @@ namespace ProjectMine.Tests
         public IEnumerator 입구_경사로_위_레일은_표면을_따르고_위아래_평_레일과_이어진다()
         {
             int z = (int)SurfaceWorld.LaneZ;
+            LegacyStaging.CarveEntranceRampCells(World);   // B-1: 새 지형 트렌치의 칸 판정을 옛 블록 세계처럼 (LegacyStaging 주석)
             var sb = new StringBuilder("[검증] 입구 경사로 레일 (컬럼 x 2~10, z 31)" + System.Environment.NewLine);
             sb.AppendLine("        x   칸 키            표면 y(중심)  덱 서쪽/동쪽   종류");
 
@@ -287,6 +288,7 @@ namespace ProjectMine.Tests
         public IEnumerator 경사로를_조준하면_표면_레일_칸이_잡히고_Q_홀드가_컬럼마다_놓는다()
         {
             int z = (int)SurfaceWorld.LaneZ;
+            LegacyStaging.CarveEntranceRampCells(World);   // B-1: 새 지형 트렌치의 칸 판정을 옛 블록 세계처럼 (LegacyStaging 주석)
             // 경사로 바로 위쪽 지상(x=1)에 서서 경사면을 내려다본다. 사거리 5m 라 컬럼 2~4 까지 닿는다 (5.5 는 5.3m).
             var stand = new Vector3Int(SurfaceWorld.TrenchStartX - 1, 0, z);
             AimRig.Stand(bootstrap, stand, Facing.East);
@@ -412,6 +414,7 @@ namespace ProjectMine.Tests
         public IEnumerator 레일_레버_하역장이_세이브를_왕복하고_주행_중_저장은_발_아래_칸에_정렬돼_멈춘다()
         {
             int z = (int)SurfaceWorld.LaneZ;
+            LegacyStaging.CarveEntranceRampCells(World);   // B-1: 새 지형 트렌치의 칸 판정을 옛 블록 세계처럼 (LegacyStaging 주석)
             // 지하 직선 + 경사 하나 + 입구 경사로 표면 3칸
             var a = Cell(20, TestDepth, 20);
             var line = Line(a, Facing.North, 3);
