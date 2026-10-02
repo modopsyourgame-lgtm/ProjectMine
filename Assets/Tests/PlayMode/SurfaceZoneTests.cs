@@ -62,15 +62,14 @@ namespace ProjectMine.Tests
             Physics.SyncTransforms();
         }
 
-        /// <summary>실제 Move 로 direction 방향으로 걷는다.</summary>
+        /// <summary>진짜 FirstPersonController.Tick 으로 direction(수평) 방향으로 걷는다 — 그쪽을 바라보고 앞으로 간다.</summary>
         IEnumerator Walk(Vector3 direction, int frames)
         {
-            float vertical = -2f;
+            float yaw = Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;   // yaw 0 = +z, 90 = +x
+            player.rotation = Quaternion.Euler(0f, yaw, 0f);
             for (int i = 0; i < frames; i++)
             {
-                if (cc.isGrounded && vertical < 0f) vertical = -2f;
-                vertical += Gravity * Dt;
-                cc.Move((direction.normalized * Speed + Vector3.up * vertical) * Dt);
+                bootstrap.PlayerController.Tick(Vector2.up, false, false, false, Dt);
                 yield return null;
             }
         }

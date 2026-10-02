@@ -17,7 +17,9 @@ namespace ProjectMine.Tests
     /// CharacterController 는 전진 전에 stepOffset 만큼 위로 스윕하는데,
     /// 천장이 3칸에서 2칸으로 낮아지는 지점에서 그 스윕이 천장 턱에 걸린다.
     ///
-    /// 모든 이동은 실제 characterController.Move() 를 매 프레임 호출한다.
+    /// 모든 이동은 진짜 FirstPersonController.Tick() (그 안의 characterController.Move())을 매 프레임 호출한다.
+    /// B-1 이후에도 이 테스트는 레거시 칸 호환 층(SetBlock)으로 판 칸 단위 천장에서 stepOffset 이 전진을 끊는지를 본다 —
+    /// 구 굴에서 천장이 서서히 낮아지는 경우는 TerrainMovementTests 가 본다.
     /// </summary>
     public class CeilingTransitionTests
     {
@@ -85,26 +87,20 @@ namespace ProjectMine.Tests
             public Vector3 End;
         }
 
-        /// <summary>실제 Move 를 매 프레임 부르며 +X 로 걷는다.</summary>
+        /// <summary>
+        /// **진짜 FirstPersonController.Tick** 을 매 프레임 부르며 +X 로 걷는다 (이동식을 베끼지 않는다).
+        /// holdJump 은 스페이스를 계속 누르고 있는 상황이다 — 한 번만 뛰면 턱에 닿기 전에 착지해 버려서 턱 오르기 검증이 안 된다.
+        /// (Tick 은 점프 입력을 접지 중일 때만 받는다.)
+        /// </summary>
         IEnumerator Walk(int maxFrames, float targetX, System.Action<WalkResult> onDone, bool holdJump = false)
         {
-            float vertical = -2f;
             Vector3 start = controller.transform.position;
             var result = new WalkResult { FramesToTarget = -1, Flags = CollisionFlags.None };
 
             for (int frame = 0; frame < maxFrames; frame++)
             {
-                if (cc.isGrounded)
-                {
-                    if (vertical < 0f) vertical = -2f;
-                    // holdJump 은 스페이스를 계속 누르고 있는 상황이다.
-                    // 한 번만 뛰면 턱에 닿기 전에 착지해 버려서 턱 오르기 검증이 안 된다.
-                    if (holdJump) vertical = Mathf.Sqrt(-2f * Gravity * controller.jumpHeight);
-                }
-                vertical += Gravity * Dt;
-
-                Vector3 planar = controller.transform.forward * Speed;
-                result.Flags = cc.Move((planar + Vector3.up * vertical) * Dt);
+                controller.Tick(Vector2.up, false, holdJump, false, Dt);
+                result.Flags = cc.collisionFlags;
                 yield return null;
 
                 if (result.FramesToTarget < 0 && controller.transform.position.x >= targetX)
