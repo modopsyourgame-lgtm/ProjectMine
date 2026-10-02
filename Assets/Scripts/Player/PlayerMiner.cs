@@ -129,6 +129,15 @@ namespace ProjectMine.Player
         /// <summary>직전 Tick 에서 깎이고 있었는가. 시작 프레임을 가리는 기준.</summary>
         bool wasMining;
 
+        /// <summary>
+        /// 지상 구조물(박스) 콜라이더 — 조준선이 이것을 먼저 지나면 그 뒤의 밀도 지형은 조준하지 않는다("지상은 깎이지 않는다").
+        /// 지금 대상은 입구 경사로 박스(SurfaceWorld.EntranceRamp) 하나다: 트렌치 바닥(밀도 지형)이 경사로 윗면 8cm 아래에 깔려 있어서
+        /// 밀도만 보고 조준하면 경사로를 겨눈 점이 그 밑 흙으로 잡혀 박스 밑을 파게 된다. 비워 두면 첫 조준 때 씬의 SurfaceWorld 에서 찾는다.
+        /// </summary>
+        public Collider groundBlocker;
+
+        bool groundBlockerResolved;
+
         /// <summary>참이면 좌클릭을 무시한다 (레일 위 수레를 타는 동안). GameBootstrap 이 넣어준다.</summary>
         public System.Func<bool> InputLocked { get; set; }
 
@@ -214,7 +223,8 @@ namespace ProjectMine.Player
         {
             if (world == null || cam == null) { ClearTarget(); return; }
 
-            if (!VoxelRaycast.Raycast(world, cam.transform.position, cam.transform.forward, reach, out var hit))
+            if (!VoxelRaycast.Raycast(world, cam.transform.position, cam.transform.forward, reach, out var hit)
+                || BlockedByGround(cam.transform.position, cam.transform.forward, hit.Distance))
             {
                 ClearTarget();
                 return;
@@ -255,6 +265,23 @@ namespace ProjectMine.Player
         }
 
         static float Sqr(float v) => v * v;
+
+        /// <summary>조준선이 밀도 지형 앞에서 지상 구조물(<see cref="groundBlocker"/>)에 먼저 닿는가.</summary>
+        bool BlockedByGround(Vector3 origin, Vector3 direction, float terrainDistance)
+        {
+            if (!groundBlockerResolved)
+            {
+                groundBlockerResolved = true;
+                if (groundBlocker == null)
+                {
+                    var surface = FindFirstObjectByType<ProjectMine.World.SurfaceWorld>();
+                    if (surface != null) groundBlocker = surface.EntranceRamp;
+                }
+            }
+
+            if (groundBlocker == null || !groundBlocker.enabled) return false;
+            return groundBlocker.Raycast(new Ray(origin, direction), out _, terrainDistance + 0.02f);
+        }
 
         /// <summary>조준점 재질로 깎을 수 있는지와 못 깎는 이유를 정한다.</summary>
         void EvaluateTarget(BlockType type)
