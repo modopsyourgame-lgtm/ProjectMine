@@ -44,7 +44,7 @@ SPEC.md 도 갱신**한다 (코드와 사양서가 따로 노는 순간 SPEC 은
 - `Unity.exe` 는 GUI 서브시스템이라 PowerShell 에서 그냥 `&` 로 부르면 기다리지 않고 바로 반환된다.
   `run-tests-mirror.ps1` 은 내부에서 `Start-Process -PassThru` + `WaitForExit()` 로 이미 처리해 뒀다 —
   직접 Unity 배치모드를 부를 일이 있으면 같은 방식을 써라.
-- 2026-10-02 `terrain-density`(B-1) 기준 EditMode 180 + PlayMode 467 = 647개 중 1개(`TestVeinCheatTests` R5, 아래)만
+- 2026-10-02 `terrain-density`(B-1) 기준 EditMode 194 + PlayMode 468 = 662개 중 1개(`TestVeinCheatTests` R5, 아래)만
   `[Ignore]` 이고 나머지 전부 통과 상태다. 이 숫자는 바뀐다 — 진실은 항상 방금 돌린 결과이지 이 문서가 아니다.
 - **병렬로 Unity 를 여럿 돌릴 땐 서로 다른 `-MirrorPath`/`-LogDir` 를 줘라** (같은 미러를 같이 쓰면 Library 락이 충돌한다).
   새 미러의 첫 실행은 전부 새로 임포트해서 8분쯤 걸린다. 프레임 시간을 재는 테스트는 다른 Unity 가 CPU 를 나눠 쓰면

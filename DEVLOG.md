@@ -67,6 +67,8 @@
   **이번 변경과 무관한 기존 실패다** — 변경 전 terrain-density HEAD 를 `git archive` 로 풀어 같은 테스트를 돌려도 **똑같이 2개가 실패**했고(막힌 칸 수·막힌 청크 이름까지 같다),
   부드러운 방식(`FlatShading=false`)에서도 같다. 원인은 이번 범위 밖이라 조사하지 않았다(1m 칸 `SetBlock` 으로 판 통로를 정적 캡슐로 검사하는 블록 시대 테스트라 호환 층과 안 맞는 것으로 보인다 — 추정). 무시 1개는 `TestVeinCheatTests` 의 `[Ignore]`. 이동·충돌 관련 `TunnelTraversalTests` 나머지 3개·`CarveIndicatorTests`·`PlayerPhysicsTests`·`CeilingTransitionTests`·`TerrainMiningTests`·`MiningFrameTimeTests` 는 플랫·부드러움 모두 통과(58개 중 56개 통과, 실패 2개가 위 둘).
   `ChunkColliderTests` 는 파일 전체가 `#if PM_B1_LEGACY` 라 0개를 돈다, `TerrainMovementTests` 라는 파일은 없다.
+  **[메인 세션 정정]** 위 두 줄은 이 실험 갈래의 기준(이동 갈래 병합 전 terrain-density)에서 본 것이다. 두 실패는 이동 갈래가 고쳤다(원인은 Surface Nets 가 바닥·벽 모서리를 깎아 바닥이 얕은 V 자가 돼서
+  바닥에 딱 붙인 정적 캡슐 프로브가 1cm 걸린 것 — 컨트롤러는 skinWidth 만큼 떠서 지나간다), `ChunkColliderTests`(`#if` 해제·재작성)와 `TerrainMovementTests`(신규)도 병합 뒤에는 돈다 — 통합 결과는 위 B-1 항목.
 - **부드러운 방식 회귀 없음:** 새 코드에서 `SHOT_FLAT=0` 으로 찍은 스크린샷 18장이 변경 전 코드 결과와 **픽셀 단위로 동일**(`ImageChops.difference().getbbox() == None` 18/18).
 - **A/B 스크린샷 18장**(같은 카메라): `%TEMP%\pm-flat-compare\{smooth2,flat}\` 과 나란히 붙인 `montage\`(왼쪽 부드러움 / 오른쪽 플랫). 관찰은 아래.
 
@@ -107,7 +109,7 @@ $env:SHOT_FLAT="1"; .\Tools\run-tests-mirror.ps1 -Shots -ShotMethod RunTerrainVa
 
 - **사용자가 Play 로 직접 볼 것:** ① 각진(저폴리) 룩이 마음에 드는가 — 사진상 가독성은 확실히 낫지만 "둥글게 깎이는" 맛이 줄었다. 싫으면 `FlatShading=false`. ② **걸으며 볼 때** 면 경계가 반짝이거나 어지럽지 않은가(정지 사진으로는 모른다). ③ 광석이 예전보다 작아 보이는 것이 괜찮은가(표본 단위로 드러나는 규칙).
 - GPU 쪽 비용(정점 5.27배, 렌더 메쉬 약 0.56 → 2.96MB)은 배치 -nographics 라 못 쟀다. 지금 규모(표면 청크 64~80개)에서는 문제 없을 것으로 보지만 실측이 아니다.
-- 기존 실패 2개(`TunnelTraversalTests` 의 위 둘): 변경 전 HEAD 에서도 실패한다. 블록 시대 가정(1m 칸 통로를 호환 층으로 판 뒤 정적 캡슐 검사) 테스트라 B-2 에서 새 지형 기준으로 고쳐야 한다.
+- ~~기존 실패 2개(`TunnelTraversalTests` 의 위 둘)~~ → 이동 갈래 병합으로 해결됨(위 정정). 이 갈래 기준 당시의 기록이라 지우지 않고 남긴다.
 
 ---
 

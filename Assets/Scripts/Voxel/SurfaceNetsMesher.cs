@@ -349,6 +349,12 @@ namespace ProjectMine.Voxel
 
         // ── 정점 ──
 
+        /// <summary>교점 평균 정점을 밀도 등치면으로 당겨 붙이는 뉴턴 걸음 수 (0 이면 순수 Surface Nets).</summary>
+        public static int ProjectionSteps = 2;
+
+        /// <summary>삼선형 밀도 기울기의 제곱이 이보다 작으면(밀도 단위/셀 변)² 투영하지 않는다 — 평평한 셀에서 0 으로 나누는 것을 막는다.</summary>
+        const float MinProjectionGradientSqr = 1e4f;
+
         /// <summary>셀 (x,y,z) 의 정점 번호. 표면을 안 지나는 셀이면 -1.</summary>
         int BuildCellVertex(int x, int y, int z)
         {
@@ -385,11 +391,32 @@ namespace ProjectMine.Voxel
                 count++;
             }
             float inv = 1f / count;
+            float px = sx * inv, py = sy * inv, pz = sz * inv;   // 정점의 셀 안 위치 (0..1)
+
+            // 투영: 교점 평균은 곡면 안쪽(곡률 중심 쪽)으로 물러난다 — 반지름 0.8m 구멍의 메쉬가 0.69m(-13%)로 나왔다(TerrainMeshFidelityTests).
+            // 이 셀의 삼선형 보간 밀도 f 의 0.5 등치면으로 뉴턴 걸음을 한두 번 당겨 붙인다. 평면은 이미 면 위라 안 움직이고(벽·착지면 그대로),
+            // 셀 안에 가둬 이웃 셀 정점과 뒤집히지 않으며, 이 셀의 표본 8개로만 정해져 청크 이음매에서 이웃과 비트까지 같다.
+            for (int it = 0; it < ProjectionSteps; it++)
+            {
+                float ix = 1f - px, iy = 1f - py, iz = 1f - pz;
+                float f = d0 * ix * iy * iz + d1 * px * iy * iz + d2 * ix * py * iz + d3 * px * py * iz
+                        + d4 * ix * iy * pz + d5 * px * iy * pz + d6 * ix * py * pz + d7 * px * py * pz;
+                float fx = (d1 - d0) * iy * iz + (d3 - d2) * py * iz + (d5 - d4) * iy * pz + (d7 - d6) * py * pz;
+                float fy = (d2 - d0) * ix * iz + (d3 - d1) * px * iz + (d6 - d4) * ix * pz + (d7 - d5) * px * pz;
+                float fz = (d4 - d0) * ix * iy + (d5 - d1) * px * iy + (d6 - d2) * ix * py + (d7 - d3) * px * py;
+                float g2 = fx * fx + fy * fy + fz * fz;
+                if (g2 < MinProjectionGradientSqr) break;
+
+                float k = (f - DensityScale.Iso) / g2;
+                px = Mathf.Clamp01(px - k * fx);
+                py = Mathf.Clamp01(py - k * fy);
+                pz = Mathf.Clamp01(pz - k * fz);
+            }
 
             var v = new Vertex();
             float h = WorldSettings.SampleSize;
             // 청크 로컬: 패딩 표본 a 는 청크 최소 표본보다 1 앞이고, 표본 중심은 +0.5 칸이다.
-            v.position = new Vector3((x - 1 + 0.5f + sx * inv) * h, (y - 1 + 0.5f + sy * inv) * h, (z - 1 + 0.5f + sz * inv) * h);
+            v.position = new Vector3((x - 1 + 0.5f + px) * h, (y - 1 + 0.5f + py) * h, (z - 1 + 0.5f + pz) * h);
 
             // 법선: 이 셀 8개 표본의 기울기(고체 쪽 -> 바깥으로 뒤집기). 셀 안 표본만 써서 이웃 청크와 비트까지 같다.
             float gx = ((d1 + d3 + d5 + d7) - (d0 + d2 + d4 + d6)) * 0.25f;
@@ -405,7 +432,7 @@ namespace ProjectMine.Voxel
             // 광석·광맥은 OreColorWeight 배로 쳐 준다. 정점 위치는 이 셀의 표본 8개로만 정해지므로 이웃 청크와 같은 색이 나온다.
             if (!flat)
             {
-                float vpx = sx * inv, vpy = sy * inv, vpz = sz * inv;   // 정점의 셀 안 위치 (0..1)
+                float vpx = px, vpy = py, vpz = pz;
                 float bestScore = -1f;
                 int bestMat = 0;
                 for (int c = 0; c < 8; c++)
