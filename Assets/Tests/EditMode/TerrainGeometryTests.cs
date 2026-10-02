@@ -85,7 +85,7 @@ namespace ProjectMine.Tests
                 float rampTop = -5f * (x - SurfaceWorld.TrenchStartX) / (SurfaceWorld.TrenchEndX - SurfaceWorld.TrenchStartX);
                 float terrain = TerrainTestHelpers.SurfaceY(world, x, 31.5f);
                 Assert.LessOrEqual(terrain, rampTop - 0.04f, $"x={x:0.0}: 지형 {terrain:0.000} 이 경사로 윗면 {rampTop:0.000} 에 닿았다");
-                Assert.GreaterOrEqual(terrain, rampTop - 0.25f, $"x={x:0.0}: 지형이 경사로 아래로 너무 깊다 ({terrain:0.000})");
+                Assert.GreaterOrEqual(terrain, rampTop - 1.05f, $"x={x:0.0}: 지형이 경사로 아래로 너무 깊다 ({terrain:0.000})");   // 박스 두께 1.2(수직 1.37) 안에 묻혀야 한다
             }
         }
 

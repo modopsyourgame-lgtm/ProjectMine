@@ -34,6 +34,9 @@ namespace ProjectMine.World
         public const int TrenchMaxZ = 32;
         public const int LandingRun = 3;   // 경사로 끝에서 평평하게 이어지는 착지 구간 (블록)
 
+        /// <summary>경사로 박스가 트렌치 벽 속으로 파고드는 깊이(양쪽 각각, m). 박스 옆면이 벽면과 같은 평면이면 벽 아래쪽이 겹쳐 깜박이고, 지형 둥근 모서리가 윗면을 뚫어 톱니로 보인다.</summary>
+        public const float RampWallEmbed = 0.3f;
+
         [Header("색 (건물 모델링은 범위 밖 — 색만 다른 박스다)")]
         public Color groundColor = new Color(0.36f, 0.42f, 0.24f);
         public Color pondColor = new Color(0.18f, 0.40f, 0.62f);
@@ -156,12 +159,13 @@ namespace ProjectMine.World
             float angle = Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;   // 약 -29도
             var rotation = Quaternion.Euler(0f, 0f, angle);
 
-            const float thickness = 0.6f;
+            // 두께 1.2: 아래 지형 바닥이 윗면보다 0.9m 아래(TerrainGenerator.RampClearance)에 묻혀야 벽 밑 둥근 모서리 색 번짐이 박스 윗면 위로 안 올라온다.
+            const float thickness = 1.2f;
             // 경사면(윗면)이 start~end 선을 지나도록 두께의 절반만큼 아래로 내린다.
             Vector3 center = (start + end) * 0.5f - rotation * Vector3.up * (thickness * 0.5f);
 
             var ramp = AddBox("MineEntranceRamp", center,
-                              new Vector3(length, thickness, TrenchMaxZ - TrenchMinZ + 1),
+                              new Vector3(length, thickness, TrenchMaxZ - TrenchMinZ + 1 + 2f * RampWallEmbed),
                               rampColor);
             ramp.transform.rotation = rotation;
             EntranceRamp = ramp.GetComponent<Collider>();
