@@ -252,6 +252,7 @@ namespace ProjectMine.Player
             Vector3 planar = (transform.right * input.x + transform.forward * input.y) * CurrentSpeed;
 
             bool grounded = controller.isGrounded;
+            bool wasGrounded = grounded;   // 이번 틱 시작 때 서 있었는가 (이동 뒤 접지 붙이기 판단용)
             if (grounded) timeSinceGrounded = 0f; else timeSinceGrounded += dt;
             // 접지가 잠깐 끊겨도(울퉁불퉁한 굴 바닥·내리막) 점프 입력이 씹히지 않게 유예를 둔다.
             bool canJump = grounded || timeSinceGrounded <= coyoteSeconds;
@@ -261,16 +262,25 @@ namespace ProjectMine.Player
                 // 접지 상태를 안정적으로 유지하려고 살짝 아래로 눌러둔다.
                 if (verticalVelocity < 0f) verticalVelocity = -2f;
 
-                // 경사 위에서는 이동을 지면과 나란히 눌러 편다. 수평으로만 밀면 내리막에서 발이 지면을 앞질러 접지가
+                // 경사 위에서는 세로 성분을 지면과 나란하게 맞춘다. 수평으로만 밀면 내리막에서 발이 지면을 앞질러 접지가
                 // 깜빡인다(입구 경사로 29°를 걸어 내려갈 때 하강률 2.5 m/s 가 눌림 2.37 m/s 를 넘는다).
-                if (groundNormal.y > 0.2f && groundNormal.y < 0.999f)
-                    planar = Vector3.ProjectOnPlane(planar, groundNormal);
+                // **수평 속도와 방향은 그대로 두고 세로만 푼다** (v·n = 0 을 만족하는 y). 이동 벡터 전체를
+                // Vector3.ProjectOnPlane 으로 눌러 펴면 두 가지가 틀어진다 (둘 다 실측했다):
+                //  - 수평 속도가 cos²θ 로 줄어 경사로 29° 에서 4.5 → 3.4 m/s (평지·옛 이동과 달라진다),
+                //  - 둥근 굴 바닥처럼 옆으로도 기운 면에서는 앞으로 가려는 입력이 옆(벽 쪽) 성분을 얻어 굴 벽을 타고 올라간다
+                //    (구 굴 30° 를 똑바로 걸었는데 1.1m 옆으로 밀려 벽에 붙었고 접지가 76% 로 깜빡였다).
+                // 걸을 수 있는 면(slopeLimit 이내)일 때만 맞춘다.
+                if (groundNormal.y >= Mathf.Cos(slopeLimit * Mathf.Deg2Rad) && groundNormal.y < 0.999f)
+                    planar.y = -(planar.x * groundNormal.x + planar.z * groundNormal.z) / groundNormal.y;
             }
 
+            bool jumped = false;
             if (jump && canJump && !prone)
             {
                 verticalVelocity = Mathf.Sqrt(-2f * gravity * jumpHeight);
                 timeSinceGrounded = coyoteSeconds + 1f;   // 한 번 뛰면 유예를 쓴 것 — 공중 연속 점프 방지
+                planar.y = 0f;                             // 뛰는 틱에는 지면을 따라가는 세로 성분을 뺀다 (점프 높이가 경사에 안 흔들리게)
+                jumped = true;
             }
 
             verticalVelocity = Mathf.Max(verticalVelocity + gravity * dt, terminalVelocity);
@@ -280,6 +290,62 @@ namespace ProjectMine.Player
 
             // 낙하 데미지 없음 (SPEC 5장). 착지 속도로 아무것도 하지 않는다.
             controller.Move((planar + Vector3.up * verticalVelocity) * dt);
+
+            // 서 있다가(접지) 이번 이동으로 접지가 끊겼는데 뛴 것도 오르는 중도 아니면 — 내리막이나 굴 바닥 굴곡에서 발이 지면을 앞질러 뜬 것이다.
+            // 그대로 두면 한두 프레임 떴다 내려앉는 튐이 되풀이된다(구 굴 30도 내리막 접지 76% / 달려 오르막 49% 실측).
+            LastTickSnapped = false;
+            LastSnapOutcome = 0;
+            if (wasGrounded && !jumped && !controller.isGrounded && verticalVelocity <= 0f && groundSnapDistance > 0f)
+                SnapToGround();
+        }
+
+        /// <summary>마지막 Tick 에서 접지 붙이기가 발을 지면으로 내렸는가. 진단·테스트용.</summary>
+        public bool LastTickSnapped { get; private set; }
+
+        /// <summary>접지 붙이기가 발을 내린 누적 횟수 (진단·테스트용).</summary>
+        public int GroundSnapCount { get; private set; }
+
+        /// <summary>마지막 접지 붙이기 시도의 결과 (진단·테스트용): 0 = 시도 없음, 1 = 쏜 구가 지면을 못 맞힘, 2 = 급경사라 포기, 3 = 내림.</summary>
+        public int LastSnapOutcome { get; private set; }
+
+        /// <summary>마지막 접지 붙이기 구 스윕이 맞힌 면의 법선·거리 (진단·테스트용).</summary>
+        public Vector3 LastSnapHitNormal { get; private set; }
+        public float LastSnapHitDistance { get; private set; }
+
+        [Tooltip("접지가 끊긴 직후(내리막·울퉁불퉁한 굴 바닥) 이 거리 안에 걸을 수 있는 지면이 있으면 발을 그 지면에 붙인다 (m). 0 이면 끈다. 점프·상승 중에는 안 붙인다. 이보다 깊은 낭떠러지는 그대로 떨어진다.")]
+        public float groundSnapDistance = 0.3f;
+
+        /// <summary>
+        /// 플레이어가 실제로 부딪히는 레이어만 담은 질의 마스크. 물리 질의(SphereCast 등)는 레이어 충돌 행렬을 안 본다 —
+        /// 그냥 ~0 으로 쏘면 플레이어와 충돌하지 않게 해 둔 광산수레(Minecart.IgnoreCollisionWith 가 레이어 쌍을 끈다)를 지면으로 잘못 잡는다.
+        /// </summary>
+        public int GroundQueryMask
+        {
+            get
+            {
+                int mask = 0, own = gameObject.layer;
+                for (int layer = 0; layer < 32; layer++)
+                    if (!Physics.GetIgnoreLayerCollision(own, layer)) mask |= 1 << layer;
+                return mask;
+            }
+        }
+
+        /// <summary>발 밑 groundSnapDistance 안의 걸을 수 있는 지면(기울기 slopeLimit 이내)으로 컨트롤러를 내려 붙인다.</summary>
+        void SnapToGround()
+        {
+            // 캡슐 아래 구보다 조금 작은 구를 조금 위에서 아래로 쏜다 — 시작 위치가 지면과 겹쳐 무시되는 일이 없게. 자기 캡슐은 시작부터 겹치므로 무시된다.
+            Vector3 origin = transform.position + Vector3.up * (controller.radius + 0.02f);
+            float reach = groundSnapDistance + 0.02f + controller.skinWidth;
+            if (!Physics.SphereCast(origin, controller.radius * 0.95f, Vector3.down, out var hit, reach, GroundQueryMask, QueryTriggerInteraction.Ignore)) { LastSnapOutcome = 1; return; }
+            LastSnapHitNormal = hit.normal;
+            LastSnapHitDistance = hit.distance;
+            if (hit.normal.y < Mathf.Cos(slopeLimit * Mathf.Deg2Rad)) { LastSnapOutcome = 2; return; }   // 못 걷는 급경사·벽에는 붙지 않는다
+
+            // 지면에 닿을 때까지 내린다 (조금 더 — 지면에서 막히면 접촉 여유에서 멈추고 접지로 잡힌다)
+            controller.Move(Vector3.down * (hit.distance + 0.05f));
+            LastSnapOutcome = 3;
+            LastTickSnapped = true;
+            GroundSnapCount++;
         }
 
         /// <summary>접지 유예 (초). 땅에서 떨어진 직후 이 시간 안에는 점프가 먹는다.</summary>

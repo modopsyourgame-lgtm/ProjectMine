@@ -94,10 +94,35 @@ namespace ProjectMine.Tests
         }
 
         /// <summary>
-        /// FirstPersonController.Move 와 같은 식으로 실제 CharacterController.Move 를 매 프레임 부른다.
+        /// **진짜 FirstPersonController.Tick** 을 매 프레임 부른다 (이동식을 베끼지 않는다 — 입력만 대신 준다).
         /// yawDegrees 만큼 몸을 돌린 뒤 그 정면(transform.forward)으로 전진한다.
         /// </summary>
         IEnumerator DriveForward(float yawDegrees, int frames, System.Action<float, CollisionFlags, string> onDone)
+        {
+            controller.transform.rotation = Quaternion.Euler(0f, yawDegrees, 0f);
+            Physics.SyncTransforms();
+
+            Vector3 start = controller.transform.position;
+            var flags = CollisionFlags.None;
+
+            for (int i = 0; i < frames; i++)
+            {
+                controller.Tick(Vector2.up, false, false, false, 1f / 60f);
+                flags = cc.collisionFlags;
+                yield return null;
+            }
+
+            Vector3 end = controller.transform.position;
+            // 통로는 +X 방향이므로 진행량은 x 증가분으로 잰다.
+            float advanced = end.x - start.x;
+            onDone(advanced, flags, $"({end.x:0.00}, {end.y:0.00}, {end.z:0.00})");
+        }
+
+        /// <summary>
+        /// 원시 CharacterController.Move 로 전진한다 (이동식 복사본). Tick 은 매 틱 stepOffset 을 머리 위 여유에 맞춰 덮어쓰므로
+        /// "stepOffset 값에 따른 전진량" 을 값마다 비교하려면 Tick 을 거치지 않는 이 경로가 필요하다.
+        /// </summary>
+        IEnumerator DriveForwardRaw(float yawDegrees, int frames, System.Action<float, CollisionFlags, string> onDone)
         {
             controller.transform.rotation = Quaternion.Euler(0f, yawDegrees, 0f);
             Physics.SyncTransforms();
@@ -119,7 +144,6 @@ namespace ProjectMine.Tests
             }
 
             Vector3 end = controller.transform.position;
-            // 통로는 +X 방향이므로 진행량은 x 증가분으로 잰다.
             float advanced = end.x - start.x;
             onDone(advanced, flags, $"({end.x:0.00}, {end.y:0.00}, {end.z:0.00})");
         }
@@ -221,7 +245,7 @@ namespace ProjectMine.Tests
                 float advanced = 0f;
                 CollisionFlags flags = CollisionFlags.None;
                 string endPos = "";
-                yield return DriveForward(90f, 120, (a, f, e) => { advanced = a; flags = f; endPos = e; });
+                yield return DriveForwardRaw(90f, 120, (a, f, e) => { advanced = a; flags = f; endPos = e; });
 
                 if (baseline < 0f) baseline = advanced;
                 report.AppendLine($"        stepOffset {step:0.00} ({(step > headroom ? "천장 여유 초과" : "여유 안쪽    ")}): " +
@@ -229,9 +253,22 @@ namespace ProjectMine.Tests
                 z += 6;
             }
 
+            // 비교: 진짜 Tick (stepOffset 을 머리 위 여유에 맞춰 스스로 정한다)
+            {
+                DigCorridorAndPlace(20, z, 6, 8);
+                Physics.SyncTransforms();
+                yield return new WaitForFixedUpdate();
+
+                float advanced = 0f;
+                CollisionFlags flags = CollisionFlags.None;
+                string endPos = "";
+                yield return DriveForward(90f, 120, (a, f, e) => { advanced = a; flags = f; endPos = e; });
+                report.AppendLine($"        진짜 Tick(동적 stepOffset, 끝난 뒤 {cc.stepOffset:0.00}): 전진 {advanced:0.00}m, collisionFlags={flags}, 종료 {endPos}");
+                Assert.Greater(advanced, 7f, "진짜 Tick 으로 1칸 폭 x 2칸 높이 통로 8칸을 지나지 못했다");
+            }
+
             cc.stepOffset = controller.stepOffset;   // 컨트롤러 설정값으로 되돌린다
             Debug.Log(report.ToString());
-            Assert.Pass("측정 전용");
         }
 
         [UnityTest]
