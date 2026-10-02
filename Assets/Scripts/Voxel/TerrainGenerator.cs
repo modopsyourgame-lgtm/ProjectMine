@@ -270,7 +270,7 @@ namespace ProjectMine.Voxel
                 // 아래로 차례로 채우면 아래 슬랩의 덩어리가 위 슬랩으로 번진 몫이 위 슬랩의 목표를 계속 넘겨 총량이 25% 쯤 부풀었다
                 // (실측). 부족분이 남은 슬랩에서만 뽑으면 번진 몫이 그 슬랩의 부족분을 줄여 총량이 목표에 맞는다.
                 var rng = new Rng(Mix(seed, 0x0DE5 + b, 0));
-                int maxAttempts = 2000 + (int)(total / 2);   // 호스트가 바닥나도 무한 루프를 돌지 않게
+                int maxAttempts = 4000 + (int)total;   // 호스트가 바닥나도 무한 루프를 돌지 않게 (퇴짜 맞은 시도도 센다)
                 int rejected = 0;
                 for (int attempt = 0; attempt < maxAttempts; attempt++)
                 {
@@ -300,7 +300,7 @@ namespace ProjectMine.Voxel
         }
 
         /// <summary>같은 종류 광석 덩어리끼리 맞닿지 않게 퇴짜 놓는 연속 시도 횟수. 이 횟수를 넘으면 맞닿아도 받는다.</summary>
-        const int StrictRetries = 12;
+        const int StrictRetries = 6;
 
         /// <summary>슬랩의 가장 낮은 표본 층 j.</summary>
         static int SlabBottomLayer(int slab) => (WorldSettings.Depth - (slab + 1) * SlabDepths) * WorldSettings.SamplesPerMeter;
@@ -376,7 +376,6 @@ namespace ProjectMine.Voxel
                 // 덩어리(위성 구 포함)는 중심에서 2m 넘게 뻗을 수 있다 — 등장 깊이(구리 3 / 철 12 / 금 27 / 다이아·에메랄드 40)보다
                 // 얕은 곳으로 번지면 "광석은 이 깊이부터" 규칙이 깨지므로 그 표본은 칠하지 않는다.
                 if (depth < band.MinDepth) continue;
-                int slab = depth / SlabDepths;
                 for (int k = k0; k <= k1; k++)
                 {
                     float z = WorldSettings.SampleCenter(k);

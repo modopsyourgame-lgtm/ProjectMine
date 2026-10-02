@@ -58,7 +58,7 @@ namespace ProjectMine.Tests
                     double rel = expected > 0 ? ore / expected - 1 : 0;
                     sb.AppendLine($"        {band.Ore,-11} {d0,3}~{d1,-3}     {host,10:N0}   {ore,9:N0}   {actualPct,6:0.00}   {expectedPct,6:0.00}   {rel * 100,+6:0.0;-0.0}%");
 
-                    Assert.AreEqual(expected, ore, expected * 0.12 + 40, $"{band.Ore} 깊이 {d0}~{d1}: 광석 부피 비율이 의도와 다르다");
+                    Assert.AreEqual(expected, ore, expected * 0.06 + 40, $"{band.Ore} 깊이 {d0}~{d1}: 광석 부피 비율이 의도와 다르다");
                 }
             }
             Debug.Log(sb.ToString());
@@ -173,6 +173,32 @@ namespace ProjectMine.Tests
 
             // 광맥은 깎이지 않는 덩어리다: 모든 광맥 재질 표본이 Unbreakable
             Assert.AreEqual(BlockDatabase.Unbreakable, BlockDatabase.RequiredTier(BlockType.CopperVein));
+        }
+
+        [Test]
+        public void 손_채굴_광석_부피_비율이_추출기_상한_여유_안에_있다()
+        {
+            // SPEC 11장: 대형 추출기는 손 채굴보다 느려야 한다 — 깊이 20 철 광맥 0.92배, 깊이 37 금 광맥 0.80배가 상한이다.
+            // 손 채굴 기대 개수(= 광석 부피 비율 x 배율/경도)가 옛 값보다 8% / 20% 넘게 줄면 추출기가 손을 앞지른다.
+            // 그래서 이 두 밴드는 일반 허용오차(±6%)보다 좁게 "옛 확률 대비 비율" 을 따로 본다 (오차 +/-가 아니라 하한).
+            foreach (var (ore, depthFrom, depthTo, minRatio) in new[]
+            {
+                (BlockType.IronOre, 17, 23, 0.97),    // 깊이 20 둘레 — 상한 여유 8%
+                (BlockType.GoldOre, 34, 39, 0.92),    // 깊이 37 둘레 — 상한 여유 20%
+            })
+            {
+                var band = System.Array.Find(OreDistribution.Bands, b => b.Ore == ore);
+                double oreSum = 0, expected = 0;
+                for (int d = depthFrom; d <= depthTo; d++)
+                {
+                    int host = TerrainDiagnostics.CountHostSamplesInDepth(world, d);
+                    oreSum += TerrainDiagnostics.CountMaterialInDepth(world, d, ore);
+                    expected += OreDistribution.ChanceAt(band, d) * host;
+                }
+                double ratio = oreSum / expected;
+                Debug.Log($"[검증] {ore} 깊이 {depthFrom}~{depthTo}: 광석 부피 {oreSum:N0}표본 / 옛 확률 기대 {expected:N0}표본 = {ratio:0.000} (하한 {minRatio})");
+                Assert.GreaterOrEqual(ratio, minRatio, $"{ore}: 손 채굴 기대 개수가 추출기 상한 여유 밖으로 줄었다");
+            }
         }
 
         [Test]

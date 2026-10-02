@@ -505,8 +505,15 @@ namespace ProjectMine.Player
         /// </summary>
         public const string MineBlockedReason = "광산 안 설치는 B-2 에서 — 지상 평지에만 놓을 수 있다";
 
+        /// <summary>
+        /// B-1 광산 안 설치 차단 스위치. **게임에서는 항상 켜져 있다**(기본 true). 꺼도 되는 곳은 테스트뿐이다 — 설치물 쪽 테스트 수백 개가
+        /// "광산 안 칸을 레거시 SetBlock 으로 파 놓고 설치" 하는 무대를 쓰는데, 이 스위치를 끄고 돌리면 그 테스트들이 B-2 에서 새 지형에
+        /// 맞출 설치 로직(조준·고스트·철거·홀드 보간)을 레거시 칸 호환 층 위에서 계속 검증한다. 차단 자체는 MineInstallGateTests 가 켜고 본다.
+        /// </summary>
+        public static bool BlockMineInstalls = true;
+
         /// <summary>이 칸이 B-1 에서 설치가 막힌 광산 발자국(x 0~63, z 0~63, y -64~0)인가.</summary>
-        public static bool IsMineFootprintBlocked(Vector3Int cell) => ConveyorSettings.InBounds(cell);
+        public static bool IsMineFootprintBlocked(Vector3Int cell) => BlockMineInstalls && ConveyorSettings.InBounds(cell);
 
         /// <summary>
         /// 지금 Q 를 누르면 일어날 일. 고스트·안내 문구·실제 설치가 **모두 이걸 본다** — B-1 은 광산 발자국 칸이면 막는다

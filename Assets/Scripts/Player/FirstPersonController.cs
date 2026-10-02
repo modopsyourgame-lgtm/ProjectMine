@@ -276,6 +276,7 @@ namespace ProjectMine.Player
             verticalVelocity = Mathf.Max(verticalVelocity + gravity * dt, terminalVelocity);
 
             groundNormal = Vector3.up;   // OnControllerColliderHit 이 이번 Move 에서 다시 채운다
+            groundHit = false;
 
             // 낙하 데미지 없음 (SPEC 5장). 착지 속도로 아무것도 하지 않는다.
             controller.Move((planar + Vector3.up * verticalVelocity) * dt);
@@ -296,6 +297,7 @@ namespace ProjectMine.Player
 
         float timeSinceGrounded;
         Vector3 groundNormal = Vector3.up;
+        bool groundHit;   // 이번 Move 에서 발밑 면을 밟았는가 (groundNormal 이 그 법선인가)
 
         /// <summary>마지막 Move 에서 밟은 지면의 법선 (없으면 위쪽). 진단·테스트용.</summary>
         public Vector3 GroundNormal => groundNormal;
@@ -306,7 +308,12 @@ namespace ProjectMine.Player
         void OnControllerColliderHit(ControllerColliderHit hit)
         {
             // 발밑을 밟은 면의 법선만 기억한다 (벽·천장 접촉은 무시).
-            if (hit.normal.y > 0.2f && hit.normal.y > groundNormal.y - 0.001f) groundNormal = hit.normal;
+            // 여러 면을 동시에 밟으면 가장 평평한 면(법선 y 가 큰 것)을 쓴다.
+            if (hit.normal.y > 0.2f && (!groundHit || hit.normal.y > groundNormal.y))
+            {
+                groundNormal = hit.normal;
+                groundHit = true;
+            }
         }
 
         /// <summary>

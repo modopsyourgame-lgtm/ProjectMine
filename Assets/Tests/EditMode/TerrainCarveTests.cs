@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Text;
 using NUnit.Framework;
 using ProjectMine.Voxel;
@@ -84,8 +85,12 @@ namespace ProjectMine.Tests
         {
             // 중심을 표본 모서리(8개 표본 공유점)·표본 중심·그 사이에 놓고 곡괭이 구(0.8m)를 끝까지 깎아 파인 부피를 비교한다.
             // 구의 부피 4/3·π·0.8³ = 2.14m³ 에서 벗어나지 않아야 한다 (옛 표본 집합 방식은 1.0m³ ~ 2.4m³ 로 흔들렸다).
+            // "파인 부피" = 보간 밀도가 0.5 미만인 부피(눈에 보이는 구멍) — 0.1m 격자로 적분한다.
+            // 깎인 **질량**(밀도 합)은 이보다 크다: 벽 가장자리의 밀도 경사(±0.5m)가 구면 바깥쪽에서 면적이 더 넓어 곡률 몫이 남는다
+            // (이론: 구 부피 + 1.05·r m³. 구덩이 하나 r=0.8 이면 +39%, 터널은 +13%). 광석·시간 계산은 질량 기준이다.
             double sphere = 4.0 / 3.0 * System.Math.PI * 0.8 * 0.8 * 0.8;
-            var sb = new StringBuilder($"[검증] 곡괭이 구(r=0.8, 이론 부피 {sphere:0.00}m³) 파인 부피 — 구 중심의 표본 격자 위치별\n");
+            var radii = new System.Collections.Generic.List<double>();
+            var sb = new StringBuilder($"[검증] 곡괭이 구(r=0.8, 이론 부피 {sphere:0.00}m³) — 구 중심의 표본 격자 위치별 파인 부피(보간 밀도<0.5) / 깎인 질량\n");
             foreach (var center in new[]
             {
                 new Vector3(20f, -8f, 20f),        // 표본 모서리 (8개 표본이 공유)
@@ -97,12 +102,31 @@ namespace ProjectMine.Tests
                 double before = TerrainTestHelpers.Mass(world);
                 int guard = 0;
                 do { carver.Carve(world, center, 0.8f, 5f, PickaxeTier.Wood, null, null, result); } while (result.ChangedSamples > 0 && guard++ < 100);
-                double carved = before - TerrainTestHelpers.Mass(world);
-                sb.AppendLine($"        중심 {center}: 파인 부피 {carved:0.000}m³ (이론 대비 {carved / sphere * 100:0.0}%)");
-                Assert.AreEqual(sphere, carved, sphere * 0.12, $"중심 {center}");
+                double mass = before - TerrainTestHelpers.Mass(world);
+                double cavity = CavityVolume(center, 1.6f);
+                // 눈에 보이는 구멍을 같은 부피의 구로 환산한 반지름. 0.5m 격자의 삼선형 보간은 반지름 0.8m 구를 약간 작게 그린다(실측 -5~-7%).
+                double effective = System.Math.Pow(cavity * 3.0 / (4.0 * System.Math.PI), 1.0 / 3.0);
+                radii.Add(effective);
+                sb.AppendLine($"        중심 {center}: 파인 부피 {cavity:0.000}m³ (이론 대비 {cavity / sphere * 100:0.0}%, 환산 반지름 {effective:0.000}m), 깎인 질량 {mass:0.000}m³ (이론 구 부피 + 1.05r = {sphere + 1.047 * 0.8:0.000})");
+                Assert.AreEqual(0.8, effective, 0.07, $"중심 {center}: 파인 구멍의 환산 반지름이 0.8m 와 다르다");
+                Assert.AreEqual(sphere + 1.047 * 0.8, mass, 0.35, $"중심 {center}: 깎인 질량");
                 TerrainTestHelpers.SolidBox(world, BoxMin, BoxMax, BlockType.WeakStone);   // 다음 측정을 위해 되돌린다
             }
             Debug.Log(sb.ToString());
+            // 격자와의 어긋남에 따른 흔들림 자체(옛 표본 집합 방식은 환산 반지름이 0.62~0.83 으로 흔들렸다)는 훨씬 작아야 한다.
+            Assert.Less(radii.Max() - radii.Min(), 0.06, "구 중심의 격자 위치에 따라 구멍 크기가 흔들린다");
+        }
+
+        /// <summary>center 둘레 한 변 2*half 인 상자를 0.1m 격자로 훑어 보간 밀도가 0.5 미만인 부피(m³).</summary>
+        double CavityVolume(Vector3 center, float half)
+        {
+            const float step = 0.1f;
+            int count = 0;
+            for (float z = -half + step * 0.5f; z < half; z += step)
+            for (float y = -half + step * 0.5f; y < half; y += step)
+            for (float x = -half + step * 0.5f; x < half; x += step)
+                if (world.Field.Sample(center + new Vector3(x, y, z)) < 0.5f) count++;
+            return count * (double)step * step * step;
         }
 
         // ── 부피 (배율 / 경도) ──
@@ -308,7 +332,7 @@ namespace ProjectMine.Tests
             {
                 var m = (BlockType)world.Field.Material[n];
                 if (m == BlockType.IronOre && world.Field.Density[n] != DensityScale.Full) ironChanged++;
-                if (m == BlockType.WeakStone && world.Field.Density[n] == 0) stoneRemoved++;
+                if (m == BlockType.WeakStone && world.Field.Density[n] < DensityScale.Iso) stoneRemoved++;   // 구멍(밀도 0.5 미만)이 된 돌 표본
             });
             Debug.Log($"[검증] 철 가득(차단) 상태: 철 광석 표본 바뀐 것 {ironChanged}개, 약한 돌 다 깎인 것 {stoneRemoved}개");
             Assert.AreEqual(0, ironChanged, "차단된 광석이 깎였다");
