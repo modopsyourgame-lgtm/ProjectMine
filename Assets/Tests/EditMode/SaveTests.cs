@@ -7,12 +7,13 @@ using ProjectMine.Items;
 using ProjectMine.Save;
 using ProjectMine.Voxel;
 using UnityEngine;
+using UnityEngine.TestTools;
 using Debug = UnityEngine.Debug;
 
 namespace ProjectMine.Tests
 {
     /// <summary>
-    /// SPEC 10장 세이브. 복셀 델타와 버전 검사는 씬 없이 확인할 수 있으므로 EditMode 에 둔다.
+    /// SPEC 10장 세이브 (B-1: 지형 델타 = 밀도 표본 절대값, 버전 14). 지형 델타와 버전 검사는 씬 없이 확인할 수 있으므로 EditMode 에 둔다.
     /// 실제 게임 상태 왕복(플레이어 위치·인벤·상점)은 PlayMode 쪽 SaveRoundTripTests 가 본다.
     /// </summary>
     public class SaveTests
@@ -24,11 +25,7 @@ namespace ProjectMine.Tests
         [SetUp]
         public void Setup()
         {
-            host = new GameObject("SaveWorld");
-            world = host.AddComponent<VoxelWorld>();
-            world.logStatsOnGenerate = false;
-            world.Generate();
-
+            world = TerrainTestHelpers.NewWorld(out host);
             tempPath = Path.Combine(Path.GetTempPath(), $"projectmine-save-test-{Random.Range(100000, 999999)}.json");
         }
 
@@ -42,129 +39,107 @@ namespace ProjectMine.Tests
         [Test]
         public void 생성_직후에는_델타가_비어있다()
         {
-            var delta = VoxelDelta.Encode(world, world.seed);
-            Debug.Log($"[검증] 아무것도 파지 않은 월드의 델타: 바뀐 칸 {delta.ChangedBlocks}개, " +
-                      $"압축 전 {delta.RawBytes} 바이트, 압축 후 {delta.Bytes.Length} 바이트");
+            var delta = VoxelDelta.Encode(world);
+            Debug.Log($"[검증] 아무것도 깎지 않은 월드의 델타: 바뀐 표본 {delta.ChangedSamples}개, " +
+                      $"압축 전 {delta.RawBytes} 바이트, 압축 후 {delta.Bytes.Length} 바이트 " +
+                      "(입구 트렌치는 생성의 일부라 델타에 안 실린다)");
 
-            Assert.AreEqual(0, delta.ChangedBlocks,
-                "아무것도 파지 않았는데 바뀐 칸이 있다. 생성과 PristineBlockAt 이 어긋났다는 뜻이다");
-        }
-
-        /// <summary>
-        /// FillChunk(생성 경로)와 PristineBlockAt(델타 기준값)은 같은 규칙이어야 한다.
-        /// FillChunk 는 y층마다 지층·광석여부를 미리 뽑아 쓰는 최적화가 들어 있어 코드가 갈라져 있으므로,
-        /// 둘이 어긋나면 세이브가 조용히 깨진다. 월드 전체를 대조해 못 박는다.
-        /// </summary>
-        [Test]
-        public void 생성_경로와_델타_기준값이_모든_칸에서_같다()
-        {
-            int compared = 0;
-            foreach (var chunk in world.Chunks)
-            {
-                Vector3Int origin = chunk.Origin;
-                for (int ly = 0; ly < Chunk.Size; ly++)
-                for (int lz = 0; lz < Chunk.Size; lz++)
-                for (int lx = 0; lx < Chunk.Size; lx++)
-                {
-                    var actual = chunk.GetLocal(lx, ly, lz);
-                    var pristine = VoxelWorld.PristineBlockAt(
-                        origin.x + lx, origin.y + ly, origin.z + lz, world.seed);
-                    if (actual != pristine)
-                        Assert.Fail($"({origin.x + lx},{origin.y + ly},{origin.z + lz}) " +
-                                    $"생성={actual} / PristineBlockAt={pristine}");
-                    compared++;
-                }
-            }
-            // 2e-1(깊이 64) 부터는 청크 격자와 월드가 정확히 일치한다 — 64 가 16 의 배수라 패딩이 없다
-            // (64청크 x 4,096 = 262,144 칸 = 월드 64x64x64 = 262,144 칸). 1단계 시절(깊이 40)엔 마지막
-            // 청크 층에 패딩이 남았었다(48청크 x 4,096 = 196,608 > 163,840). 패딩이 있든 없든 이 비교는
-            // 그대로 유효하다 — 있으면 그 칸도 양쪽 다 Air 로 일치해야 하므로 같이 센다.
-            int chunkCells = world.ChunkCount * Chunk.Size * Chunk.Size * Chunk.Size;
-            Debug.Log($"[검증] 생성 결과와 PristineBlockAt 을 {compared:N0}칸 전부 대조 — 전부 일치 " +
-                      $"(월드 {WorldSettings.SizeX * WorldSettings.SizeZ * WorldSettings.Depth:N0}칸 + 청크 패딩)");
-            Assert.AreEqual(chunkCells, compared);
+            Assert.AreEqual(0, delta.ChangedSamples, "아무것도 깎지 않았는데 바뀐 표본이 있다. 스냅샷과 생성이 어긋났다는 뜻이다");
+            Assert.AreEqual(0, delta.ChangedChunks);
         }
 
         [Test]
-        public void 여러_청크에_걸쳐_판_뒤_복원하면_블록이_정확히_같다()
+        public void 여러_청크에_걸쳐_깎은_뒤_복원하면_밀도가_정확히_같다()
         {
-            // 청크 경계를 일부러 가로지른다. 한 청크 안에서만 파면 경계 처리 버그를 놓친다.
-            var dug = DigTestPattern(world);
-            var delta = VoxelDelta.Encode(world, world.seed);
+            // 청크 경계(8m 배수)를 일부러 가로지른다. 한 청크 안에서만 깎으면 경계 처리 버그를 놓친다.
+            int carvedSamples = CarveTestPattern(world);
+            var delta = VoxelDelta.Encode(world);
 
-            Debug.Log($"[검증] {dug}칸을 파고 델타 인코딩 → 바뀐 칸 {delta.ChangedBlocks}개 / " +
-                      $"청크 {delta.ChangedChunks}개, 압축 전 {delta.RawBytes:N0} → 압축 후 {delta.Bytes.Length:N0} 바이트");
-            Assert.AreEqual(dug, delta.ChangedBlocks, "판 칸 수와 델타의 칸 수가 다르다");
+            Debug.Log($"[검증] 구로 깎은 뒤 델타 인코딩 → 바뀐 표본 {delta.ChangedSamples:N0}개 / 청크 {delta.ChangedChunks}개, " +
+                      $"압축 전 {delta.RawBytes:N0} → 압축 후 {delta.Bytes.Length:N0} 바이트 (깎는 중 밀도가 바뀐 표본 {carvedSamples:N0}개)");
+            Assert.Greater(delta.ChangedSamples, 0);
+            Assert.GreaterOrEqual(delta.ChangedChunks, 6, "여러 청크에 걸치게 깎았는데 바뀐 청크가 적다");
 
-            // 새 월드를 만들어 델타만 얹는다. 실제 불러오기와 같은 경로다.
-            var freshHost = new GameObject("FreshWorld");
+            // 새 월드를 만들어 델타만 얹는다. 실제 불러오기와 같은 경로다 (Generate 의 afterData 콜백).
+            var fresh = TerrainTestHelpers.NewWorld(out var freshHost);
             try
             {
-                var fresh = freshHost.AddComponent<VoxelWorld>();
-                fresh.logStatsOnGenerate = false;
-                fresh.seed = world.seed;
-                fresh.Generate();
+                var decoded = VoxelDelta.Decode(delta.Bytes);
+                fresh.Generate(w => VoxelDelta.Apply(decoded, w));
 
-                int applied = VoxelDelta.Apply(delta.Bytes, fresh);
-                fresh.FlushDirtyChunks();
-                Assert.AreEqual(dug, applied, "되돌린 칸 수가 판 칸 수와 다르다");
+                Assert.IsTrue(TerrainTestHelpers.SameDensity(world, fresh, out string first), $"복원된 지형이 원본과 다르다: {first}");
+                Assert.AreEqual(world.Field.CountSolid(), fresh.Field.CountSolid(), "고체 표본 수가 다르다");
 
-                // 월드 전체를 블록 단위로 대조한다. 표본이 아니라 전수다.
-                int compared = 0, mismatched = 0;
-                for (int y = WorldSettings.MinY; y < WorldSettings.MaxYExclusive; y++)
-                for (int z = 0; z < WorldSettings.SizeZ; z++)
-                for (int x = 0; x < WorldSettings.SizeX; x++)
+                // 메쉬도 같아야 한다 — 청크별 삼각형 수·정점 수를 대조한다 (Dirty 전파 / 재메쉬 경로가 달라도 결과는 같다).
+                int chunksCompared = 0;
+                for (int c = 0; c < world.Chunks.Count; c++)
                 {
-                    if (world.GetBlock(x, y, z) != fresh.GetBlock(x, y, z)) mismatched++;
-                    compared++;
+                    var a = world.Chunks[c]; var b = fresh.Chunks[c];
+                    Assert.AreEqual(a.TriangleCount, b.TriangleCount, $"청크 {a.Coord} 삼각형 수");
+                    Assert.AreEqual(a.VertexCount, b.VertexCount, $"청크 {a.Coord} 정점 수");
+                    chunksCompared++;
                 }
+                Debug.Log($"[검증] 저장→새 월드 생성→불러오기 후 표본 {WorldSettings.TotalSamples:N0}개 전수 비교(정수) 불일치 0, 청크 {chunksCompared}개 메쉬 일치");
+            }
+            finally { Object.DestroyImmediate(freshHost); }
+        }
 
-                Debug.Log($"[검증] 저장→새 월드 생성→불러오기 후 {compared:N0}칸 전수 비교 — 불일치 {mismatched}칸");
-                Assert.AreEqual(0, mismatched, "복원된 지형이 원본과 다르다");
-                Assert.AreEqual(world.CountSolid(), fresh.CountSolid(), "고체 블록 수가 다르다");
-            }
-            finally
-            {
-                Object.DestroyImmediate(freshHost);
-            }
+        [Test]
+        public void 같은_상태는_같은_바이트로_저장된다()
+        {
+            CarveTestPattern(world);
+            var a = VoxelDelta.Encode(world);
+            var b = VoxelDelta.Encode(world);
+            CollectionAssert.AreEqual(a.Bytes, b.Bytes, "같은 상태를 두 번 인코딩했더니 바이트가 다르다 (청크 순서가 고정이어야 한다)");
         }
 
         [Test]
         public void 저장_파일_크기가_굴착량에_따라_어떻게_늘어나는지_측정한다()
         {
-            var sb = new StringBuilder("[검증] 굴착량별 저장 파일 크기" + System.Environment.NewLine);
-            sb.AppendLine("        판 칸수   바뀐청크   델타(압축전)  델타(압축후)  JSON 전체   저장 ms   불러오기 ms");
-            sb.AppendLine("        ---------------------------------------------------------------------------------");
+            var sb = new StringBuilder("[검증] 굴착량별 저장 파일 크기 (곡괭이 구 반지름 0.8m, 약한 돌 층을 무작위로 걸으며 깎음)" + System.Environment.NewLine);
+            sb.AppendLine("        깎은 부피(m³)   바뀐 표본   바뀐 청크   델타(압축전)  델타(압축후)  JSON 전체   Encode ms   Read ms");
+            sb.AppendLine("        -----------------------------------------------------------------------------------------------");
 
-            int[] targets = { 0, 100, 1000, 5000, 20000 };
-            int dugSoFar = 0;
-            int scanIndex = 0;
+            var carver = new TerrainCarver();
+            var result = new CarveResult();
+            var rng = new System.Random(1234);
+            Vector3 p = new Vector3(20.3f, -7f, 20.3f);
+            double carved = 0;
 
-            foreach (int target in targets)
+            double[] volumeTargets = { 0, 1, 10, 100, 500, 2000 };
+            foreach (double target in volumeTargets)
             {
-                dugSoFar += DigTunnel(world, ref scanIndex, target - dugSoFar);
+                int guard = 0;
+                while (carved < target && guard++ < 200000)
+                {
+                    carver.Carve(world, p, 0.8f, 0.5f, PickaxeTier.Wood, null, null, result);
+                    carved += result.RemovedVolume;
+                    if (result.RemovedVolume < 1e-4f)   // 이 자리는 다 파였다 — 이웃으로 한 걸음 옮긴다 (층을 벗어나지 않게)
+                    {
+                        p += new Vector3((float)(rng.NextDouble() - 0.5) * 1.2f, (float)(rng.NextDouble() - 0.5) * 0.5f, (float)(rng.NextDouble() - 0.5) * 1.2f);
+                        p.x = Mathf.Clamp(p.x, 2f, 62f); p.z = Mathf.Clamp(p.z, 2f, 62f); p.y = Mathf.Clamp(p.y, -9f, -5f);
+                    }
+                }
+                world.FlushDirtyChunks();
 
                 var watch = Stopwatch.StartNew();
                 var file = SaveSystem.Capture(world, null, null, null, null, null, null, out var delta);
+                watch.Stop();
+                double encodeMs = watch.Elapsed.TotalMilliseconds;
                 string json = JsonUtility.ToJson(file, prettyPrint: true);
                 File.WriteAllText(tempPath, json);
-                watch.Stop();
-                double saveMs = watch.Elapsed.TotalMilliseconds;
 
                 watch.Restart();
                 SaveSystem.Read(out _, tempPath);
                 watch.Stop();
 
                 int jsonBytes = Encoding.UTF8.GetByteCount(json);
-                sb.AppendLine($"        {delta.ChangedBlocks,7:N0}   {delta.ChangedChunks,7}   " +
-                              $"{delta.RawBytes,11:N0}   {delta.Bytes.Length,11:N0}   " +
-                              $"{jsonBytes,9:N0}   {saveMs,7:0.0}   {watch.Elapsed.TotalMilliseconds,11:0.0}");
+                sb.AppendLine($"        {carved,13:N1}   {delta.ChangedSamples,9:N0}   {delta.ChangedChunks,9}   " +
+                              $"{delta.RawBytes,11:N0}   {delta.Bytes.Length,11:N0}   {jsonBytes,9:N0}   {encodeMs,9:0.0}   {watch.Elapsed.TotalMilliseconds,7:0.0}");
             }
 
             sb.AppendLine();
-            sb.AppendLine($"        참고: 전체 월드를 통째로 저장하면 " +
-                          $"{WorldSettings.SizeX * WorldSettings.SizeZ * WorldSettings.Depth:N0}바이트 " +
-                          "(칸당 1바이트로 쳐도) 다. 델타는 판 만큼만 커진다.");
+            sb.AppendLine($"        참고: 전체 밀도 장을 통째로 저장하면 {WorldSettings.TotalSamples * 2:N0}바이트(표본당 2바이트). 델타는 깎은 만큼만 커진다.");
             Debug.Log(sb.ToString());
             Assert.Pass();
         }
@@ -192,6 +167,24 @@ namespace ProjectMine.Tests
         }
 
         [Test]
+        public void B1_이전_버전_13_파일은_명시적으로_거부한다()
+        {
+            // B-1(밀도 지형)은 세이브 버전을 13 → 14 로 올렸다. 블록 지형 델타는 밀도 지형 위에 얹을 수 없다.
+            Assert.AreEqual(14, SaveFormat.CurrentVersion);
+
+            var file = SaveSystem.Capture(world, null, null, null, null, null, null, out _);
+            file.version = 13;
+            File.WriteAllText(tempPath, JsonUtility.ToJson(file, prettyPrint: true));
+
+            var report = SaveSystem.Read(out var loaded, tempPath);
+            Debug.Log($"[검증] 옛 버전(13, 블록 지형) 파일 → {report.Status}: \"{report.Message}\"");
+            Assert.AreEqual(LoadStatus.VersionMismatch, report.Status);
+            Assert.AreEqual(13, report.FileVersion);
+            Assert.IsNull(loaded);
+            StringAssert.Contains("13", report.Message);
+        }
+
+        [Test]
         public void 파일이_없거나_망가지면_상태로_알린다()
         {
             var missing = SaveSystem.Read(out _, tempPath);
@@ -202,6 +195,86 @@ namespace ProjectMine.Tests
             var corrupt = SaveSystem.Read(out _, tempPath);
             Debug.Log($"[검증] 망가진 파일 → {corrupt.Status}: \"{corrupt.Message}\"");
             Assert.AreEqual(LoadStatus.Corrupt, corrupt.Status);
+        }
+
+        [Test]
+        public void 손상된_지형_델타는_월드를_건드리기_전에_거부한다()
+        {
+            CarveTestPattern(world);
+            double massBefore = world.Field.TotalMass();
+            int revisionBefore = world.Revision;
+
+            var file = SaveSystem.Capture(world, null, null, null, null, null, null, out _);
+            file.terrainDelta = System.Convert.ToBase64String(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 });   // GZip 이 아니다
+            File.WriteAllText(tempPath, JsonUtility.ToJson(file, prettyPrint: true));
+
+            // 불러오기는 손상을 LogError 로 알린다 — 테스트 프레임워크가 처리 안 된 에러 로그를 실패로 보므로 기대한다고 선언한다.
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("지형 델타가 손상됐다"));
+            var report = SaveSystem.Load(world, null, null, null, null, null, null, tempPath);
+            Debug.Log($"[검증] 손상된 지형 델타 불러오기 → {report.Status}: \"{report.Message}\"");
+
+            Assert.AreEqual(LoadStatus.Corrupt, report.Status);
+            Assert.AreEqual(revisionBefore, world.Revision, "손상된 델타를 발견했는데 월드가 이미 다시 생성됐다 (Generate 가 먼저 불렸다)");
+            Assert.AreEqual(massBefore, world.Field.TotalMass(), 1e-6, "월드 지형이 바뀌었다");
+        }
+
+        [Test]
+        public void 범위를_벗어난_델타_값은_해독에서_걸러진다()
+        {
+            // 청크 좌표·인덱스·밀도 범위가 어긋난 델타를 손으로 만들어 Decode 가 던지는지 본다.
+            byte[] Raw(byte cx, byte cy, byte cz, ushort index, ushort density)
+            {
+                using var ms = new MemoryStream();
+                using var w = new BinaryWriter(ms);
+                w.Write(1); w.Write(cx); w.Write(cy); w.Write(cz); w.Write((ushort)1); w.Write(index); w.Write(density);
+                w.Flush();
+                return VoxelDelta.Compress(ms.ToArray());
+            }
+
+            Assert.DoesNotThrow(() => VoxelDelta.Decode(Raw(7, 7, 7, 4095, DensityScale.Full)), "경계값은 받아들인다");
+            Assert.Throws<InvalidDataException>(() => VoxelDelta.Decode(Raw(8, 0, 0, 0, 0)), "청크 좌표 8");
+            Assert.Throws<InvalidDataException>(() => VoxelDelta.Decode(Raw(0, 0, 0, 4096, 0)), "인덱스 4096");
+            Assert.Throws<InvalidDataException>(() => VoxelDelta.Decode(Raw(0, 0, 0, 0, DensityScale.Full + 1)), "밀도 32769");
+        }
+
+        [Test]
+        public void 지형_생성_규칙이_달라진_파일은_지문으로_거부한다()
+        {
+            CarveTestPattern(world);
+            double massBefore = world.Field.TotalMass();
+            int revisionBefore = world.Revision;
+
+            var file = SaveSystem.Capture(world, null, null, null, null, null, null, out _);
+            Assert.AreEqual(world.PristineFingerprint.ToString("x8"), file.terrainFingerprint);
+            file.terrainFingerprint = "deadbeef";   // 생성 규칙이 달라져 지문이 다르다고 가정
+            File.WriteAllText(tempPath, JsonUtility.ToJson(file, prettyPrint: true));
+
+            var report = SaveSystem.Load(world, null, null, null, null, null, null, tempPath);
+            Debug.Log($"[검증] 지형 지문이 다른 파일 불러오기 → {report.Status}: \"{report.Message}\"");
+
+            Assert.AreEqual(LoadStatus.VersionMismatch, report.Status);
+            Assert.AreEqual(revisionBefore, world.Revision, "지문이 안 맞는데 월드가 다시 생성됐다");
+            Assert.AreEqual(massBefore, world.Field.TotalMass(), 1e-6);
+        }
+
+        [Test]
+        public void 불러오면_저장_뒤에_깎은_것은_되돌아온다()
+        {
+            // 저장 시점의 지형 위에 델타를 얹는다 — 그 뒤에 깎은 자리는 되돌아와야 한다.
+            CarveTestPattern(world);
+            SaveSystem.Save(world, null, null, null, null, null, null, tempPath);
+            double massAtSave = world.Field.TotalMass();
+
+            var carver = new TerrainCarver();
+            var result = new CarveResult();
+            for (int i = 0; i < 40; i++) carver.Carve(world, new Vector3(50.2f, -8f, 50.2f), 1.2f, 2f, PickaxeTier.Wood, null, null, result);
+            world.FlushDirtyChunks();
+            Assert.Less(world.Field.TotalMass(), massAtSave - 0.5, "저장 뒤에 더 깎았다");
+
+            var report = SaveSystem.Load(world, null, null, null, null, null, null, tempPath);
+            Assert.IsTrue(report.Ok, report.Message);
+            Assert.AreEqual(massAtSave, world.Field.TotalMass(), 1e-6, "불러온 뒤 지형이 저장 시점과 다르다");
+            Assert.Greater(report.RestoredSamples, 0);
         }
 
         [Test]
@@ -217,65 +290,46 @@ namespace ProjectMine.Tests
             Assert.AreEqual(SaveFormat.CurrentVersion, file.version);
             StringAssert.Contains("\"version\"", json);
             Assert.AreEqual(world.seed, file.seed, "시드를 저장하지 않으면 델타의 기준이 사라진다");
+            Assert.AreEqual("save01-density.json", SaveFormat.FileName, "B-1 은 master 의 save01.json(v13)을 건드리지 않게 파일을 나눈다");
         }
 
         // --- 도우미 ---
 
-        /// <summary>청크 경계를 여러 번 가로지르는 패턴으로 판다. 판 칸 수를 돌려준다.</summary>
-        static int DigTestPattern(VoxelWorld world)
-        {
-            int dug = 0;
-
-            // 1) x 축으로 길게 뚫어 청크 4개를 가로지른다 (x 0~63 = 청크 0~3)
-            for (int x = 2; x < 60; x++)
-            for (int y = -6; y >= -7; y--)
-                if (world.SetBlock(x, y, 20, BlockType.Air)) dug++;
-
-            // 2) z 축으로도 뚫어 z 방향 청크 경계를 넘는다
-            for (int z = 2; z < 60; z++)
-                if (world.SetBlock(30, -6, z, BlockType.Air)) dug++;
-
-            // 3) 수직으로 파서 y 방향 청크 경계(-16, -32)를 넘는다
-            for (int y = -2; y >= -37; y--)
-                if (world.SetBlock(40, y, 40, BlockType.Air)) dug++;
-
-            // 4) 청크 모서리 딱 한 칸씩 (경계 인덱스 오류를 잡는다)
-            int[] edges = { 0, 15, 16, 31, 32, 47, 48, 63 };
-            foreach (int x in edges)
-            foreach (int z in edges)
-                if (world.SetBlock(x, -3, z, BlockType.Air)) dug++;
-
-            world.FlushDirtyChunks();
-            return dug;
-        }
-
         /// <summary>
-        /// scanIndex 부터 훑으며 count 칸을 판다. 실제로 판 수를 돌려주고 scanIndex 를 진행시킨다.
-        /// 이미 뚫린 칸(앞 단계에서 판 곳)은 건너뛰므로 호출을 이어 붙여도 개수가 정확하다.
+        /// 청크 경계(8m 배수)를 여러 번 가로지르는 패턴으로 깎는다 (곡괭이·드릴 구, 레거시 칸 SetBlock 포함).
+        /// 밀도가 바뀐 표본 수(깎기 틱 합)를 돌려준다.
         /// </summary>
-        static int DigTunnel(VoxelWorld world, ref int scanIndex, int count)
+        public static int CarveTestPattern(VoxelWorld world)
         {
-            if (count <= 0) return 0;
+            var carver = new TerrainCarver();
+            var result = new CarveResult();
+            int changed = 0;
 
-            int done = 0;
-            int layer = WorldSettings.SizeX * WorldSettings.SizeZ;
-            int limit = layer * 32;
-
-            // 깊이 4 부터 아래로 훑는다.
-            while (done < count && scanIndex < limit)
+            void Dig(Vector3 p, float r, PickaxeTier tier)
             {
-                int i = scanIndex++;
-                int x = i % WorldSettings.SizeX;
-                int z = i / WorldSettings.SizeX % WorldSettings.SizeZ;
-                int depth = 4 + i / layer;
-                if (depth >= WorldSettings.Depth) break;
-
-                int y = WorldSettings.YOfDepth(depth);
-                if (world.GetBlock(x, y, z) == BlockType.Air) continue;
-                if (world.SetBlock(x, y, z, BlockType.Air)) done++;
+                for (int i = 0; i < 6; i++)
+                {
+                    carver.Carve(world, p, r, 3f, tier, null, null, result);
+                    changed += result.ChangedSamples;
+                }
             }
+
+            // 1) x 축으로 길게 — 청크 8개(x 0~63 = 청크 0~7)를 가로지른다
+            for (float x = 3f; x < 60f; x += 1.0f) Dig(new Vector3(x, -6f, 20.3f), 0.8f, PickaxeTier.Wood);
+
+            // 2) z 축으로도 — z 방향 청크 경계를 넘는다
+            for (float z = 3f; z < 60f; z += 1.0f) Dig(new Vector3(30.2f, -6.5f, z), 0.8f, PickaxeTier.Wood);
+
+            // 3) 수직으로 깊이 0→8 — y 방향 청크 경계(-8)를 넘는다
+            for (float y = -0.5f; y > -9.5f; y -= 0.8f) Dig(new Vector3(40.4f, y, 40.4f), 0.8f, PickaxeTier.Wood);
+
+            // 4) 청크 모서리 — 8m 경계 교차점에서 큰 구 하나씩
+            foreach (float cx in new[] { 8f, 16f, 40f })
+            foreach (float cz in new[] { 8f, 24f, 56f })
+                Dig(new Vector3(cx, -8f, cz), 1.6f, PickaxeTier.Wood);
+
             world.FlushDirtyChunks();
-            return done;
+            return changed;
         }
     }
 }

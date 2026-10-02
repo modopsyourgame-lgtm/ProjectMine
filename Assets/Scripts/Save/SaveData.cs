@@ -39,12 +39,22 @@ namespace ProjectMine.Save
         /// <summary>2b-UI 핫바. 어떤 칸에 무엇을 담아 뒀는지와 고른 칸.</summary>
         public HotbarSave hotbar = new HotbarSave();
 
-        /// <summary>GZip 으로 줄인 복셀 델타를 base64 로 담는다. 자세한 배치는 VoxelDelta 참고.</summary>
-        public string voxelDelta = "";
+        /// <summary>
+        /// 처음 상태와 다른 밀도 표본(절대값)을 GZip + base64 로 담는다 (v14, 옛 이름 voxelDelta). 자세한 배치는 VoxelDelta 참고.
+        /// 필드 이름을 바꾼 것은 스키마가 달라졌다는 걸 눈에 띄게 하려는 것이다 — 옛 파일은 버전 검사에서 먼저 걸러진다.
+        /// </summary>
+        public string terrainDelta = "";
+
+        /// <summary>
+        /// 이 파일을 저장할 때의 "처음 상태 지형" 지문 (16진수 문자열, TerrainGenerator.Fingerprint).
+        /// 델타는 그 지형 위의 변화분이라 생성 규칙(광석 덩어리 분포·밀도 규약 등)이 바뀌면 다른 지형 위에 얹힌다 —
+        /// 손맛을 조절하느라 규칙을 바꾼 뒤 옛 v14 파일이 조용히 엉뚱한 지형을 만들지 않게 불러올 때 대조한다.
+        /// </summary>
+        public string terrainFingerprint = "";
 
         // --- 아래는 사람이 파일을 열어봤을 때 상황을 알 수 있게 남기는 값이다.
         //     불러오기는 이 값들을 쓰지 않는다.
-        public int statChangedBlocks;
+        public int statChangedSamples;
         public int statChangedChunks;
         public string statSavedAt = "";
     }
@@ -308,7 +318,12 @@ namespace ProjectMine.Save
     {
         /// <summary>
         /// 형식이 바뀔 때마다 올린다. 저장 대상이 추가되면 반드시 함께 올려야 한다.
+        /// 지형 **생성 규칙**(지층·광석 덩어리 분포·밀도 규약)이 바뀌어도 올린다 — 델타는 그 규칙으로 만든 처음 상태와의 차이라서다.
+        /// (손맛 조절로 값을 바꾸는 동안에는 올리지 않아도 terrainFingerprint 가 어긋남을 잡는다.)
         ///
+        /// 14 — B-1 밀도 지형(terrain-density). 지형 델타가 블록 종류(칸당 3바이트)에서 **밀도 표본 절대값**(표본당 4바이트)으로 바뀌었다 —
+        ///     voxelDelta → terrainDelta, statChangedBlocks → statChangedSamples, terrainFingerprint 추가. 지형 생성이 1m 블록 해시에서
+        ///     0.5m 밀도 표본 + 광석 덩어리로 바뀌었고 입구 트렌치가 생성의 일부(델타 밖)가 됐다. 13 이하 파일은 읽지 않는다.
         /// 13 — 2e-2 후속. 언로더(칸·내보내는 방향·지정 종류) 추가 — MachineSave.unloaders. 옛 파일은 이 배열이 없어 언로더 없이
         ///     읽히지만(우연히 맞는다), 형식이 바뀌었으니 버전을 올려 거부한다(12 이전 파일은 읽지 않는다).
         /// 12 — 2e-2. 저장고 상위 티어(금고 60칸·컨테이너 100칸) 추가. BoxSave 에 tier 필드가 늘었다 —
@@ -339,9 +354,15 @@ namespace ProjectMine.Save
         /// 2 — 광산수레(위치 + 인벤 20칸 + 보유 여부) 추가.
         /// 1 — 첫 형식. 플레이어 / 경제 / 인벤 / 곡괭이 / 복셀 델타.
         /// </summary>
-        public const int CurrentVersion = 13;
+        public const int CurrentVersion = 14;
 
-        /// <summary>슬롯은 하나면 충분하다 (SPEC 10장).</summary>
-        public const string FileName = "save01.json";
+        /// <summary>
+        /// 슬롯은 하나면 충분하다 (SPEC 10장).
+        ///
+        /// B-1 은 master 의 세이브(save01.json, v13)와 **파일을 나눈다**. 같은 파일이면 이 브랜치의 자동 저장(5분마다)·ESC 저장이
+        /// master 의 v13 진행을 v14 로 덮어써서, "마음에 안 들면 master 로 그대로 돌아간다" 가 깨진다(master 는 v14 를 거부한다).
+        /// B-1 을 master 에 합치기로 정하면 이 이름을 "save01.json" 으로 되돌린다.
+        /// </summary>
+        public const string FileName = "save01-density.json";
     }
 }

@@ -34,7 +34,8 @@ namespace ProjectMine.Game
         public PlayerMiner Miner { get; private set; }
         public GoldPanning Panning { get; private set; }
         public SurfaceInteractor Interactor { get; private set; }
-        public BlockHighlight Highlight { get; private set; }
+        /// <summary>조준한 점에서 깎일 구의 범위 표시 (B-1 이전의 블록 하이라이트를 대체). 프로퍼티 이름은 호환을 위해 유지.</summary>
+        public CarveIndicator Highlight { get; private set; }
         public PlayerDiagnostics Diagnostics { get; private set; }
         public Camera PlayerCamera { get; private set; }
 
@@ -306,11 +307,11 @@ namespace ProjectMine.Game
             probe.world = world;
             probe.cam = PlayerCamera;
 
-            // 하이라이트는 플레이어가 아니라 월드 공간에 놓인다. 조준한 블록 좌표로 직접 이동하기 때문에
+            // 깎을 범위 표시는 플레이어가 아니라 월드 공간에 놓인다. 조준한 점 좌표로 직접 이동하기 때문에
             // 플레이어 밑에 두면 부모 변환이 한 번 더 끼어들어 좌표가 어긋난다.
-            var highlightGo = new GameObject("BlockHighlight");
-            highlightGo.transform.SetParent(transform, false);
-            Highlight = highlightGo.AddComponent<BlockHighlight>();
+            var indicatorGo = new GameObject("CarveIndicator");
+            indicatorGo.transform.SetParent(transform, false);
+            Highlight = indicatorGo.AddComponent<CarveIndicator>();
             Highlight.miner = Miner;
 
             Diagnostics = playerGo.AddComponent<PlayerDiagnostics>();

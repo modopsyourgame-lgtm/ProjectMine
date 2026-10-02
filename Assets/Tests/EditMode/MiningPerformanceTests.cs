@@ -100,11 +100,13 @@ namespace ProjectMine.Tests
         [Test]
         public void 굴착_후에도_지형_상태가_일관된다()
         {
+            // B-1: 처음 지형은 입구 트렌치만큼 고체가 모자란다(64³ 이 아니다) — 깎은 수는 그 기준선과의 차이로 본다.
+            int baseline = world.CountSolid();
             var min = new Vector3Int(20, -12, 20);
             VoxelEdit.CarveBox(world, min, new Vector3Int(5, 4, 5));
             world.FlushDirtyChunks();
 
-            Assert.AreEqual(64 * 64 * 64 - 100, world.CountSolid());
+            Assert.AreEqual(baseline - 100, world.CountSolid());
             Assert.AreEqual(BlockType.Air, world.GetBlock(22, -10, 22));
             Assert.AreNotEqual(BlockType.Air, world.GetBlock(19, -10, 22), "범위 밖 블록까지 지워졌다");
         }

@@ -45,6 +45,99 @@ namespace ProjectMine.EditorTools
             EditorApplication.Exit(exitCode);
         }
 
+        /// <summary>
+        /// B-1(밀도 지형) 스크린샷만 찍는 -executeMethod 진입점. 옛 11개 캡처 체인(블록 지형 전제)과 분리해 둔 이유:
+        /// 체인 한 곳에서 예외가 나면 RunValidation 이 나머지를 건너뛰고 exit 1 로 끝난다 — B-1 장면이 그 영향을 받지 않게 한다.
+        /// </summary>
+        public static void RunTerrainValidation()
+        {
+            int exitCode = 0;
+            try
+            {
+                if (!ValidateAllShaders()) exitCode = 1;
+                CaptureTerrainB1(GetOutputDir());
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[검증] 예외: {e}");
+                exitCode = 1;
+            }
+            EditorApplication.Exit(exitCode);
+        }
+
+        /// <summary>
+        /// B-1 밀도 지형 장면. 실제 깎기 코드(<see cref="TerrainCarver"/>)로 굴·구덩이를 파고 사진을 찍는다.
+        /// 번호는 70번대 (옛 스크린샷 01~68 뒤).
+        /// </summary>
+        public static void CaptureTerrainB1(string outputDir)
+        {
+            Directory.CreateDirectory(outputDir);
+
+            var root = new GameObject("TerrainB1World");
+            try
+            {
+                var world = root.AddComponent<VoxelWorld>();
+                world.logStatsOnGenerate = false;
+                world.Generate();
+
+                var carver = new TerrainCarver();
+                var result = new CarveResult();
+
+                // 구 하나를 끝까지 깎는다 (포화할 때까지 — 사진용이라 시간 개념 없이 한 번에).
+                void Dig(Vector3 p, float r, PickaxeTier tier)
+                {
+                    for (int i = 0; i < 12; i++)
+                    {
+                        carver.Carve(world, p, r, 40f, tier, null, null, result);
+                        if (result.ChangedSamples == 0) break;
+                    }
+                }
+
+                // 1) 단면 구덩이: 드릴 구를 격자로 겹쳐 지표에서 깊이 ~27m(암반 B 아래)까지 판다 — 지층·암반층 색 대비용.
+                for (float y = -0.5f; y > -27.5f; y -= 1.0f)
+                    for (float x = 30f; x <= 36f; x += 1.5f)
+                        for (float z = 30f; z <= 36f; z += 1.5f)
+                            Dig(new Vector3(x, y, z), 1.6f, PickaxeTier.Drill);
+
+                // 2) 곡괭이 갱도: 약한 돌 층(깊이 5~6)을 x 방향으로 곡괭이 구 두 줄(위·아래)로 판다 — 서서 지나갈 수 있는 폭.
+                for (float x = 8f; x <= 29.5f; x += 0.5f)
+                {
+                    Dig(new Vector3(x, -5.0f, 33f), 0.8f, PickaxeTier.Iron);
+                    Dig(new Vector3(x, -5.8f, 33f), 0.8f, PickaxeTier.Iron);
+                    Dig(new Vector3(x, -4.4f, 33f), 0.8f, PickaxeTier.Iron);
+                }
+                world.FlushDirtyChunks();
+
+                var camGo = new GameObject("ValidationCamera");
+                var cam = camGo.AddComponent<Camera>();
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = new Color(0.02f, 0.02f, 0.03f, 1f);
+                cam.nearClipPlane = 0.05f;
+                cam.farClipPlane = 300f;
+                cam.fieldOfView = 60f;
+
+                Shoot(cam, outputDir, "70_b1_overview.png",
+                      new Vector3(22f, 14f, 22f), new Vector3(33f, -12f, 33f),
+                      "B-1 개요: 드릴 구로 판 단면 구덩이와 곡괭이 갱도 입구(지표면은 y=0 평면)");
+
+                Shoot(cam, outputDir, "71_b1_pit_wall_strata.png",
+                      new Vector3(32f, -8f, 33f), new Vector3(37.5f, -11f, 33f),
+                      "B-1 구덩이 벽: 지층(흙/약한 돌/암반 A/단단한 돌) 색 띠 — 둥글게 깎인 벽에도 지층 경계는 수평");
+
+                Shoot(cam, outputDir, "72_b1_pickaxe_tunnel.png",
+                      new Vector3(10f, -4.4f, 33f), new Vector3(24f, -4.7f, 33f),
+                      "B-1 곡괭이 갱도 안 (눈높이 1.56m, 반지름 0.8m 구 두 줄 + 윗줄)");
+
+                Shoot(cam, outputDir, "73_b1_pit_deep.png",
+                      new Vector3(33f, -18f, 31.5f), new Vector3(33f, -26f, 37f),
+                      "B-1 구덩이 깊은 곳: 단단한 돌 / 암반 B(자주) / 심층암 경계");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
         static string GetOutputDir()
         {
             string[] args = Environment.GetCommandLineArgs();
@@ -919,19 +1012,15 @@ namespace ProjectMine.EditorTools
                       new Vector3(40f, WorldSettings.YOfDepth(50), z + 0.5f),
                       "다이아몬드(하늘색) / 에메랄드(초록) 색 — 아래 금(노랑)과 대비, 배경은 심연 규암·심연암");
 
-                // 드릴 하이라이트 — 조준 칸 + 세로 이웃 칸을 나란히 보여준다. 실제로도 둘은 항상 같은 색이다
-                // (BlockHighlight 가 메쉬·머티리얼을 공유한다 — SetSecondary 문서 참고).
+                // 드릴 범위 표시 — B-1 에서 세로 두 칸 규칙은 없어졌고, 큰 구(반지름 1.6m)가 그 자리를 대신한다.
                 var drill = Add(root.transform, "Highlight_Drill");
                 var drillColor = Color.Lerp(drill.idleColor, drill.breakingColor, 0.5f);
-                var drillPrimary = new Vector3Int(40, WorldSettings.YOfDepth(43), 34);
-                var drillSecondary = new Vector3Int(40, WorldSettings.YOfDepth(44), 34);
-                drill.SetTarget(drillPrimary, drillColor);
-                drill.SetSecondary(drillSecondary, drillColor);
+                drill.SetTarget(new Vector3(40f, WorldSettings.YOfDepth(43) + 0.5f, 34.5f), Vector3.left, 1.6f, drillColor);
 
                 Shoot(cam, outputDir, "60_drill_two_cell_highlight.png",
                       new Vector3(36f, WorldSettings.YOfDepth(43) + 1f, 31f),
                       new Vector3(40.3f, WorldSettings.YOfDepth(43) - 0.3f, 34f),
-                      "드릴 하이라이트 — 조준 칸 + 세로 이웃 칸을 동시에 표시(항상 같은 진행률 색)");
+                      "드릴 범위 표시 — 반지름 1.6m 구 (B-1: 옛 세로 두 칸 규칙을 대체)");
             }
             finally
             {
@@ -1542,26 +1631,30 @@ namespace ProjectMine.EditorTools
         static void PlaceHighlights(Transform parent)
         {
             // 깊이 6 = 약한 돌(조준), 깊이 8 = 약한 돌(진행 중), 깊이 10 = 암반층 A(나무 곡괭이로 불가)
+            // 범위 표시는 벽(x=40, 바깥 법선 -x) 위 한 점을 중심으로 한 구의 고리다 (B-1: 블록 테두리 대체).
+            const float radius = 0.8f;
+            var normal = Vector3.left;
+
             var idle = Add(parent, "Highlight_Idle");
-            idle.SetTarget(new Vector3Int(40, WorldSettings.YOfDepth(6), 32), idle.idleColor);
+            idle.SetTarget(new Vector3(40f, WorldSettings.YOfDepth(6) + 0.5f, 32.5f), normal, radius, idle.idleColor);
 
             var breaking = Add(parent, "Highlight_Breaking");
-            breaking.SetTarget(new Vector3Int(40, WorldSettings.YOfDepth(8), 32),
+            breaking.SetTarget(new Vector3(40f, WorldSettings.YOfDepth(8) + 0.5f, 32.5f), normal, radius,
                                Color.Lerp(breaking.idleColor, breaking.breakingColor, 0.6f));
 
             var blocked = Add(parent, "Highlight_Blocked");
-            blocked.SetTarget(new Vector3Int(40, WorldSettings.YOfDepth(10), 32), blocked.blockedColor);
+            blocked.SetTarget(new Vector3(40f, WorldSettings.YOfDepth(10) + 0.5f, 32.5f), normal, radius, blocked.blockedColor);
 
-            Debug.Log($"[검증] 하이라이트 3개 배치 (선 두께 {idle.lineThickness}m): " +
+            Debug.Log($"[검증] 범위 표시 3개 배치 (선 두께 {idle.lineThickness}m): " +
                       "깊이 6(조준) / 깊이 8(진행 60%) / 깊이 10(파괴 불가)");
         }
 
         /// <summary>miner 를 비워 두면 수동 모드라 PlayerMiner 없이도 색을 직접 지정할 수 있다.</summary>
-        static BlockHighlight Add(Transform parent, string name)
+        static CarveIndicator Add(Transform parent, string name)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
-            var highlight = go.AddComponent<BlockHighlight>();
+            var highlight = go.AddComponent<CarveIndicator>();
             highlight.miner = null;
             return highlight;
         }

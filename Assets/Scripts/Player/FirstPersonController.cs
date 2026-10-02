@@ -38,11 +38,16 @@ namespace ProjectMine.Player
 
         [Header("충돌")]
         // CharacterController 는 전진하기 전에 stepOffset 만큼 위로 스윕한다.
-        // 이 값이 2칸 통로의 천장 여유보다 크면 그 스윕이 천장에 걸려 전진이 끊긴다.
-        // 블록이 전부 1m 라 0.5 로 둬도 어차피 턱을 걸어서 오를 수는 없었고, 천장에 걸리는 부작용만 있었다.
-        [Tooltip("걸어서 그냥 올라갈 수 있는 턱 높이 (m). 2칸 통로 천장 여유보다 작아야 한다.")]
+        // 이 값이 천장 여유보다 크면 그 스윕이 천장에 걸려 전진이 끊긴다 (옛 2칸 통로 사건, DEVLOG 2026-09 "stepOffset 0.5 > 천장 여유").
+        // 블록 시절엔 0.15 로 고정했다. B-1 의 밀도 지형은 굴 천장 높이가 제각각이고 구가 겹친 바닥에 능선이 생기므로
+        // 시작값만 여기 두고, 실제 값은 매 틱 머리 위 여유를 재서 0.05~maxStepOffset(0.3) 사이로 정한다 (UpdateStepOffset).
+        [Tooltip("stepOffset 시작값 (m). 이동 중에는 머리 위 여유에 맞춰 자동으로 바뀐다 (최대 maxStepOffset).")]
         public float stepOffset = 0.15f;
-        public float skinWidth = 0.02f;
+
+        // 0.02 → 0.04: Unity 권고는 반지름의 10% 이상(0.035)이다. 작으면 불규칙한 메쉬(밀도 지형)에서 떨림·끼임이 난다.
+        // 유효 폭 0.78 / 유효 높이 1.78 로 기존 통로 단언(≤0.8 / ≤1.9) 안이다.
+        [Tooltip("접촉 여유 (m). 유효 폭 = 반지름*2 + 이 값*2.")]
+        public float skinWidth = 0.04f;
         public float slopeLimit = 50f;
 
         [Tooltip("코드로 조립하는 경우 SetCamera 로 넣어라. Awake 이후에 대입하면 눈높이가 반영되지 않는다.")]
@@ -203,11 +208,11 @@ namespace ProjectMine.Player
             // 키보드가 없어도(배치모드/포커스 소실) 중력과 이동 적용은 계속 돌아야 한다.
             // 여기서 일찍 return 하면 플레이어가 공중에 멈춰 선다.
             var keyboard = Keyboard.current;
-            UpdateProne(keyboard);
 
             Vector2 input = Vector2.zero;
             bool running = false;
             bool jumpPressed = false;
+            bool crouch = false;
 
             if (keyboard != null)
             {
@@ -215,33 +220,137 @@ namespace ProjectMine.Player
                 if (keyboard.sKey.isPressed) input.y -= 1f;
                 if (keyboard.dKey.isPressed) input.x += 1f;
                 if (keyboard.aKey.isPressed) input.x -= 1f;
-                if (input.sqrMagnitude > 1f) input.Normalize();
 
-                running = keyboard.leftShiftKey.isPressed && !prone;
+                running = keyboard.leftShiftKey.isPressed;
                 jumpPressed = keyboard.spaceKey.wasPressedThisFrame;
+                crouch = keyboard.leftCtrlKey.isPressed;
             }
 
+            Tick(input, running, jumpPressed, crouch, Time.deltaTime);
+        }
+
+        // ── 이동 한 틱 (테스트가 입력 없이 직접 부른다) ──
+
+        /// <summary>
+        /// 입력 한 번을 이동으로 바꾼다 — <see cref="Move"/> 가 키보드를 읽어 이 함수를 부른다.
+        /// 입력에서 분리한 이유: 이동식(접지·경사·점프)을 테스트가 **복사해 쓰지 않고 실제 코드로** 돌리게 하려는 것이다
+        /// (예전엔 테스트마다 이동식을 베껴 써서 중력 순서가 둘로 갈라져 있었다).
+        /// </summary>
+        /// <param name="input">x = 오른쪽, y = 앞. 길이 1 을 넘으면 정규화한다.</param>
+        public void Tick(Vector2 input, bool run, bool jump, bool crouch, float dt)
+        {
+            dt = Mathf.Min(dt, maxStepSeconds);   // 재메쉬 같은 긴 프레임 뒤에 한 걸음이 튀지 않게
+            if (input.sqrMagnitude > 1f) input.Normalize();
+
+            ApplyControllerSettings();
+            UpdateProne(crouch);
+            UpdateStepOffset();
+
+            bool running = run && !prone;
             CurrentSpeed = prone ? proneSpeed : (running ? runSpeed : walkSpeed);
 
             Vector3 planar = (transform.right * input.x + transform.forward * input.y) * CurrentSpeed;
 
-            if (controller.isGrounded)
+            bool grounded = controller.isGrounded;
+            if (grounded) timeSinceGrounded = 0f; else timeSinceGrounded += dt;
+            // 접지가 잠깐 끊겨도(울퉁불퉁한 굴 바닥·내리막) 점프 입력이 씹히지 않게 유예를 둔다.
+            bool canJump = grounded || timeSinceGrounded <= coyoteSeconds;
+
+            if (grounded)
             {
                 // 접지 상태를 안정적으로 유지하려고 살짝 아래로 눌러둔다.
                 if (verticalVelocity < 0f) verticalVelocity = -2f;
-                if (jumpPressed && !prone)
-                    verticalVelocity = Mathf.Sqrt(-2f * gravity * jumpHeight);
+
+                // 경사 위에서는 이동을 지면과 나란히 눌러 편다. 수평으로만 밀면 내리막에서 발이 지면을 앞질러 접지가
+                // 깜빡인다(입구 경사로 29°를 걸어 내려갈 때 하강률 2.5 m/s 가 눌림 2.37 m/s 를 넘는다).
+                if (groundNormal.y > 0.2f && groundNormal.y < 0.999f)
+                    planar = Vector3.ProjectOnPlane(planar, groundNormal);
             }
 
-            verticalVelocity += gravity * Time.deltaTime;
+            if (jump && canJump && !prone)
+            {
+                verticalVelocity = Mathf.Sqrt(-2f * gravity * jumpHeight);
+                timeSinceGrounded = coyoteSeconds + 1f;   // 한 번 뛰면 유예를 쓴 것 — 공중 연속 점프 방지
+            }
+
+            verticalVelocity = Mathf.Max(verticalVelocity + gravity * dt, terminalVelocity);
+
+            groundNormal = Vector3.up;   // OnControllerColliderHit 이 이번 Move 에서 다시 채운다
 
             // 낙하 데미지 없음 (SPEC 5장). 착지 속도로 아무것도 하지 않는다.
-            controller.Move((planar + Vector3.up * verticalVelocity) * Time.deltaTime);
+            controller.Move((planar + Vector3.up * verticalVelocity) * dt);
         }
 
-        void UpdateProne(Keyboard keyboard)
+        /// <summary>접지 유예 (초). 땅에서 떨어진 직후 이 시간 안에는 점프가 먹는다.</summary>
+        [Tooltip("접지 유예 (초). 땅에서 떨어진 직후 이 시간 안에는 점프 입력이 먹는다.")]
+        public float coyoteSeconds = 0.1f;
+
+        [Tooltip("낙하 속도 하한 (m/s, 음수). 깊이 64 자유낙하가 약 52 m/s 라 프레임 한 번에 지형을 뚫지 않게 한다.")]
+        public float terminalVelocity = -40f;
+
+        [Tooltip("한 틱에 쓰는 시간 상한 (초). 긴 프레임 뒤에 한 걸음이 튀는 것을 막는다.")]
+        public float maxStepSeconds = 0.05f;
+
+        [Tooltip("머리 위 여유가 이 값 + 여유보다 많으면 stepOffset 을 이 최댓값까지 쓴다. 좁은 굴(천장이 캡슐에 바싹)에서는 자동으로 줄어든다.")]
+        public float maxStepOffset = 0.3f;
+
+        float timeSinceGrounded;
+        Vector3 groundNormal = Vector3.up;
+
+        /// <summary>마지막 Move 에서 밟은 지면의 법선 (없으면 위쪽). 진단·테스트용.</summary>
+        public Vector3 GroundNormal => groundNormal;
+
+        /// <summary>CharacterController 가 지금 접지 상태라고 보는가.</summary>
+        public bool Grounded => controller != null && controller.isGrounded;
+
+        void OnControllerColliderHit(ControllerColliderHit hit)
         {
-            bool want = keyboard != null && keyboard.leftCtrlKey.isPressed;
+            // 발밑을 밟은 면의 법선만 기억한다 (벽·천장 접촉은 무시).
+            if (hit.normal.y > 0.2f && hit.normal.y > groundNormal.y - 0.001f) groundNormal = hit.normal;
+        }
+
+        /// <summary>
+        /// Inspector 값은 Awake 에서 한 번 CharacterController 에 복사되던 것을, 틱마다 바뀐 것만 다시 넣는다 —
+        /// B-1 은 손맛 조절 단계라 Play 중에 값을 바꿔 보면 바로 먹어야 한다.
+        /// </summary>
+        void ApplyControllerSettings()
+        {
+            if (!Mathf.Approximately(controller.radius, radius)) controller.radius = radius;
+            if (!Mathf.Approximately(controller.slopeLimit, slopeLimit)) controller.slopeLimit = slopeLimit;
+            if (!Mathf.Approximately(controller.skinWidth, skinWidth)) controller.skinWidth = skinWidth;
+        }
+
+        /// <summary>
+        /// stepOffset 은 CharacterController 가 전진 전에 위로 쓸어올리는 높이다. 머리 위 천장이 그보다 가까우면 그 스윕이 막혀
+        /// 전진이 끊긴다(옛 2칸 통로 사건). 밀도 지형의 굴은 천장 높이가 제각각이라 상수 하나로는 안 맞는다 —
+        /// 머리 위 여유를 짧게 재서 stepOffset 을 그 안쪽으로 줄인다. 땅에 서 있을 때만 바꾼다.
+        /// </summary>
+        void UpdateStepOffset()
+        {
+            float target = Mathf.Min(maxStepOffset, ceilingRoom - skinWidth - 0.01f);
+            target = Mathf.Max(target, minStepOffset);
+            ceilingRoom = MeasureCeilingRoom();   // 다음 틱에 쓸 값 (이번 틱은 직전 측정)
+            if (!Mathf.Approximately(controller.stepOffset, target)) controller.stepOffset = target;
+        }
+
+        [Tooltip("stepOffset 하한 (m). 천장이 아무리 낮아도 이 이하로는 안 줄인다.")]
+        public float minStepOffset = 0.05f;
+
+        float ceilingRoom = 10f;
+
+        float MeasureCeilingRoom()
+        {
+            // 서 있는 캡슐 머리 위로 짧게 구를 쏜다. 시작점이 이미 겹친 콜라이더(자기 자신)는 SphereCast 가 무시한다.
+            float height = controller.height;
+            Vector3 headCenter = transform.position + Vector3.up * (height - radius);
+            const float probe = 0.6f;
+            return Physics.SphereCast(headCenter, radius * 0.9f, Vector3.up, out var hit, probe, ~0, QueryTriggerInteraction.Ignore)
+                ? hit.distance
+                : probe;
+        }
+
+        void UpdateProne(bool want)
+        {
             if (want == prone) return;
 
             if (!want && !HasHeadroom()) return;   // 위가 막혀 있으면 못 일어난다
@@ -250,11 +359,28 @@ namespace ProjectMine.Player
             ApplyHeight(prone ? proneHeight : standHeight);
         }
 
+        static readonly Collider[] HeadroomHits = new Collider[16];
+
+        /// <summary>
+        /// 엎드린 머리 위에서 선 머리까지의 부피(엎드림 높이 ~ 서기 높이)가 비었는가. 몸통 전체를 캡슐로 본다 —
+        /// 중심선만 보면 경사진 천장 아래서 어깨가 걸려 일어서다 겹침 복구로 밀린다. 발 근처는 안 본다(경사 바닥이 걸리지 않게).
+        /// </summary>
         bool HasHeadroom()
         {
-            Vector3 feet = transform.position + Vector3.up * 0.05f;
-            return !Physics.SphereCast(feet + Vector3.up * radius, radius * 0.95f, Vector3.up,
-                                       out _, standHeight - radius * 2f, ~0, QueryTriggerInteraction.Ignore);
+            Vector3 feet = transform.position;
+            float r = radius * 0.95f;
+            Vector3 bottom = feet + Vector3.up * (proneHeight + r * 0.6f);
+            Vector3 top = feet + Vector3.up * (standHeight - r);
+            if (top.y < bottom.y) top = bottom;
+
+            int count = Physics.OverlapCapsuleNonAlloc(bottom, top, r, HeadroomHits, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++)
+            {
+                var c = HeadroomHits[i];
+                if (c == null || c.transform == transform || c.transform.IsChildOf(transform)) continue;
+                return false;
+            }
+            return true;
         }
 
         void ApplyHeight(float height)

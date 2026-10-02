@@ -341,9 +341,9 @@ namespace ProjectMine.Tests
         // ── 세이브 ──
 
         [Test]
-        public void 세이브_형식은_13이고_언로더_배열이_JSON_왕복으로_그대로_남는다()
+        public void 세이브_형식은_14이고_언로더_배열이_JSON_왕복으로_그대로_남는다()
         {
-            Assert.AreEqual(13, SaveFormat.CurrentVersion);
+            Assert.AreEqual(14, SaveFormat.CurrentVersion);   // B-1 밀도 지형으로 13 → 14 (언로더 필드는 13 에서 들어왔고 그대로다)
 
             var file = new SaveFile();
             file.machines.unloaders = new[]
@@ -354,7 +354,7 @@ namespace ProjectMine.Tests
 
             string json = JsonUtility.ToJson(file, true);
             var back = JsonUtility.FromJson<SaveFile>(json);
-            Assert.AreEqual(13, back.version);
+            Assert.AreEqual(14, back.version);
             Assert.AreEqual(2, back.machines.unloaders.Length);
             Assert.AreEqual(10, back.machines.unloaders[0].cellX);
             Assert.AreEqual(-6, back.machines.unloaders[0].cellY);

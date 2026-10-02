@@ -125,26 +125,19 @@ namespace ProjectMine.World
         {
             if (world == null) return;
 
-            int carved = 0;
-            int deepest = 0;
-            for (int x = TrenchStartX; x <= TrenchEndX + LandingRun; x++)
-            {
-                // 이 컬럼에서 경사면이 가장 낮은 지점(컬럼의 먼 쪽 모서리)이 속한 층까지 판다.
-                float yLow = -TrenchDepth * (x + 1 - TrenchStartX) / (float)(TrenchEndX - TrenchStartX);
-                int carveTo = Mathf.Min(DeepestCarveDepth, -1 - Mathf.FloorToInt(yLow));
-                deepest = Mathf.Max(deepest, carveTo);
+            // B-1: 트렌치는 이제 지형 생성(TerrainGenerator.CarveEntrance)이 밀도 장에 구워 넣는다 — 부호 있는 거리로 파서
+            // 벽(z=30, 33, x=15)과 착지면(y=-5)이 정확한 평면에 놓이고, 세이브 델타에 실리지 않는다(처음 상태의 일부).
+            // 여기서는 구워진 결과가 규약(착지면 y=-5, 경사로 윗면 아래)을 지키는지만 한 줄로 확인해 로그로 남긴다.
+            float landing = LandingSurfaceHeight(world);
+            Debug.Log($"[지상] 광산 입구 트렌치(지형에 구워짐): x {TrenchStartX}~{TrenchEndX + LandingRun + 1}, z {TrenchMinZ}~{TrenchMaxZ + 1}, " +
+                      $"착지면 y={landing:0.00} (기대 -{TrenchDepth}.00)");
+        }
 
-                for (int z = TrenchMinZ; z <= TrenchMaxZ; z++)
-                for (int depth = 0; depth <= carveTo; depth++)
-                {
-                    if (world.SetBlock(x, WorldSettings.YOfDepth(depth), z, BlockType.Air)) carved++;
-                }
-            }
-            world.FlushDirtyChunks();
-
-            Debug.Log($"[지상] 광산 입구 트렌치 굴착 {carved:N0}블록 " +
-                      $"(x {TrenchStartX}~{TrenchEndX + LandingRun}, z {TrenchMinZ}~{TrenchMaxZ}, " +
-                      $"최대 깊이 {deepest}) — 착지면은 깊이 {LandingFloorDepth} 블록 윗면(y = -{TrenchDepth})");
+        /// <summary>착지 구간 중앙(x=13, z=31.5) 위에서 아래로 밀도 장을 마칭해 바닥 높이를 잰다.</summary>
+        static float LandingSurfaceHeight(VoxelWorld world)
+        {
+            var origin = new Vector3(TrenchEndX + 2f, 2f, (TrenchMinZ + TrenchMaxZ + 1) * 0.5f);
+            return VoxelRaycast.Raycast(world, origin, Vector3.down, 20f, out var hit) ? hit.Point.y : float.NaN;
         }
 
         /// <summary>

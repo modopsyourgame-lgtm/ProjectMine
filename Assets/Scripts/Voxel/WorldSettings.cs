@@ -1,18 +1,20 @@
+using UnityEngine;
+
 namespace ProjectMine.Voxel
 {
     /// <summary>
     /// SPEC 3장 + 2e-1(17장) "맵 크기: 가로세로 64x64 블록, 깊이 64 블록" 을 그대로 상수화한다.
     ///
     /// 좌표계 규약
-    ///  - 블록 좌표는 Unity 표준 Y-up 정수 좌표를 쓴다.
-    ///  - 블록 (x, y, z) 는 월드 AABB [x, x+1] x [y, y+1] x [z, z+1] 를 차지한다 (1블록 = 1m^3).
-    ///  - 맨 위 지층(깊이 0)은 y = -1 이며 윗면이 정확히 y = 0 이다. 플레이어는 그 위, 즉 깊이 0 지점에서 시작한다.
-    ///  - 깊이(depth) 는 아래로 증가하는 값으로 depth = -1 - y 로 환산한다.
+    ///  - 월드 좌표는 Unity 표준 Y-up 미터다. 맵은 x,z ∈ [0,64) / y ∈ [-64,0) 를 차지한다.
+    ///  - 맨 위 지층(깊이 0)의 윗면이 정확히 y = 0 이다. 플레이어는 그 위에서 시작한다.
+    ///  - 깊이(depth) 는 아래로 증가하는 값으로 depth = -1 - floor(y) 로 환산한다 (깊이 d 의 층 = y ∈ [-d-1, -d)).
+    ///  - B-1 이전에는 지형이 1m 블록이었고 블록 (x,y,z) 가 [x,x+1]x[y,y+1]x[z,z+1] 를 차지했다.
+    ///    지금은 0.5m 간격 밀도 표본이 지형이다(아래 "밀도 격자"). "블록 좌표" 는 설치물 쪽 코드(B-2 대상)가
+    ///    아직 1m 칸 단위로 생각하는 흔적이다.
     /// </summary>
     public static class WorldSettings
     {
-        public const int ChunkSize = 16;
-
         public const int SizeX = 64;
         public const int SizeZ = 64;
 
@@ -54,15 +56,53 @@ namespace ProjectMine.Voxel
         /// <summary>맵 최하단 바닥 암반 시작 깊이. Depth 가 늘어나면 이 값도 같이 내려간다(항상 맨 아래 2블록).</summary>
         public static int BedrockBottomDepth => Depth - BedrockBottomThickness;
 
+        // --- 밀도 격자 (B-1: 블록 -> 밀도 지형) ---
+        // 지형은 더 이상 1m 블록이 아니라 0.5m 간격 표본의 밀도(0~1)와 재질이다. 맵 크기(미터)는 그대로고
+        // 표본이 축마다 SamplesPerMeter 배 촘촘해졌다. 표본은 칸 중심에 놓인다 — 표본 (i,j,k) 의 월드 위치는
+        // ((i+0.5)h, MinY+(j+0.5)h, (k+0.5)h) 이고 h = SampleSize. 그래서 지표면(y=0)이 표본 사이의 정확히
+        // 한가운데에 와서, 밀도가 0.5 를 지나는 면이 y=0 에 그대로 놓인다(지상 박스·경사로 끝과 어긋나지 않는다).
+
+        /// <summary>미터당 표본 수. 2 = 표본 간격 0.5m. 높이면 둥글지만 메쉬·충돌 비용이 표본 수에 비례해 는다.</summary>
+        public const int SamplesPerMeter = 2;
+
+        /// <summary>표본 간격 (m).</summary>
+        public const float SampleSize = 1f / SamplesPerMeter;
+
+        public const int SamplesX = SizeX * SamplesPerMeter;   // 128
+        public const int SamplesZ = SizeZ * SamplesPerMeter;   // 128
+        public const int SamplesY = Depth * SamplesPerMeter;   // 128
+        public const int TotalSamples = SamplesX * SamplesY * SamplesZ;   // 2,097,152
+
+        /// <summary>청크 한 변의 표본 수. 16 이면 청크 하나가 8m 다.</summary>
+        public const int ChunkSamples = 16;
+
+        /// <summary>청크 한 변의 길이 (m).</summary>
+        public const float ChunkMeters = ChunkSamples * SampleSize;
+
         // --- 청크 그리드 ---
-        public static int ChunksX => CeilDiv(SizeX, ChunkSize);   // 4
-        public static int ChunksZ => CeilDiv(SizeZ, ChunkSize);   // 4
-        public static int ChunksY => CeilDiv(Depth, ChunkSize);   // 4 (64 / 16 = 4, 나머지 없음)
-        public static int TotalChunks => ChunksX * ChunksY * ChunksZ; // 64
-        public static int TotalBlocks => SizeX * SizeZ * Depth;       // 262,144
+        public const int ChunksX = SamplesX / ChunkSamples;   // 8
+        public const int ChunksZ = SamplesZ / ChunkSamples;   // 8
+        public const int ChunksY = SamplesY / ChunkSamples;   // 8
+        public const int TotalChunks = ChunksX * ChunksY * ChunksZ; // 512
+        public static int TotalBlocks => SizeX * SizeZ * Depth;       // 262,144 (1m³ 단위 환산 부피, 옛 블록 수와 같다)
 
         /// <summary>가장 아래 청크 레이어의 청크 y 좌표 (= -ChunksY). 청크 y 는 -ChunksY .. -1 범위.</summary>
         public static int MinChunkY => -ChunksY;
+
+        /// <summary>표본 하나가 대표하는 부피 (m³). 0.5m 간격이면 0.125.</summary>
+        public const float SampleVolume = SampleSize * SampleSize * SampleSize;
+
+        /// <summary>표본 i 의 월드 x/z 중심.</summary>
+        public static float SampleCenter(int i) => (i + 0.5f) * SampleSize;
+
+        /// <summary>표본 j 의 월드 y 중심.</summary>
+        public static float SampleCenterY(int j) => MinY + (j + 0.5f) * SampleSize;
+
+        /// <summary>월드 x/z 좌표를 가장 가까운 표본 인덱스로 (내림 기준 = 그 점을 품은 표본 칸).</summary>
+        public static int SampleIndexOf(float worldCoord) => Mathf.FloorToInt(worldCoord / SampleSize);
+
+        /// <summary>월드 y 좌표가 속한 표본 칸의 인덱스.</summary>
+        public static int SampleIndexOfY(float worldY) => Mathf.FloorToInt((worldY - MinY) / SampleSize);
 
         public static int DepthOf(int y) => -1 - y;
         public static int YOfDepth(int depth) => -1 - depth;

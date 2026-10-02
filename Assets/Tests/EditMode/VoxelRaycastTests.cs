@@ -32,7 +32,10 @@ namespace ProjectMine.Tests
 
             Assert.IsTrue(hit);
             Assert.AreEqual(new Vector3Int(32, -1, 32), h.Block, "깊이 0 블록을 맞춰야 한다");
-            Assert.AreEqual(new Vector3Int(0, 1, 0), h.Normal, "윗면을 맞췄으므로 법선은 +Y");
+            Assert.AreEqual(new Vector3Int(0, 1, 0), h.BlockNormal, "윗면을 맞췄으므로 법선은 +Y");
+            Assert.AreEqual(0f, h.Point.y, 0.01f, "맞은 점은 표면(y=0) 위");
+            Assert.AreEqual(1f, h.Normal.y, 0.01f, "매끈한 법선도 +Y");
+            Assert.AreEqual(1.7f, h.Distance, 0.02f);
             Assert.AreEqual(BlockType.Dirt, h.Type);
         }
 
@@ -64,7 +67,30 @@ namespace ProjectMine.Tests
 
             Assert.IsTrue(hit);
             Assert.AreEqual(new Vector3Int(33, -3, 32), h.Block);
-            Assert.AreEqual(new Vector3Int(-1, 0, 0), h.Normal);
+            Assert.AreEqual(new Vector3Int(-1, 0, 0), h.BlockNormal);
+            Assert.AreEqual(33f, h.Point.x, 0.05f, "벽은 정수 평면(x=33)");
+            Assert.AreEqual(-1f, h.Normal.x, 0.1f, "평평한 벽의 매끈한 법선은 -X 에 가깝다");
+        }
+
+        [Test]
+        public void 지상_바닥은_조준되지_않는다()
+        {
+            // 맵 밖(x<0)의 지상 박스 높이는 "맵 밖은 고체" 규칙으로 밀도 장에서는 고체지만, 조준은 맵 부피 안만 본다 — 지상 굴착 차단이 유지된다.
+            Assert.IsFalse(VoxelRaycast.Raycast(world, new Vector3(-5f, 2f, 31f), Vector3.down, 6f, out _), "지상 바닥을 맞췄다");
+            Assert.IsFalse(VoxelRaycast.Raycast(world, new Vector3(-0.5f, 1f, 31f), Vector3.right + Vector3.down * 0.2f, 0.3f, out _));
+            // 광산 윗면 위에서 쏘면 맞는다
+            Assert.IsTrue(VoxelRaycast.Raycast(world, new Vector3(5f, 2f, 10f), Vector3.down, 6f, out var h));
+            Assert.AreEqual(0f, h.Point.y, 0.01f);
+        }
+
+        [Test]
+        public void 고체_안에서_쏘면_거리_0에_법선이_없다()
+        {
+            bool hit = VoxelRaycast.Raycast(world, new Vector3(32.5f, -3f, 32.5f), Vector3.up, 5f, out var h);
+            Assert.IsTrue(hit);
+            Assert.AreEqual(0f, h.Distance);
+            Assert.AreEqual(Vector3.zero, h.Normal);
+            Assert.AreEqual(Vector3Int.zero, h.BlockNormal);
         }
 
         [Test]

@@ -1,3 +1,4 @@
+#if PM_B1_LEGACY // B-1: 블록 지형 전제(세로 2칸 규칙·1m 청크 좌표) 테스트 — 새 지형 테스트로 교체될 때까지 컴파일에서 제외. DEVLOG B-1 항목의 제외 목록 참고
 using System.Collections;
 using System.Collections.Generic;
 using System.Text;
@@ -285,3 +286,4 @@ namespace ProjectMine.Tests
         }
     }
 }
+#endif

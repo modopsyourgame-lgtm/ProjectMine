@@ -61,43 +61,35 @@ namespace ProjectMine.Tests
         {
             var world = bootstrap.World;
 
-            // SurfaceWorld.Build 가 광산 입구 트렌치를 이미 복셀 월드에 파 놓았다.
-            // 그것도 "생성 결과와의 차이" 라 델타에 들어간다. 불러오기는 Generate() 만 하고
-            // SurfaceWorld.Build 를 다시 부르지 않으므로, 이 트렌치가 델타로 복원되지 않으면
-            // 광산 입구가 메워져 버린다. 그래서 기준선을 먼저 재고 그 위에서 센다.
-            int baseline = VoxelDelta.Encode(world, world.seed).ChangedBlocks;
-            Assert.Greater(baseline, 0, "지상 트렌치가 델타에 안 잡힌다");
+            // B-1: 광산 입구 트렌치는 지형 생성(처음 상태)의 일부라 델타에 실리지 않는다 — 안 깎은 월드의 델타는 0 이다.
+            // 그래도 "불러온 뒤 입구가 안 막힌다" 는 남겨야 한다 (불러오기는 Generate 만 하고 SurfaceWorld.Build 를 다시 안 부른다).
+            Assert.AreEqual(0, VoxelDelta.Encode(world).ChangedSamples, "안 깎은 월드의 델타가 0 이 아니다 — 트렌치가 생성에서 빠졌다");
+            float landingBefore = TerrainSurface(world, 13f, 31.5f);
+            Assert.AreEqual(-SurfaceWorld.TrenchDepth, landingBefore, 0.02f, "착지면 높이");
 
-            // 트렌치에서 실제로 뚫려 있는 칸 하나를 찾아 둔다. 좌표를 눈대중으로 박으면
-            // 경사로 모양이 바뀔 때 테스트가 엉뚱한 이유로 깨진다.
-            var trenchHole = new Vector3Int(-1, 0, 0);
-            for (int x = SurfaceWorld.TrenchStartX; x <= SurfaceWorld.TrenchEndX && trenchHole.x < 0; x++)
-            for (int y = -1; y >= -SurfaceWorld.TrenchDepth && trenchHole.x < 0; y--)
-                if (world.GetBlock(x, y, (int)SurfaceWorld.LaneZ) == BlockType.Air)
-                    trenchHole = new Vector3Int(x, y, (int)SurfaceWorld.LaneZ);
-            Assert.GreaterOrEqual(trenchHole.x, 0, "트렌치에서 뚫린 칸을 못 찾았다");
-
-            // 청크를 여러 개 가로지르며 판다
-            int dug = 0;
-            for (int x = 5; x < 50; x++)
-            for (int y = -8; y >= -9; y--)
-                if (world.SetBlock(x, y, 25, BlockType.Air)) dug++;
-            for (int y = -3; y >= -20; y--)
-                if (world.SetBlock(33, y, 33, BlockType.Air)) dug++;
+            // 청크를 여러 개 가로지르며 구로 깎는다
+            var carver = new TerrainCarver();
+            var cr = new CarveResult();
+            for (float x = 5f; x < 50f; x += 1f)
+                for (int t = 0; t < 4; t++) carver.Carve(world, new Vector3(x, -8.5f, 25.3f), 0.8f, 3f, PickaxeTier.Wood, null, null, cr);
+            for (float y = -3f; y > -20f; y -= 0.8f)
+                for (int t = 0; t < 4; t++) carver.Carve(world, new Vector3(33.4f, y, 33.4f), 0.8f, 3f, PickaxeTier.Steel, null, null, cr);
             world.FlushDirtyChunks();
 
-            int solidAfterDig = world.CountSolid();
+            double massAfterDig = world.Field.TotalMass();
+            int changedAtSave = VoxelDelta.Encode(world).ChangedSamples;
+            Assert.Greater(changedAtSave, 0);
             var save = SaveSystem.Save(world, bootstrap.PlayerController.transform,
                                        bootstrap.PlayerController, bootstrap.Inventory,
                                        bootstrap.Finances, bootstrap.Pickaxes, bootstrap.Clock, savePath);
             Assert.IsTrue(save.Ok, save.Message);
             yield return null;
 
-            // 저장한 뒤 더 판다. 불러오면 이 굴착은 없던 일이 되어야 한다.
-            for (int x = 5; x < 40; x++)
-                world.SetBlock(x, -12, 40, BlockType.Air);
+            // 저장한 뒤 더 깎는다. 불러오면 이 굴착은 없던 일이 되어야 한다.
+            for (float x = 5f; x < 40f; x += 1f)
+                for (int t = 0; t < 4; t++) carver.Carve(world, new Vector3(x, -12.5f, 40.3f), 0.8f, 3f, PickaxeTier.Iron, null, null, cr);
             world.FlushDirtyChunks();
-            Assert.AreNotEqual(solidAfterDig, world.CountSolid(), "추가 굴착이 반영되지 않았다");
+            Assert.Less(world.Field.TotalMass(), massAfterDig - 1.0, "추가 굴착이 반영되지 않았다");
 
             var load = SaveSystem.Load(world, bootstrap.PlayerController.transform,
                                        bootstrap.PlayerController, bootstrap.Inventory,
@@ -105,24 +97,26 @@ namespace ProjectMine.Tests
             yield return null;
 
             Debug.Log($"[검증] 굴착 지형 왕복\n" +
-                      $"        지상 트렌치(기준선) {baseline}칸 + 직접 판 {dug}칸 = {baseline + dug}칸\n" +
+                      $"        저장 시점 바뀐 표본 {changedAtSave:N0}개 (트렌치는 델타 밖)\n" +
                       $"        저장 {save.Bytes:N0} 바이트 ({save.Milliseconds:0.0} ms)\n" +
-                      $"        저장 후 추가 굴착 → 불러오기 → 되돌린 칸 {load.RestoredBlocks}개 ({load.Milliseconds:0.0} ms)\n" +
-                      $"        고체 블록: 저장 시점 {solidAfterDig:N0} / 불러온 뒤 {world.CountSolid():N0}");
+                      $"        저장 후 추가 굴착 → 불러오기 → 되돌린 표본 {load.RestoredSamples}개 ({load.Milliseconds:0.0} ms)\n" +
+                      $"        밀도 질량: 저장 시점 {massAfterDig:0.000}m³ / 불러온 뒤 {world.Field.TotalMass():0.000}m³");
 
             Assert.IsTrue(load.Ok, load.Message);
-            Assert.AreEqual(baseline + dug, load.RestoredBlocks, "되돌린 칸 수가 바뀐 칸 수와 다르다");
-            Assert.AreEqual(solidAfterDig, world.CountSolid(), "불러온 뒤 지형이 저장 시점과 다르다");
+            Assert.AreEqual(changedAtSave, load.RestoredSamples, "되돌린 표본 수가 바뀐 표본 수와 다르다");
+            Assert.AreEqual(massAfterDig, world.Field.TotalMass(), 1e-6, "불러온 뒤 지형이 저장 시점과 다르다");
 
             // 판 자리는 비어 있고, 저장 후에 판 자리는 다시 막혀 있어야 한다
-            Assert.AreEqual(BlockType.Air, world.GetBlock(20, -8, 25), "저장 시점에 판 자리가 메워졌다");
-            Assert.AreNotEqual(BlockType.Air, world.GetBlock(20, -12, 40), "저장 후에 판 자리가 남아 있다");
+            Assert.Less(world.Field.Sample(new Vector3(20.2f, -8.5f, 25.3f)), 0.5f, "저장 시점에 판 자리가 메워졌다");
+            Assert.GreaterOrEqual(world.Field.Sample(new Vector3(20.2f, -12.5f, 40.3f)), 0.5f, "저장 후에 판 자리가 남아 있다");
 
-            // 지상 트렌치도 살아 있어야 한다. 불러오기가 SurfaceWorld.Build 를 다시 부르지 않으므로
-            // 이게 델타로 복원되지 않으면 광산 입구가 막힌다.
-            Assert.AreEqual(BlockType.Air, world.GetBlock(trenchHole.x, trenchHole.y, trenchHole.z),
-                            $"불러온 뒤 광산 입구 트렌치 {trenchHole} 가 메워졌다");
+            // 입구 트렌치도 살아 있어야 한다 (생성의 일부).
+            Assert.AreEqual(landingBefore, TerrainSurface(world, 13f, 31.5f), 0.02f, "불러온 뒤 광산 입구 착지면이 달라졌다");
         }
+
+        /// <summary>(x,z) 위에서 아래로 밀도 장을 마칭해 표면 높이. 못 맞히면 NaN.</summary>
+        static float TerrainSurface(VoxelWorld world, float x, float z) =>
+            VoxelRaycast.Raycast(world, new Vector3(x, 5f, z), Vector3.down, 80f, out var hit) ? hit.Point.y : float.NaN;
 
         [UnityTest]
         public IEnumerator 인벤_소지금_부채_날짜_곡괭이가_그대로_돌아온다()

@@ -25,7 +25,7 @@ namespace ProjectMine.Save
         public bool Ok;
         public string Path;
         public int Bytes;
-        public int ChangedBlocks;
+        public int ChangedSamples;
         public int ChangedChunks;
         public int RawDeltaBytes;
         public double Milliseconds;
@@ -37,7 +37,7 @@ namespace ProjectMine.Save
         public LoadStatus Status;
         public string Path;
         public int Bytes;
-        public int RestoredBlocks;
+        public int RestoredSamples;
         public int FileVersion;
         public double Milliseconds;
         public string Message;
@@ -48,10 +48,10 @@ namespace ProjectMine.Save
     /// <summary>
     /// SPEC 10장 세이브. 슬롯 1개, <see cref="Application.persistentDataPath"/> 아래에 둔다.
     ///
-    /// 형식은 **JSON 한 파일 + 복셀 델타만 GZip base64** 다.
+    /// 형식은 **JSON 한 파일 + 지형 밀도 델타만 GZip base64** 다.
     /// 스칼라 상태(소지금·부채·날짜·위치·인벤)는 디버깅할 때 눈으로 봐야 하는 값이라 평문 JSON 으로 두고,
-    /// 사람이 절대 읽지 않을 복셀 델타만 압축한다. 델타를 JSON 객체 배열로 적으면 칸당 30바이트쯤
-    /// 되는데, 지금 방식은 압축 전 3바이트다.
+    /// 사람이 절대 읽지 않을 지형 델타만 압축한다. 델타를 JSON 객체 배열로 적으면 표본당 30바이트쯤
+    /// 되는데, 지금 방식은 압축 전 4바이트다.
     ///
     /// 참조를 들고 있지 않고 필요한 것을 인자로 받는다. 테스트에서 씬 없이 부를 수 있어야 한다.
     /// </summary>
@@ -147,11 +147,12 @@ namespace ProjectMine.Save
             }
 
             delta = world != null
-                ? VoxelDelta.Encode(world, file.seed)
+                ? VoxelDelta.Encode(world)
                 : new VoxelDelta.EncodeResult { Bytes = Array.Empty<byte>() };
 
-            file.voxelDelta = Convert.ToBase64String(delta.Bytes);
-            file.statChangedBlocks = delta.ChangedBlocks;
+            file.terrainDelta = Convert.ToBase64String(delta.Bytes);
+            file.terrainFingerprint = world != null ? world.PristineFingerprint.ToString("x8") : "";
+            file.statChangedSamples = delta.ChangedSamples;
             file.statChangedChunks = delta.ChangedChunks;
             file.statSavedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
 
@@ -452,14 +453,14 @@ namespace ProjectMine.Save
                     Ok = true,
                     Path = path,
                     Bytes = System.Text.Encoding.UTF8.GetByteCount(json),
-                    ChangedBlocks = delta.ChangedBlocks,
+                    ChangedSamples = delta.ChangedSamples,
                     ChangedChunks = delta.ChangedChunks,
                     RawDeltaBytes = delta.RawBytes,
                     Milliseconds = watch.Elapsed.TotalMilliseconds,
                     Message = "저장했다",
                 };
                 Debug.Log($"[세이브] 저장 완료 — {report.Bytes:N0} 바이트, " +
-                          $"바뀐 칸 {report.ChangedBlocks:N0}개 / 청크 {report.ChangedChunks}개, " +
+                          $"바뀐 표본 {report.ChangedSamples:N0}개 / 청크 {report.ChangedChunks}개, " +
                           $"{report.Milliseconds:0.0} ms\n        {path}");
                 return report;
             }
@@ -527,6 +528,15 @@ namespace ProjectMine.Save
             }
         }
 
+        static LoadReport FingerprintMismatch(LoadReport report, SaveFile file)
+        {
+            string message = "지형 생성 규칙이 이 파일을 저장할 때와 달라서 읽을 수 없다 (지형 지문 불일치)";
+            Debug.LogWarning($"[세이브] 불러오기 거부 — {message}: 파일 {file.terrainFingerprint}");
+            report.Status = LoadStatus.VersionMismatch;
+            report.Message = message;
+            return report;
+        }
+
         /// <summary>
         /// 파일을 읽어 월드와 상태에 적용한다.
         ///
@@ -547,22 +557,64 @@ namespace ProjectMine.Save
                 return report;
             }
 
+            // 월드를 건드리기 **전에** 델타를 전부 해독·검증한다. 깨진 델타를 Generate 뒤에 발견하면 월드는 이미
+            // 처음 상태로 돌아가 굴착이 날아가고 경제·플레이어만 그대로인 어정쩡한 상태가 된다.
+            VoxelDelta.Decoded decoded = null;
+            if (world != null)
+            {
+                try
+                {
+                    byte[] blob = string.IsNullOrEmpty(file.terrainDelta)
+                        ? Array.Empty<byte>()
+                        : Convert.FromBase64String(file.terrainDelta);
+                    decoded = VoxelDelta.Decode(blob);
+                }
+                catch (Exception e)
+                {
+                    watch.Stop();
+                    Debug.LogError($"[세이브] 불러오기 거부 — 지형 델타가 손상됐다: {e.Message}");
+                    return new LoadReport
+                    {
+                        Status = LoadStatus.Corrupt, Path = report.Path,
+                        Message = $"지형 델타가 손상됐다: {e.Message}",
+                    };
+                }
+
+                // 같은 시드의 지형이 이미 만들어져 있으면 지문을 월드를 건드리기 전에 대조할 수 있다.
+                string expected = file.terrainFingerprint;
+                if (!string.IsNullOrEmpty(expected) && world.PristineDensity != null && world.seed == file.seed
+                    && expected != world.PristineFingerprint.ToString("x8"))
+                {
+                    watch.Stop();
+                    return FingerprintMismatch(report, file);
+                }
+            }
+
             try
             {
                 if (world != null)
                 {
+                    bool mismatch = false;
                     world.seed = file.seed;
-                    world.Generate();   // 저장된 시드로 초기 상태를 되만든다
+                    // 저장된 시드로 처음 상태를 되만들고, 메쉬를 만들기 전에 델타를 얹는다 (처음 상태 메쉬를 한 번 만들고 버리지 않는다).
+                    world.Generate(w =>
+                    {
+                        string expected = file.terrainFingerprint;
+                        if (!string.IsNullOrEmpty(expected) && expected != w.PristineFingerprint.ToString("x8"))
+                        {
+                            mismatch = true;   // 시드가 달라 사전 대조를 못 한 경우 — 델타를 얹지 않고 처음 상태로 둔다
+                            return;
+                        }
+                        report.RestoredSamples = VoxelDelta.Apply(decoded, w);
+                    });
 
-                    byte[] blob = string.IsNullOrEmpty(file.voxelDelta)
-                        ? Array.Empty<byte>()
-                        : Convert.FromBase64String(file.voxelDelta);
-                    report.RestoredBlocks = VoxelDelta.Apply(blob, world);
-                    world.FlushDirtyChunks();
+                    if (mismatch)
+                    {
+                        watch.Stop();
+                        return FingerprintMismatch(report, file);
+                    }
 
-                    // 치트로 놓은 광맥의 블록은 델타에 실려 살아나지만 원점 표는 런타임 전용이라
-                    // 사라진다. 그대로 두면 광맥이 보이는데 추출기를 못 얹는 상태가 된다.
-                    // 표를 저장하는 대신 지형에서 되짚는다 — 세이브 형식이 안 늘어난다.
+                    // 치트로 놓은 광맥의 원점 표는 런타임 전용이라 B-1 에서는 되짚을 재질 델타가 없다 (VoxelWorld.RebuildVeinOverrides 참고).
                     world.RebuildVeinOverrides();
                 }
 
@@ -635,7 +687,7 @@ namespace ProjectMine.Save
                 watch.Stop();
                 report.Milliseconds = watch.Elapsed.TotalMilliseconds;
                 report.Message = "불러왔다";
-                Debug.Log($"[세이브] 불러오기 완료 — 되돌린 칸 {report.RestoredBlocks:N0}개, " +
+                Debug.Log($"[세이브] 불러오기 완료 — 되돌린 표본 {report.RestoredSamples:N0}개, " +
                           $"{report.Milliseconds:0.0} ms\n        {report.Path}");
                 return report;
             }

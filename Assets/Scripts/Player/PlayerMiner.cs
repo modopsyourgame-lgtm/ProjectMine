@@ -6,20 +6,20 @@ using UnityEngine.InputSystem;
 
 namespace ProjectMine.Player
 {
-    /// <summary>왜 지금 이 블록을 못 캐는가.</summary>
+    /// <summary>왜 지금 이 곳을 못 깎는가.</summary>
     public enum MiningBlocker
     {
         None = 0,
         TierTooLow,      // 곡괭이 티어가 모자람 (암반층 A/B, 2e-1부터는 옛 바닥 암반도 — 드릴 필요)
         Unbreakable,     // 어떤 곡괭이로도(드릴 포함) 불가 — 맵 최하단 바닥 암반, 광맥
-        InventoryFull,   // 드랍을 받을 자리가 없음
+        InventoryFull,   // 광석 드랍을 받을 자리가 없음
         NoPickaxe,       // 곡괭이가 없다 (상점에서 사야 한다)
     }
 
     /// <summary>
-    /// 파괴 불가 사유를 화면에 띄울 한 줄로 바꾼다.
+    /// 깎을 수 없는 사유를 화면에 띄울 한 줄로 바꾼다.
     ///
-    /// 빨간 하이라이트만으로는 "왜" 못 파는지 알 수 없어 암반층을 버그로 오해하게 된다.
+    /// 빨간 표시만으로는 "왜" 못 깎는지 알 수 없어 암반층을 버그로 오해하게 된다.
     /// 문구를 여기 한 곳에 모아 두면 HUD 와 테스트가 같은 것을 본다.
     /// </summary>
     public static class MiningBlockerText
@@ -36,11 +36,11 @@ namespace ProjectMine.Player
                     return "인벤토리가 가득 찼다";
 
                 case MiningBlocker.Unbreakable:
-                    // 광맥도 파괴 불가지만 이유가 다르다. 못 판다는 말 대신 무엇을 할 수 있는지 알려준다.
-                    return VeinDistribution.IsVein(target) ? "[Q] 추출기" : "더 깊이 팔 수 없다";
+                    // 광맥도 깎을 수 없지만 이유가 다르다. B-1 에서는 추출기 설치가 막혀 있어 "[Q] 추출기" 를 띄우면 거짓 안내가 된다.
+                    return VeinDistribution.IsVein(target) ? "광맥은 깎을 수 없다" : "더 깊이 팔 수 없다";
 
                 case MiningBlocker.TierTooLow:
-                    // 필요한 티어를 블록에서 역산한다. 암반층 A -> 철, B -> 강철.
+                    // 필요한 티어를 재질에서 역산한다. 암반층 A -> 철, B -> 강철.
                     int required = BlockDatabase.RequiredTier(target);
                     return $"{PriceTable.DisplayName((PickaxeTier)required)} 필요";
 
@@ -51,25 +51,43 @@ namespace ProjectMine.Player
     }
 
     /// <summary>
-    /// SPEC 3장 조작: "마우스 좌클릭 홀드 -> 조준한 블록 파괴.
-    /// 블록마다 경도 값 있음, 곡괭이 티어에 따라 파괴 시간 결정".
+    /// SPEC 20장 구 깎기. 좌클릭 홀드 -> 조준한 표면 점을 중심으로 구 모양으로 밀도를 깎는다.
     ///
-    /// 광석은 자기 경도가 없고 그 깊이의 모암 경도를 따른다(파는 시간이 갑자기 달라지지 않게).
-    /// 캔 광석은 바닥에 떨어지지 않고 즉시 인벤토리에 들어간다.
-    /// 인벤에 자리가 없으면 그 블록은 아예 파이지 않는다 (SPEC 5장 "인벤 꽉 차면 더 못 캠").
+    /// 곡괭이는 작은 구, 드릴은 큰 구다(<see cref="pickaxeRadius"/> / <see cref="drillRadius"/>). 구 안의 재질마다 경도·티어 규칙은
+    /// 그대로고(<see cref="TerrainCarver"/>), 깎는 속도는 "배율/경도 m³/s" 라 옛 블록 규칙(나무 곡괭이로 H 초에 1m³)과 같다.
     ///
-    /// 조준(레이캐스트)은 좌클릭 여부와 무관하게 매 프레임 돈다.
+    /// 판정 기준은 **조준한 점의 재질**이다 — 그게 깎을 수 없는 재질(티어 부족 암반·바닥·광맥·인벤이 가득 찬 광석)이면
+    /// 아무것도 안 깎고 사유를 띄운다(옛 "주 블록이 유일한 판정 기준" 규칙의 연장). 조준점이 깎을 수 있는 재질이면 구 안에
+    /// 깎을 수 없는 재질이 걸쳐 있어도 그것만 남기고 나머지를 깎는다 — 그래서 암반층은 평평한 벽으로 남는다.
     ///
-    /// 2e-1: 드릴을 들면 조준 블록과 세로 이웃 한 칸을 함께 판다(<see cref="SecondaryDrillCell"/>).
-    /// 조준 블록이 이 채굴의 유일한 판정 기준이다 — 이웃은 독립적으로 파괴 가능할 때만 "덤"으로 딸려 온다.
+    /// 광석은 깎아낸 광석 재질 부피를 종류별로 누적하다가 1m³ 가 될 때마다 아이템 1개로 인벤에 넣는다(캔 광석은 바닥에 안 떨어진다).
+    /// 인벤에 자리가 없는 광석 종류는 구 안에 있어도 깎지 않고, 돌은 계속 깎는다.
+    ///
+    /// 조준(레이마칭)은 좌클릭 여부와 무관하게 매 프레임 돈다.
     /// </summary>
     public class PlayerMiner : MonoBehaviour
     {
         public VoxelWorld world;
         public Camera cam;
 
-        [Tooltip("조준 사거리 (m). 1블록 = 1m")]
+        [Tooltip("조준 사거리 (m).")]
         public float reach = 5f;
+
+        [Header("구 깎기 (SPEC 20장 — 손맛 조절 값)")]
+        [Tooltip("곡괭이(나무·철·강철)가 깎는 구의 반지름 (m). 서서 지나려면 터널 지름이 1.74 이상이어야 해서(반지름 0.87) 한 번 파서는 엎드려야 지나간다.")]
+        public float pickaxeRadius = 0.8f;
+
+        [Tooltip("드릴이 깎는 구의 반지름 (m). 눈높이(1.56m)에서 수평으로 겨눠도 구 아래가 발 높이 근처에 닿으려면 1.41 이상이어야 한다.")]
+        public float drillRadius = 1.6f;
+
+        [Tooltip("드릴의 부피 속도 배율. 옛 드릴은 세로 두 칸을 한 번에 파서 실효 속도가 2배였다 — 두 칸 규칙을 없애며 그 2배를 속도로 이월했다.")]
+        public float drillRateBonus = 2f;
+
+        [Tooltip("깎기 틱 빈도 (Hz). 메쉬·콜라이더를 다시 만드는 빈도를 정한다. 높이면 부드럽지만 프레임 비용이 는다.")]
+        public float carveTickHz = 20f;
+
+        /// <summary>한 프레임에 몰아서 돌릴 수 있는 틱 상한 (긴 프레임 뒤 따라잡기로 연쇄 지연이 나지 않게).</summary>
+        const int MaxTicksPerFrame = 4;
 
         [SerializeField]
         [Tooltip("현재 들고 있는 곡괭이 티어. 상점에서 사면 바뀐다.")]
@@ -80,15 +98,11 @@ namespace ProjectMine.Player
         bool hasPickaxe = true;
 
         [Tooltip("디버그용: 1/2/3 키로 곡괭이 티어 전환. 기본 꺼짐. " +
-                 "실제 게임에서는 DebugCheats 가 이 역할을 대신한다 (debugCheats 플래그 아래로 통합됨). " +
-                 "이 경로는 PickaxeRack 을 거치지 않아 상점 보유 목록과 어긋나므로, " +
-                 "미너 단독 테스트가 아니면 켜지 마라.")]
+                 "실제 게임에서는 DebugCheats 가 이 역할을 대신한다. " +
+                 "이 경로는 PickaxeRack 을 거치지 않아 상점 보유 목록과 어긋나므로, 미너 단독 테스트가 아니면 켜지 마라.")]
         public bool debugTierHotkeys = false;
 
-        /// <summary>
-        /// 티어를 지정하면 그 곡괭이를 든 것으로 본다.
-        /// 맨손으로 만들려면 Unequip() 을 쓴다.
-        /// </summary>
+        /// <summary>티어를 지정하면 그 곡괭이를 든 것으로 본다. 맨손으로 만들려면 Unequip() 을 쓴다.</summary>
         public PickaxeTier pickaxe
         {
             get => pickaxeTier;
@@ -97,92 +111,90 @@ namespace ProjectMine.Player
 
         public bool HasPickaxe => hasPickaxe;
 
-        /// <summary>맨손 상태로 만든다. 아무것도 캘 수 없다.</summary>
+        /// <summary>맨손 상태로 만든다. 아무것도 깎을 수 없다.</summary>
         public void Unequip() => hasPickaxe = false;
 
+        /// <summary>지금 들고 있는 도구가 깎는 구의 반지름 (m).</summary>
+        public float CarveRadius => pickaxeTier == PickaxeTier.Drill ? drillRadius : pickaxeRadius;
+
+        /// <summary>도구의 부피 속도 배율 (티어 배율 x 드릴 보너스). 깎는 속도 = 이 값 / 경도 m³/s.</summary>
+        public float CarveSpeed => pickaxeTier.SpeedMultiplier() * (pickaxeTier == PickaxeTier.Drill ? drillRateBonus : 1f);
+
         /// <summary>
-        /// 굴착이 **시작되는** 프레임에 한 번 — 좌클릭을 쥔 채 캘 수 있는 블록을 조준해 진행도가 오르기 시작할 때.
-        /// 못 캐는 블록(맨손·등급 부족·암반·인벤 가득)을 눌러도 나지 않는다. 핫바가 이걸 듣고 설치물 선택을 푼다(SPEC 13장).
+        /// 깎기가 **시작되는** 프레임에 한 번 — 좌클릭을 쥔 채 깎을 수 있는 곳을 조준해 깎이기 시작할 때.
+        /// 못 깎는 곳(맨손·등급 부족·암반·광맥·인벤 가득)을 눌러도 나지 않는다. 핫바가 이걸 듣고 설치물 선택을 푼다(SPEC 13장).
         /// </summary>
         public event System.Action MiningStarted;
 
-        /// <summary>직전 Tick 에서 진행도가 오르고 있었는가. 시작 프레임을 가리는 기준.</summary>
+        /// <summary>직전 Tick 에서 깎이고 있었는가. 시작 프레임을 가리는 기준.</summary>
         bool wasMining;
 
         /// <summary>참이면 좌클릭을 무시한다 (레일 위 수레를 타는 동안). GameBootstrap 이 넣어준다.</summary>
         public System.Func<bool> InputLocked { get; set; }
 
-        /// <summary>캔 광석이 들어갈 인벤토리. GameBootstrap 이 넣어준다.</summary>
+        /// <summary>캔 광석이 들어갈 인벤토리. GameBootstrap 이 넣어준다. null 이면 자리 제한 없이 깎는다.</summary>
         public Inventory Inventory { get; set; }
 
-        Vector3Int targetBlock;
-        float progress;
+        // ── 조준 결과 ──
 
         public bool HasTarget { get; private set; }
-        public Vector3Int TargetBlock => targetBlock;
+
+        /// <summary>조준한 표면 위의 점 (월드 좌표). 구의 중심이다.</summary>
+        public Vector3 TargetPoint { get; private set; }
+
+        /// <summary>조준한 점의 표면 법선 (바깥 = 공기 쪽).</summary>
+        public Vector3 TargetNormalF { get; private set; }
 
         /// <summary>
-        /// 맞은 면의 바깥 방향. 설치는 **맞은 블록이 아니라 그 면 앞의 빈 칸**에 한다 —
-        /// 바닥을 보면 바닥 위 칸, 벽을 보면 벽 앞 칸. 굴착과 같은 레이캐스트를 쓴다.
+        /// 레거시 1m 칸 좌표 — 조준점 바로 안쪽 칸. 설치물 쪽 코드(B-2 대상)가 칸 단위로 조준을 읽는 호환용이다.
         /// </summary>
+        public Vector3Int TargetBlock { get; private set; }
+
+        /// <summary>레거시 칸 법선 (축 하나만 남긴 ±1). 설치는 맞은 칸이 아니라 그 면 앞의 빈 칸에 한다.</summary>
         public Vector3Int TargetNormal { get; private set; }
 
-        /// <summary>조준한 면 바로 앞의 칸. 설치물이 놓이는 자리다.</summary>
-        public Vector3Int PlacementCell => targetBlock + TargetNormal;
+        /// <summary>조준한 면 바로 앞의 칸 (레거시 설치 자리).</summary>
+        public Vector3Int PlacementCell => TargetBlock + TargetNormal;
 
-        /// <summary>카메라에서 조준 블록까지 거리(m). 설치 조준이 지면 평면 교차와 비교한다.</summary>
+        /// <summary>카메라에서 조준점까지 거리(m). 없으면 +∞. 설치 조준이 지면 평면 교차와 비교한다.</summary>
         public float TargetDistance { get; private set; }
+
+        /// <summary>조준점 안쪽 표본의 재질 — 깎을 수 있는지의 판정 기준이다.</summary>
         public BlockType TargetType { get; private set; }
 
-        /// <summary>지금 이 블록을 캘 수 있는가.</summary>
+        /// <summary>지금 조준점을 깎을 수 있는가.</summary>
         public bool TargetBreakable { get; private set; }
 
-        /// <summary>못 캐는 이유. 하이라이트 색을 이걸로 나눈다.</summary>
+        /// <summary>못 깎는 이유. 표시 색을 이걸로 나눈다.</summary>
         public MiningBlocker Blocker { get; private set; }
 
-        /// <summary>조준한 블록이 떨어뜨릴 아이템과 개수. 광석이 아니면 None/0.</summary>
+        /// <summary>조준한 재질이 광석이면 그 아이템 (정보용). 광석이 아니면 None.</summary>
         public ItemType TargetDrop { get; private set; }
-        public int TargetDropCount { get; private set; }
 
-        /// <summary>파괴 진행률 0~1.</summary>
+        /// <summary>
+        /// 깎기 진행률 0~1 — 이번 "한 자리 파기" 동안 구 안의 깎을 수 있는 질량이 얼마나 줄었는가 (조준점이 반지름의 0.35배
+        /// 이상 옮겨가거나 손을 떼면 처음부터). 표시 색이 흰색에서 노랑으로 차오르는 데 쓴다.
+        /// </summary>
         public float Progress01 { get; private set; }
 
-        /// <summary>
-        /// 드릴(2e-1)이 조준 블록과 함께 팔 세로 이웃 칸이 있는가. 그 칸이 **독립적으로** 파괴 가능할 때만 참이다 —
-        /// 조준 블록이 관문 하나를 열어도 이웃이 더 단단한(예: 맵 최하단) 블록이면 이웃은 안 판다.
-        /// </summary>
-        public bool HasSecondaryTarget { get; private set; }
-        public Vector3Int SecondaryBlock { get; private set; }
+        // ── 마지막 깎기 통계 (표시·테스트·측정용) ──
 
-        /// <summary>
-        /// 드릴이 조준 블록과 함께 팔 세로 이웃 칸을 고른다.
-        ///
-        /// 옆면(벽)을 조준했으면 플레이어 몸 쪽으로 짝을 고른다 — 눈높이(1.56m)는 2칸 통로의 위쪽 칸에
-        /// 있으므로 수평으로 정면을 보면 보통 "머리 쪽" 칸을 맞힌다. 그때 발 쪽(한 칸 아래)을 같이 파야
-        /// 실제로 서서 지나갈 통로(2m)가 생긴다. 반대로 이미 발밑 높이의 벽을 조준했다면(웅크리거나
-        /// 아래를 보고 파다가) 위쪽을 같이 파야 통로가 완성된다. 그래서 "조준 블록이 지금 서 있는 발
-        /// 높이보다 위인가"로 가른다 — 항상 위/항상 아래로 고정하면 조준 각도에 따라 바닥만 파지는
-        /// 구덩이가 생길 수 있다(SPEC 17장 "서서 지나갈 통로가 생기는 방향").
-        ///
-        /// 바닥이나 천장을 조준했으면(수직 갱도를 파는 중) 그냥 조준 방향으로 한 칸 더 판다 —
-        /// 세로 갱도를 내려가거나 올라갈 때 자연스럽다.
-        ///
-        /// 하이라이트와 실제 파괴(Break)가 이 함수 하나만 공유한다 — 보이는 것과 실제로 파이는 것이
-        /// 어긋날 수 없다(고스트 판정과 같은 원칙, SPEC 13장).
-        /// </summary>
-        public static Vector3Int SecondaryDrillCell(Vector3Int target, Vector3Int normal, int footBlockY)
-        {
-            if (normal.y == 0)
-                return target.y > footBlockY ? target + Vector3Int.down : target + Vector3Int.up;
-            return target - normal;
-        }
+        /// <summary>직전 깎기 틱의 결과. 틱이 한 번도 없었으면 비어 있다.</summary>
+        public CarveResult LastCarve { get; } = new CarveResult();
 
-        /// <summary>
-        /// 플레이어 발이 지금 있는 블록 y. cam 은 항상 플레이어 트랜스폼(발이 원점)의 자식이라
-        /// (FirstPersonController.ApplyHeight) world position 에서 local 오프셋을 빼면 발 y 가 나온다 —
-        /// 별도 참조 배선 없이 카메라 하나로 계산된다.
-        /// </summary>
-        int FootBlockY => Mathf.FloorToInt(cam.transform.position.y - cam.transform.localPosition.y);
+        /// <summary>지금까지 돈 깎기 틱 수와 깎아낸 총 부피 (m³).</summary>
+        public int CarveTickCount { get; private set; }
+        public float TotalCarvedVolume { get; private set; }
+
+        readonly TerrainCarver carver = new TerrainCarver();
+        readonly bool[] blocked = new bool[256];
+        readonly float[] volumeCap = new float[256];
+        readonly float[] oreAccum = new float[256];
+
+        float carveClock;
+        Vector3 sessionAnchor;
+        bool sessionActive;
+        float sessionMass0;
 
         void Update()
         {
@@ -208,59 +220,46 @@ namespace ProjectMine.Player
                 return;
             }
 
-            if (!HasTarget || hit.Block != targetBlock)
-            {
-                // 조준이 다른 블록으로 옮겨가면 진행도는 처음부터.
-                targetBlock = hit.Block;
-                progress = 0f;
-            }
-
             HasTarget = true;
-            TargetType = hit.Type;
-            TargetNormal = hit.Normal;
+            TargetPoint = hit.Point;
+            TargetNormalF = hit.Normal;
+            TargetBlock = hit.Block;
+            TargetNormal = hit.BlockNormal;
             TargetDistance = hit.Distance;
-            EvaluateTarget(hit.Block, hit.Type);
+            TargetType = hit.Type;
+            EvaluateTarget(hit.Type);
 
             if (!mineHeld || !TargetBreakable)
             {
-                progress = 0f;
-                Progress01 = 0f;
+                EndSession();
                 wasMining = false;
+                carveClock = 0f;
                 return;
             }
 
             if (!wasMining) { wasMining = true; MiningStarted?.Invoke(); }
 
-            int depth = WorldSettings.DepthOf(targetBlock.y);
-            float breakTime = BlockDatabase.BreakTime(hit.Type, pickaxeTier, depth);
+            // 조준점이 많이 옮겨가면 새 자리 파기 — 진행률 기준을 다시 잡는다.
+            if (sessionActive && (hit.Point - sessionAnchor).sqrMagnitude > Sqr(CarveRadius * 0.35f)) EndSession();
 
-            // 드릴 두 칸째: 더 단단한 쪽이 전체 시간을 정한다. 조준 블록 시간만 쓰면 쉬운 블록에
-            // 묻어가는 단단한 이웃(예: 관문)이 공짜로 뚫리는 셈이 된다.
-            if (HasSecondaryTarget)
+            float interval = 1f / Mathf.Max(1f, carveTickHz);
+            carveClock += deltaTime;
+            int ticks = 0;
+            while (carveClock >= interval - 1e-5f && ticks < MaxTicksPerFrame)
             {
-                int secondaryDepth = WorldSettings.DepthOf(SecondaryBlock.y);
-                BlockType secondaryType = world.GetBlock(SecondaryBlock);
-                float secondaryBreakTime = BlockDatabase.BreakTime(secondaryType, pickaxeTier, secondaryDepth);
-                breakTime = Mathf.Max(breakTime, secondaryBreakTime);
+                CarveTick(hit.Point, interval);
+                carveClock -= interval;
+                ticks++;
             }
-
-            progress += deltaTime;
-            Progress01 = Mathf.Clamp01(progress / breakTime);
-
-            if (progress >= breakTime) Break();
+            if (ticks == MaxTicksPerFrame) carveClock = 0f;   // 밀린 틱은 버린다 — 한 프레임에 몰아 깎지 않는다
         }
 
-        /// <summary>이 블록의 드랍과 캘 수 있는지 여부를 판정한다.</summary>
-        void EvaluateTarget(Vector3Int block, BlockType type)
+        static float Sqr(float v) => v * v;
+
+        /// <summary>조준점 재질로 깎을 수 있는지와 못 깎는 이유를 정한다.</summary>
+        void EvaluateTarget(BlockType type)
         {
             TargetDrop = ItemDatabase.DropOf(type);
-            // SPEC 3장: 광석 한 블록당 아이템 1개. 개수가 고정이라 파기 전에 필요한 자리를 정확히 안다.
-            TargetDropCount = TargetDrop == ItemType.None ? 0 : OreDistribution.DropPerOreBlock;
-
-            HasSecondaryTarget = false;
-            SecondaryBlock = default;
-            ItemType secondaryDrop = ItemType.None;
-            int secondaryDropCount = 0;
 
             if (!hasPickaxe)
             {
@@ -278,69 +277,93 @@ namespace ProjectMine.Player
                 return;
             }
 
-            // 드릴(2e-1): 조준 블록과 함께 세로 이웃 한 칸을 판다 — 그 칸이 독립적으로 파괴 가능할 때만.
-            // 조준 블록 하나가 이미 관문을 열었다고 옆 칸(예: 맵 최하단)까지 억지로 파이면 안 된다.
-            if (pickaxeTier == PickaxeTier.Drill)
+            // 조준점이 광석이고 그 종류를 더 받을 자리가 없으면 깎지 않는다 (옛 규칙: 가득 차면 광석은 안 캐진다, 돌은 계속).
+            if (Inventory != null && TargetDrop != ItemType.None && !Inventory.CanAccept(TargetDrop, 1))
             {
-                Vector3Int secondary = SecondaryDrillCell(block, TargetNormal, FootBlockY);
-                BlockType secondaryType = world.GetBlock(secondary);
-                if (BlockDatabase.CanBreak(secondaryType, pickaxeTier))
-                {
-                    HasSecondaryTarget = true;
-                    SecondaryBlock = secondary;
-                    secondaryDrop = ItemDatabase.DropOf(secondaryType);
-                    secondaryDropCount = secondaryDrop == ItemType.None ? 0 : OreDistribution.DropPerOreBlock;
-                }
-            }
-
-            // 드랍이 있는 블록은 그 개수만큼 자리가 있어야 캘 수 있다. 두 칸이 다 광석이면 **둘 다** 한꺼번에
-            // 들어갈 자리가 있어야 한다 — 각각 따로 물으면 빈 칸 하나를 두 종류가 같이 세는 거짓 양성이 난다
-            // (Inventory.CanAcceptAll 의 존재 이유와 같다). 캐고 나서 넘쳐 사라지는 일이 없게 파기 전에 판정한다.
-            if (Inventory != null && (TargetDrop != ItemType.None || secondaryDrop != ItemType.None))
-            {
-                bool fits = secondaryDrop != ItemType.None
-                    ? Inventory.CanAcceptAll(new[]
-                        {
-                            new Inventory.Slot { Type = TargetDrop, Count = TargetDropCount },
-                            new Inventory.Slot { Type = secondaryDrop, Count = secondaryDropCount },
-                        })
-                    : Inventory.CanAccept(TargetDrop, TargetDropCount);
-
-                if (!fits)
-                {
-                    TargetBreakable = false;
-                    Blocker = MiningBlocker.InventoryFull;
-                    HasSecondaryTarget = false;   // 안 파이니 하이라이트도 두 번째 칸을 보이면 안 된다
-                    return;
-                }
+                TargetBreakable = false;
+                Blocker = MiningBlocker.InventoryFull;
+                return;
             }
 
             TargetBreakable = true;
             Blocker = MiningBlocker.None;
         }
 
-        void Break()
+        void CarveTick(Vector3 center, float dt)
         {
-            // 바닥에 떨어지는 아이템 오브젝트는 만들지 않는다. 파는 즉시 인벤으로 들어간다.
-            if (TargetDrop != ItemType.None && Inventory != null)
-                Inventory.Add(TargetDrop, TargetDropCount);
+            PrepareOreLimits();
 
-            world.SetBlock(targetBlock, BlockType.Air);
+            float work = CarveSpeed * dt;
+            carver.Carve(world, center, CarveRadius, work, pickaxeTier, blocked, volumeCap, LastCarve);
+            CarveTickCount++;
+            TotalCarvedVolume += LastCarve.RemovedVolume;
 
-            if (HasSecondaryTarget)
+            // 광석: 깎은 부피를 누적해 1m³ 마다 아이템 1개 (광석 1개 = 광석 재질 1m³, TerrainGenerator.OreVolumePerItem).
+            if (LastCarve.RemovedVolume > 0f)
+                CollectOre();
+
+            // 진행률: 이번 자리 파기를 시작할 때의 질량 대비 지금까지 줄어든 비율.
+            if (!sessionActive)
             {
-                // 프레임 사이 상태가 바뀌었을 수 있으니(예: 다른 경로로 이미 파임) 파괴 직전에 다시 확인한다.
-                BlockType secondaryType = world.GetBlock(SecondaryBlock);
-                if (BlockDatabase.CanBreak(secondaryType, pickaxeTier))
-                {
-                    ItemType secondaryDrop = ItemDatabase.DropOf(secondaryType);
-                    if (secondaryDrop != ItemType.None && Inventory != null)
-                        Inventory.Add(secondaryDrop, OreDistribution.DropPerOreBlock);
-                    world.SetBlock(SecondaryBlock, BlockType.Air);
-                }
+                sessionActive = true;
+                sessionAnchor = center;
+                sessionMass0 = Mathf.Max(LastCarve.MassBefore, 1e-6f);
             }
+            Progress01 = Mathf.Clamp01(1f - LastCarve.MassAfter / sessionMass0);
+        }
 
-            ClearTarget();
+        /// <summary>
+        /// 인벤에 자리가 없는 광석은 깎기에서 뺀다. 자리가 있는 광석도 이번 틱에 받을 수 있는 부피로 상한을 건다 —
+        /// 드릴이 흙을 파는 속도(틱당 1m³ 이상)에서는 한 틱에 아이템이 여러 개 나올 수 있어서, 자리가 하나 남았을 때 넘쳐 사라지는 일이 없게 한다.
+        /// </summary>
+        void PrepareOreLimits()
+        {
+            for (int m = 0; m < 256; m++) { blocked[m] = false; volumeCap[m] = float.PositiveInfinity; }
+            if (Inventory == null) return;
+
+            foreach (var band in OreDistribution.Bands)
+            {
+                ItemType item = ItemDatabase.DropOf(band.Ore);
+                int room = Inventory.RoomFor(item);
+                int mat = (int)band.Ore;
+                if (room <= 0)
+                {
+                    blocked[mat] = true;
+                    continue;
+                }
+
+                // 아이템 floor(누적 + 깎은 부피/단위) 개가 room 을 넘지 않을 최대 부피.
+                float cap = (room + 1f - oreAccum[mat]) * TerrainGenerator.OreVolumePerItem - 1e-4f;
+                volumeCap[mat] = Mathf.Max(0f, cap);
+            }
+        }
+
+        void CollectOre()
+        {
+            foreach (var band in OreDistribution.Bands)
+            {
+                int mat = (int)band.Ore;
+                float volume = LastCarve.VolumeByMaterial[mat];
+                if (volume <= 0f) continue;
+
+                oreAccum[mat] += volume / TerrainGenerator.OreVolumePerItem;
+                int whole = Mathf.FloorToInt(oreAccum[mat]);
+                if (whole <= 0) continue;
+
+                // Inventory 가 null 이면(미너 단독 테스트) 받아 줄 곳이 없으므로 누적만 한다.
+                if (Inventory == null) continue;
+                int added = Inventory.Add(ItemDatabase.DropOf(band.Ore), whole);
+                oreAccum[mat] -= added;   // 넘친 몫은 남겨 둔다 — 자리가 나면 이어서 받는다
+            }
+        }
+
+        /// <summary>이 광석 종류의 아이템이 되지 못한 부피 잔여 (0~1 아이템). 측정·테스트용.</summary>
+        public float OreRemainder(BlockType ore) => oreAccum[(int)ore];
+
+        void EndSession()
+        {
+            sessionActive = false;
+            Progress01 = 0f;
         }
 
         void ClearTarget()
@@ -348,15 +371,16 @@ namespace ProjectMine.Player
             wasMining = false;
             HasTarget = false;
             TargetDistance = float.PositiveInfinity;
-            progress = 0f;
-            Progress01 = 0f;
+            TargetPoint = default;
+            TargetNormalF = default;
+            TargetBlock = default;
+            TargetNormal = default;
             TargetType = BlockType.Air;
             TargetBreakable = false;
             Blocker = MiningBlocker.None;
             TargetDrop = ItemType.None;
-            TargetDropCount = 0;
-            HasSecondaryTarget = false;
-            SecondaryBlock = default;
+            carveClock = 0f;
+            EndSession();
         }
 
         void HandleTierHotkeys()
@@ -371,8 +395,7 @@ namespace ProjectMine.Player
         void SetPickaxe(PickaxeTier tier)
         {
             pickaxe = tier;
-            progress = 0f;
-            Progress01 = 0f;
+            EndSession();
             Debug.Log($"[PlayerMiner] 곡괭이 = {tier} ({tier.SpeedMultiplier():0.#}x)");
         }
     }

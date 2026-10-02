@@ -21,7 +21,7 @@ namespace ProjectMine.Tests
         GameBootstrap bootstrap;
         VoxelWorld world;
         PlayerMiner miner;
-        BlockHighlight highlight;
+        CarveIndicator highlight;
         Inventory inventory;
         Transform camT;
 
@@ -98,7 +98,7 @@ namespace ProjectMine.Tests
 
                 miner.Tick(false, 0f);
                 yield return null;
-                int expectedDrop = miner.TargetDropCount;
+                int expectedDrop = OreDistribution.DropPerOreBlock;
                 Assert.AreEqual(item, miner.TargetDrop, $"{ore} 의 드랍 종류가 다르다");
 
                 int before = inventory.TotalCount(item);
@@ -253,7 +253,7 @@ namespace ProjectMine.Tests
 
                 int before = inventory.TotalCount();
                 Assert.AreEqual(ItemType.None, miner.TargetDrop, $"{stone} 이 드랍을 갖고 있다");
-                Assert.AreEqual(0, miner.TargetDropCount);
+                // (B-1: 돌 재질은 드랍이 없다 — TargetDrop == None 으로 이미 확인했다)
 
                 bool broken = false;
                 yield return MineUntilBroken(block, 300, b => broken = b);
@@ -323,7 +323,7 @@ namespace ProjectMine.Tests
 
             miner.Tick(false, 0f);
             yield return null;
-            int drop = miner.TargetDropCount;
+            int drop = OreDistribution.DropPerOreBlock;
 
             // 드랍보다 한 자리 모자라게 채운다
             inventory.Add(ItemType.CopperOre, inventory.Capacity - (drop - 1));

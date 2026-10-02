@@ -26,6 +26,9 @@
 .PARAMETER Shots
     테스트 대신 Assets/Scripts/Editor/MineValidation.cs 의 검증 스크린샷을 찍는다(-nographics 를 뺀다 — 그래픽이 필요하다).
 
+.PARAMETER ShotMethod
+    -Shots 가 부를 MineValidation 의 정적 메서드 이름. 기본 RunValidation(옛 캡처 체인), B-1 밀도 지형 장면은 RunTerrainValidation.
+
 .PARAMETER ShotDir
     스크린샷 출력 폴더. 기본은 -LogDir 아래 shots\.
 
@@ -55,6 +58,7 @@ param(
     [string]$Platform = "PlayMode",
     [switch]$Clean,
     [switch]$Shots,
+    [string]$ShotMethod = "RunValidation",
     [string]$ShotDir = "",
     [switch]$BaselineScripts,
     [string]$Filter = "",
@@ -171,7 +175,7 @@ if ($Shots) {
     $p = Start-Process -FilePath $unity -ArgumentList @(
         "-batchmode",
         "-projectPath", $mirror,
-        "-executeMethod", "ProjectMine.EditorTools.MineValidation.RunValidation",
+        "-executeMethod", "ProjectMine.EditorTools.MineValidation.$ShotMethod",
         "-outputDir", $ShotDir,
         "-logFile", $log
     ) -PassThru -NoNewWindow

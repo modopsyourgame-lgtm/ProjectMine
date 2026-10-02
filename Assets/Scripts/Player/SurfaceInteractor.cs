@@ -498,7 +498,32 @@ namespace ProjectMine.Player
             public Voxel.BlockType VeinType;
         }
 
+        /// <summary>
+        /// B-1 설치 차단 사유. 설치물(컨베이어·레일·추출기·저장고·판매기·용광로 …)의 "고체 블록 위에만" / 지지 / 칸 판정은
+        /// 1m 블록 지형 전제인데 지형이 밀도(0.5m 표본, 둥근 표면)로 바뀌었다 — 광산 안에서는 B-2 에서 새 지형에 맞출 때까지 놓지 못한다.
+        /// 지상 평지(x &lt; 0)는 프리미티브 바닥이라 영향이 없어 그대로 놓을 수 있다.
+        /// </summary>
+        public const string MineBlockedReason = "광산 안 설치는 B-2 에서 — 지상 평지에만 놓을 수 있다";
+
+        /// <summary>이 칸이 B-1 에서 설치가 막힌 광산 발자국(x 0~63, z 0~63, y -64~0)인가.</summary>
+        public static bool IsMineFootprintBlocked(Vector3Int cell) => ConveyorSettings.InBounds(cell);
+
+        /// <summary>
+        /// 지금 Q 를 누르면 일어날 일. 고스트·안내 문구·실제 설치가 **모두 이걸 본다** — B-1 은 광산 발자국 칸이면 막는다
+        /// (<see cref="MineBlockedReason"/>). 실제 계획 계산은 <see cref="TryGetPlanCore"/>.
+        /// </summary>
         public bool TryGetPlan(out PlacePlan plan)
+        {
+            if (!TryGetPlanCore(out plan)) return false;
+            if (plan.HasCell && plan.Allowed && IsMineFootprintBlocked(plan.Cell))
+            {
+                plan.Allowed = false;
+                plan.Reason = MineBlockedReason;
+            }
+            return true;
+        }
+
+        bool TryGetPlanCore(out PlacePlan plan)
         {
             plan = default;
             if (yard == null || hotbar == null) return false;
@@ -1220,6 +1245,7 @@ namespace ProjectMine.Player
             var net = yard.Conveyors;
             if (net.Has(cell)) return;
             if (hotbar != null && hotbar.Current.Count <= 0) return;
+            if (IsMineFootprintBlocked(cell)) return;   // B-1: 보간으로 채우는 칸도 광산 안은 막는다
             if (!net.CanPlace(cell, out _)) return;
 
             var kind = (ConveyorKind)plan.Pick.Variant;
@@ -1263,6 +1289,7 @@ namespace ProjectMine.Player
         {
             if (yard.Rails.Has(cell)) return;
             if (hotbar != null && hotbar.Current.Count <= 0) return;
+            if (IsMineFootprintBlocked(cell)) return;   // B-1: 보간으로 채우는 칸도 광산 안은 막는다
             if (!yard.CanPlaceRail(cell, kind, facing, out _)) return;
             int heldSlot = hotbar != null ? hotbar.SelectedIndex : -1;
             if (yard.PlaceRail(cell, kind, facing, heldSlot)) placedRails++;
