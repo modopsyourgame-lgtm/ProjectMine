@@ -1098,6 +1098,74 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
+        public IEnumerator 못_깎는_클릭은_굴착_시작이_아니라서_설치물_선택이_안_풀리고_깎을_수_있는_곳에서만_풀린다()
+        {
+            // B-1: MiningStarted 는 "깎이기 시작할 때" 만 난다 — 맨손·티어 부족·광맥·인벤 가득 광석을 눌러도 안 난다. 핫바가 이걸 듣고 설치물 선택을 푼다.
+            var miner = bootstrap.Miner;
+            var stage = new MiningRig.Stage(bootstrap, BlockType.WeakStone, -7f);
+            Hold(1, ItemType.ConveyorStraight, 5);   // 2번 칸을 고른다 (설치물)
+            int started = 0;
+            miner.MiningStarted += () => started++;
+            var sb = new StringBuilder("[검증] 못 깎는 클릭 = 굴착 시작 아님 (2번 칸 직진 벨트를 고른 채 좌클릭)" + System.Environment.NewLine);
+
+            void Click(string label, int ticks = 4)
+            {
+                stage.Aim(stage.EyeAt(3f));
+                for (int i = 0; i < ticks; i++) miner.Tick(true, 0.05f);
+                sb.AppendLine($"        {label}: 사유 {miner.Blocker}, 깎임 가능 {miner.TargetBreakable}, MiningStarted {started}회, 고른 칸 {(Bar.SelectedIndex == Hotbar.None ? "없음" : (Bar.SelectedIndex + 1).ToString())}번, 진행률 {miner.Progress01:0.00}");
+            }
+
+            // 맨손 + 돌
+            miner.Unequip();
+            Click("맨손 + 약한 돌");
+            int bare = started, bareSel = Bar.SelectedIndex;
+
+            // 나무 곡괭이 + 암반 A (티어 부족)
+            miner.pickaxe = PickaxeTier.Wood;
+            MiningRig.FillMaterial(World, stage.TunnelMin(), stage.TunnelMax, BlockType.BedrockA);
+            Click("나무 + 암반 A");
+            int tier = started, tierSel = Bar.SelectedIndex;
+
+            // 드릴 + 광맥
+            miner.pickaxe = PickaxeTier.Drill;
+            MiningRig.FillMaterial(World, stage.TunnelMin(), stage.TunnelMax, BlockType.CopperVein);
+            Click("드릴 + 구리 광맥");
+            int vein = started, veinSel = Bar.SelectedIndex;
+
+            // 나무 곡괭이 + 인벤 가득 광석
+            miner.pickaxe = PickaxeTier.Wood;
+            MiningRig.FillMaterial(World, stage.TunnelMin(), stage.TunnelMax, BlockType.CopperOre);
+            Inv.Add(ItemType.CopperOre, Inv.Capacity);
+            Assert.AreEqual(0, Inv.RoomFor(ItemType.CopperOre), "무대: 구리 자리가 없어야 한다");
+            Click("나무 + 구리 광석, 인벤 가득");
+            int full = started, fullSel = Bar.SelectedIndex;
+            Inv.Remove(ItemType.CopperOre, Inv.Capacity);   // 설치물 칸(2번)은 그대로 둔다
+
+            // 깎을 수 있는 곳 — 강철 + 약한 돌
+            miner.pickaxe = PickaxeTier.Steel;
+            MiningRig.FillMaterial(World, stage.TunnelMin(), stage.TunnelMax, BlockType.WeakStone);
+            Click("강철 + 약한 돌");
+            float progress1 = miner.Progress01;
+            miner.Tick(true, 0.05f);
+            float progress2 = miner.Progress01;
+            Debug.Log(sb.ToString() + $"        진행률 {progress1:0.00} → {progress2:0.00}");
+
+            Assert.AreEqual(0, bare, "맨손 클릭에 MiningStarted 가 났다");
+            Assert.AreEqual(1, bareSel, "맨손 클릭에 설치물 선택이 풀렸다");
+            Assert.AreEqual(0, tier, "티어 부족 클릭에 MiningStarted 가 났다");
+            Assert.AreEqual(1, tierSel);
+            Assert.AreEqual(0, vein, "광맥 클릭에 MiningStarted 가 났다");
+            Assert.AreEqual(1, veinSel);
+            Assert.AreEqual(0, full, "인벤 가득 광석 클릭에 MiningStarted 가 났다");
+            Assert.AreEqual(1, fullSel);
+            Assert.AreEqual(1, started, "깎을 수 있는 곳을 누르면 시작이 한 번 나야 한다");
+            Assert.AreEqual(Hotbar.None, Bar.SelectedIndex, "깎이기 시작했는데 설치물 선택이 안 풀렸다");
+            Assert.Greater(progress1, 0f);
+            Assert.Greater(progress2, progress1, "깎는 동안 진행률이 늘어야 한다");
+            yield return null;
+        }
+
+        [UnityTest]
         public IEnumerator 곡괭이_칸을_다시_눌러도_장착은_풀리지_않는다()
         {
             bootstrap.Pickaxes.Restore(new[] { PickaxeTier.Iron }, PickaxeTier.Iron);   // 1번 칸에 철
