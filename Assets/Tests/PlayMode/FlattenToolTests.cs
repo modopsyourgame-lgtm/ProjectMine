@@ -1053,6 +1053,31 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
+        public IEnumerator 벽을_눈높이로_겨누면_벽_앞_칸이_대상이고_바닥이_비었으면_한_칸_두께_선반이_된다_사실_그대로_고정한다()
+        {
+            // 설계가 정한 동작(기본: 벽 앞 칸 · 조준 높이)의 귀결을 고정한다 — 사용자 손맛 질문 후보다. 눈높이 벽을 보면 칸은 바닥에서 한 칸 위라 아래가 허공이고,
+            // 평탄화는 그 칸의 바닥(= 아래 한 칸)을 채워 벽에 붙은 1m 선반을 만든다.
+            BuildRoom();
+            HoldTool();
+            StandAt(new Vector3Int(24, Floor, 15));          // 방 동쪽 끝(x=27)의 벽까지 3.5m
+            Miner.Tick(false, 0f);
+            var aimed = Aimed();
+            Assert.AreEqual(new Vector3Int(27, Floor + 1, 15), aimed, "눈높이(바닥+1.58m)로 동쪽 벽을 보면 벽 앞 칸의 높이는 바닥 한 칸 위다");
+
+            Interactor.TryGetPlan(out var plan);
+            Assert.IsTrue(plan.Allowed, plan.Reason);
+            Assert.AreEqual(PlacementGround.Verdict.NoFloor, PlacementGround.Evaluate(Field, aimed), "무대: 아래가 허공");
+            Interactor.UpdateGhost();
+            Assert.AreEqual(1.0f, Yard.Ghost.FlattenFillDepth, 1e-4f, "선반 두께: 아래 한 칸(표본 두 층)");
+
+            Assert.AreEqual(1, Press());
+            Assert.AreEqual(PlacementGround.Verdict.Ok, PlacementGround.Evaluate(Field, aimed));
+            Assert.IsFalse(AllAir(aimed + Vector3Int.down), "선반이 안 생겼다");
+            Debug.Log($"[검증] 벽 눈높이 조준: 대상 {CellText(aimed)} (벽 앞 칸, 바닥 위 1칸) → 고스트 채움 {Yard.Ghost.FlattenFillDepth}m → 평탄화하면 벽에 붙은 1m 선반 (손맛 질문 후보)");
+            yield return null;
+        }
+
+        [UnityTest]
         public IEnumerator 광맥_윗면을_겨누면_평탄화_대상은_겨눈_1m_칸_그대로다_추출기_칸으로_붙지_않는다()
         {
             // SPEC 에 없는 동작(추출기 칸으로 스냅)은 안 만들었다 — 그 사실을 고정한다. 추출기를 든 같은 조준은 추출기 칸이 된다.
