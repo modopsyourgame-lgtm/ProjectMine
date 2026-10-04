@@ -68,7 +68,7 @@ namespace ProjectMine.Tests
         // --- 무대 ---
 
         Vector3Int Cell(int x, int depth, int z) => new Vector3Int(x, WorldSettings.YOfDepth(depth), z);
-        void Carve2(Vector3Int c) { World.SetBlock(c.x, c.y, c.z, BlockType.Air); World.SetBlock(c.x, c.y + 1, c.z, BlockType.Air); }
+        void Carve2(Vector3Int c) => CellStage.ClearColumn(World, c);
 
         List<Vector3Int> Line(Vector3Int from, Facing dir, int n)
         {
@@ -387,7 +387,7 @@ namespace ProjectMine.Tests
             bootstrap.Cart.Inventory.Add(ItemType.IronOre, 50);
             Inv.Clear();                                     // 회수 자리 있음 — keep 이 없으면 실제로 걷힌다
             var under = line[1] + Vector3Int.down;
-            World.SetBlock(under.x, under.y, under.z, BlockType.Air); World.FlushDirtyChunks();
+            CellStage.ClearCell(World, under); World.FlushDirtyChunks();   // 굴착 보호를 우회하는 직접 편집 — 보호가 있으면 이 바닥은 곡괭이로 못 판다
             int swept = Yard.SweepRailSupports();
             bool railKept = Rails.Has(line[1]);
             bool onRail = Yard.CartRailCell(out var cell) && cell == line[1];
@@ -409,7 +409,6 @@ namespace ProjectMine.Tests
         public IEnumerator 입구_경사로_표면_칸에는_위_공기_칸을_조준해도_표면_키로_설치되고_세이브를_왕복한다()
         {
             int z = (int)SurfaceWorld.LaneZ;
-            LegacyStaging.CarveEntranceRampCells(bootstrap.World);   // B-1: 새 지형 트렌치의 칸 판정을 옛 블록 세계처럼 (LegacyStaging 주석)
             for (int x = 2; x < 5; x++) Assert.IsTrue(Rails.Place(RailNetwork.SurfaceRampCell(x, z), RailKind.Flat, Facing.East));
             var key = RailNetwork.SurfaceRampCell(3, z);
             var air = new Vector3Int(3, 0, z);               // 표면 위 공기 칸 — 조준 레이가 주는 칸은 표면 키지만, 어느 쪽으로 물어도 같아야 한다

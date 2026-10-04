@@ -143,7 +143,11 @@ namespace ProjectMine.Tests
         {
             public string Name;
             public Vector3Int Site;
-            /// <summary>모델이 새 지지 판정(PlacementGround)을 이미 쓰는가. 레일·경사 레일·수레·추출기는 아직 옛 판정이라 거부를 단언하지 않는다.</summary>
+            /// <summary>
+            /// 모델이 새 지지 판정(PlacementGround)을 쓰고 거부 사유가 그 문구 그대로 나오는가 — 켜져 있으면 울퉁불퉁/비어 있음 거부 사유를 정확한 문구로 단언한다.
+            /// 평 레일·경사 레일·수레는 켜져 있다(rails 슬라이스) — 경사 레일·수레는 평탄화 사이클을 안 돌아(SkipFlatten) 이 단언까지 안 가지만, 경사 레일의 사유는 RailTests 가 칸별로 본다.
+            /// 추출기는 아직 옛 판정이라 거부를 단언하지 않는다.
+            /// </summary>
             public bool JudgesFloor = true;
             /// <summary>x 방향 방 크기(칸 수) — 레버·하역장은 옆 레일 칸까지 평평해야 한다.</summary>
             public int Width = 1;
@@ -196,21 +200,21 @@ namespace ProjectMine.Tests
 
             list.Add(new Variant
             {
-                Name = "평 레일", Site = NextSite(), JudgesFloor = false,
+                Name = "평 레일", Site = NextSite(),
                 Probe = v => Yard.CanPlaceRail(v.Site, RailKind.Flat, Facing.East, out var why) ? null : why,
                 Install = v => { Inv.Add(ItemType.Rail, 1); return Yard.PlaceRail(v.Site, RailKind.Flat, Facing.East); },
             });
 
             list.Add(new Variant
             {
-                Name = "경사 레일", Site = NextSite(), JudgesFloor = false, Stair = true, SkipFlatten = true, NotOnTop = true,
+                Name = "경사 레일", Site = NextSite(), Stair = true, SkipFlatten = true, NotOnTop = true,
                 Probe = v => Yard.CanPlaceRail(v.Site, RailKind.Ramp, Facing.East, out var why) ? null : why,
                 Install = v => { Inv.Add(ItemDatabase.ItemOf(RailKind.Ramp), 1); return Yard.PlaceRail(v.Site, RailKind.Ramp, Facing.East); },
             });
 
             list.Add(new Variant
             {
-                Name = "수레", Site = NextSite(), JudgesFloor = false, SkipFlatten = true,
+                Name = "수레", Site = NextSite(), SkipFlatten = true,
                 Prepare = (v, r) => Assert.IsTrue(Rails.Place(v.Site, RailKind.Flat, Facing.East), $"무대: 수레가 얹힐 레일 {v.Site}"),
                 Probe = v => Yard.CanInstallCart(v.Site, out var why) ? null : why,
                 Install = v => { Inv.Add(ItemType.Minecart, 1); return Yard.InstallCart(v.Site); },
@@ -681,6 +685,7 @@ namespace ProjectMine.Tests
 
             int slot = 0;
             var spot = Spot(slot++); CheckAimedPlan("직진 컨베이어", ItemType.ConveyorStraight, spot, false, null, () => Net.Count);
+            spot = Spot(slot++); CheckAimedPlan("평 레일", ItemType.Rail, spot, false, null, () => Rails.Count);
             spot = Spot(slot++); CheckAimedPlan("저장고", ItemType.StorageBox, spot, false, null, () => Yard.BoxCount);
             spot = Spot(slot++); CheckAimedPlan("용광로", ItemType.Furnace, spot, false, null, () => Yard.FurnaceCount);
             spot = Spot(slot++); CheckAimedPlan("주조기", ItemType.Caster, spot, false, null, () => Yard.CasterCount);

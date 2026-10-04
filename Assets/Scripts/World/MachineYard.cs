@@ -316,8 +316,12 @@ namespace ProjectMine.World
         /// 구가 걸치는 칸 상자가 ≤5x5x5 라 무시할 만하다).
         ///
         /// 입구 경사로 표면 추종 레일(<see cref="RailKind.SurfaceRamp"/>)은 박스(프리미티브)가 받치므로 지형을 지킬 이유가 없어 제외한다.
+        /// 경사 레일은 자기 칸·그 아래 지지 칸에 더해 **출구 칸(c + 오르는 방향 + 위 한 칸)과 그 아래 지지 칸(디딤)** 도 지킨다 — 출구에 레일이 아직 없어도 마찬가지다
+        /// (<see cref="RailNetwork.IsRampExit"/>). 경사 레일 바로 위 머리 칸(c + 위)은 공기라 지킬 표본이 없다.
         /// </summary>
-        public bool IsCellProtected(Vector3Int cell) => HasInstallAt(cell) || HasInstallAt(cell + Vector3Int.up);
+        public bool IsCellProtected(Vector3Int cell) =>
+            HasInstallAt(cell) || HasInstallAt(cell + Vector3Int.up) ||
+            (Rails != null && (Rails.IsRampExit(cell) || Rails.IsRampExit(cell + Vector3Int.up)));
 
         /// <summary>이 칸에 설치물(어느 종류든)이 서 있는가. 컨베이어는 <see cref="OccupantOf"/> 가 안 보므로 따로 묻는다.</summary>
         bool HasInstallAt(Vector3Int cell)
@@ -327,8 +331,8 @@ namespace ProjectMine.World
             if (leverAt.ContainsKey(cell) || dockAt.ContainsKey(cell)) return true;
             if (vendorAt.ContainsKey(cell) || unloaderAt.ContainsKey(cell)) return true;
             if (furnaceAt.ContainsKey(cell) || casterAt.ContainsKey(cell) || combinerAt.ContainsKey(cell)) return true;
-            // 레일은 표면 추종(입구 경사로 박스가 받침)만 빼고 지킨다. 경사 레일은 자기 칸 + 출구 칸(c+d+up)과 각각의 아래 지지 칸까지 지켜야 한다 —
-            // 출구 칸 확장은 rails 슬라이스가 여기에 붙인다(예: Rails.IsRampExit(cell) 같은 호출). 지금은 레일 칸 자신과 그 아래 지지 칸만 지킨다.
+            // 레일은 표면 추종(입구 경사로 박스가 받침)만 빼고 지킨다. 경사 레일은 자기 칸 + 출구 칸(c+d+up)과 각각의 아래 지지 칸(= 디딤 c+d)까지 지켜야 한다 —
+            // 출구 칸 쪽은 <see cref="RailNetwork.IsRampExit"/> 가 <see cref="IsCellProtected"/> 에서 따로 묻는다(출구에 레일이 없는 사슬 끝 경사도 출구 바닥을 소유한다).
             if (Rails != null && Rails.TryGet(cell, out var piece) && piece.Kind != RailKind.SurfaceRamp) return true;
             return false;
         }
@@ -1562,6 +1566,7 @@ namespace ProjectMine.World
         public const string RailEndOnlyReason = "레일 끝 옆에만 놓을 수 있다";
         public const string RailSideOnlyReason = "레일 옆에만 놓을 수 있다";
         public const string RailEndTakenReason = "하역장이 붙은 끝이다";
+        public const string StationOnRampReason = "입구 경사로 위에는 놓을 수 없다";
         public const string CartOnRailReason = "수레가 위에 있다";
         public const string CartTravelingReason = "수레가 달리는 중이다";
 
@@ -1708,6 +1713,9 @@ namespace ProjectMine.World
         {
             railCell = default; toRail = facing;
             string notFound = endOnly ? RailEndOnlyReason : RailSideOnlyReason;
+            // 입구 경사로 위(박스 위 공기 칸)에는 못 놓는다 — 표면 추종 레일만 박스가 받친다. 지형 판정에 맡기면 "평탄화 도구로 다듬을 수 있다" 는 거짓 안내가 나온다(평탄화는 경사로 컬럼을 거부한다).
+            // 경사로 가장자리 지상(x=1)·착지(x≥11)는 보통 칸이라 레일 옆에 놓인다 — 레일 이웃 찾기가 경사로 컬럼을 표면 칸 키로 바꿔 읽는다(아래).
+            if (RailNetwork.IsSurfaceRampZone(cell)) { reason = StationOnRampReason; return false; }
             if (!CheckFloorChain(cell, out reason)) return false;   // 리그(Conveyors == null)면 지형 두 줄만 건너뛴다
             if (Rails == null) { reason = notFound; return false; }
 

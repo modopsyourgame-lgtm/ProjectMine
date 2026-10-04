@@ -62,9 +62,7 @@ namespace ProjectMine.Tests
         // ── 무대 ────────────────────────────────────────────────────────────
 
         Vector3Int Cell(int x, int depth, int z) => new Vector3Int(x, WorldSettings.YOfDepth(depth), z);
-        void Carve(Vector3Int c) => World.SetBlock(c.x, c.y, c.z, BlockType.Air);
-        void Carve2(Vector3Int c) { Carve(c); Carve(c + Vector3Int.up); }
-        void Solid(Vector3Int c) => World.SetBlock(c.x, c.y, c.z, BlockType.WeakStone);
+        void Carve2(Vector3Int c) => CellStage.ClearColumn(World, c);
 
         /// <summary>
         /// 수레를 레일 칸으로 옮긴다 — 게임과 같은 경로(X 철거 → 인벤 → Q 설치). 철거가 내용물을 인벤으로 돌리므로
@@ -318,7 +316,7 @@ namespace ProjectMine.Tests
         public IEnumerator 깊이_35의_광석이_벨트_적재장_수레_경사_레일_입구_경사로를_거쳐_지상_상자에_닿는다()
         {
             int z = (int)SurfaceWorld.LaneZ;
-            LegacyStaging.CarveEntranceRampCells(World);   // B-1: 새 지형 트렌치의 칸 판정을 옛 블록 세계처럼 (LegacyStaging 주석)
+            // 입구 경사로와 착지 구간은 **맨 트렌치 그대로** 쓴다 — 스테이징 없음 (B-1 에서는 경사로 칸을 미리 비우고 착지 칸마다 바닥을 채웠다)
             var sb = new StringBuilder("[검증] 통합 — 깊이 35 → 지상" + System.Environment.NewLine);
 
             // 지상: 하역장 + 상자 (입구 서쪽 평지)
@@ -329,24 +327,26 @@ namespace ProjectMine.Tests
             // 입구 경사로 표면
             for (int x = SurfaceWorld.TrenchStartX; x < SurfaceWorld.TrenchEndX; x++)
                 Assert.IsTrue(Rails.Place(RailNetwork.SurfaceRampCell(x, z), RailKind.Flat, Facing.East));
-            // 착지 구간 (깊이 5 = y -5)
+            // 착지 구간 (깊이 5 = y -5) — 자연 트렌치 바닥(밀도 0.75/0.25, y=-5.00 평면)이 그대로 평평한 바닥이다
             int landingY = -SurfaceWorld.TrenchDepth;
             var landing = new List<Vector3Int>();
             for (int i = 0; i < SurfaceWorld.LandingRun; i++)
             {
                 var c = new Vector3Int(SurfaceWorld.TrenchEndX + i, landingY, z);
-                Carve2(c); Solid(c + Vector3Int.down);
                 Assert.IsTrue(Rails.Place(c, RailKind.Flat, Facing.East), RailReason(c, RailKind.Flat, Facing.East));
                 landing.Add(c);
             }
             // 45° 경사 계단: 착지 끝에서 동쪽으로 내려간다 (서쪽으로 오르는 경사). 깊이 35 = y -36 까지 31칸.
+            // 정적 스테이징(CellStage.StairUp): 가장 깊은 칸에서 서쪽·위로 31칸을 걷는 칸으로 비우고 각 칸 바로 아래를 바닥으로 채운다 — 그 바닥이 곧 한 칸 아래 경사 레일의 디딤이다.
             int bottomY = WorldSettings.YOfDepth(35);
             var last = landing[landing.Count - 1];
+            int rampCount = landingY - bottomY;   // 착지 아래 y -6 … y -36
+            var deepest = new Vector3Int(last.x + (landingY - bottomY), bottomY, z);
+            var walk = CellStage.StairUp(World, deepest, Facing.West, rampCount - 1);   // 가장 깊은 경사 … 착지 바로 아래 첫 경사 (출구는 착지 마지막 칸 = 자연 트렌치)
             var ramps = new List<Vector3Int>();
-            for (int y = landingY - 1; y >= bottomY; y--)
+            for (int i = walk.Length - 1; i >= 0; i--)   // 위(착지 쪽)에서 아래로 놓는다 — 옛 순서 그대로
             {
-                var c = new Vector3Int(last.x + (landingY - y), y, z);
-                Carve2(c); Solid(c + Vector3Int.down); Solid(c + Facing.West.Delta());   // 지지 + 디딤
+                var c = walk[i];
                 Assert.IsTrue(Rails.Place(c, RailKind.Ramp, Facing.West), $"{c}: {RailReason(c, RailKind.Ramp, Facing.West)}");
                 ramps.Add(c);
             }
@@ -355,7 +355,7 @@ namespace ProjectMine.Tests
             for (int i = 1; i <= 3; i++)
             {
                 var c = bottomRamp + Facing.East.Delta() * i;
-                Carve2(c); Solid(c + Vector3Int.down);
+                Carve2(c); CellStage.FlatFloor(World, c);
                 Assert.IsTrue(Rails.Place(c, RailKind.Flat, Facing.East), RailReason(c, RailKind.Flat, Facing.East));
                 bottom.Add(c);
             }
@@ -411,7 +411,152 @@ namespace ProjectMine.Tests
             yield return null;
         }
 
+        // ── 5-b. 같은 계단을 평탄화 API 로 짠다 (B-2) ────────────────────────────────
+
+        [UnityTest]
+        public IEnumerator 평탄화_API_31번으로_짠_45도_계단_위를_수레가_깊이_35에서_착지까지_오른다()
+        {
+            var sb = new StringBuilder("[검증] 평탄화로 짠 45° 계단 31칸 — 깊이 35 → 착지" + System.Environment.NewLine);
+            int landingY = -SurfaceWorld.TrenchDepth;
+            int bottomY = WorldSettings.YOfDepth(35);
+            int rampCount = landingY - bottomY;   // 31
+            var ctx = new FlattenContext { Tier = PickaxeTier.Drill, HasPickaxe = true, Protection = Yard };
+
+            // 위 통합 테스트와 같은 칸들 — 착지는 자연 트렌치 그대로, 계단·바닥·레버 칸은 **평탄화 도구로** 다듬는다 (정적 스테이징 없음).
+            // 계단이 지나는 줄(z)은 광맥이 없는 줄을 고른다 — 광맥 표본은 어떤 곡괭이로도 못 다듬는다(자연 지형이 31 줄에 광맥을 놓았으면 다른 줄로 비껴 간다).
+            List<Vector3Int> landing = null, bottom = null, all = null;
+            Vector3Int[] walk = null;
+            Vector3Int leverCell = default;
+            int z = 0;
+            var skipped = new List<string>();
+            foreach (int lane in new[] { (int)SurfaceWorld.LaneZ, SurfaceWorld.TrenchMinZ, SurfaceWorld.TrenchMaxZ })
+            {
+                var l = new List<Vector3Int>();
+                for (int i = 0; i < SurfaceWorld.LandingRun; i++) l.Add(new Vector3Int(SurfaceWorld.TrenchEndX + i, landingY, lane));
+                var deepest = new Vector3Int(l[l.Count - 1].x + rampCount, bottomY, lane);
+                var w = new Vector3Int[rampCount];   // w[0] = 가장 깊은 경사 … w[30] = 착지 바로 아래 첫 경사
+                for (int i = 0; i < rampCount; i++) w[i] = deepest + (Facing.West.Delta() + Vector3Int.up) * i;
+                var b = new List<Vector3Int>();
+                for (int i = 1; i <= 3; i++) b.Add(deepest + Facing.East.Delta() * i);
+                var lc = b[b.Count - 1] + (lane == SurfaceWorld.TrenchMaxZ ? Facing.South : Facing.North).Delta();
+                var cells = new List<Vector3Int>(w);
+                cells.AddRange(b);
+                cells.Add(lc);
+
+                string firstRefusal = null;
+                foreach (var c in cells)
+                {
+                    var plan = TerrainFlattener.Plan(World, c, ctx);
+                    if (!plan.Ok) { firstRefusal = $"{c}: {plan.Reason}"; break; }
+                }
+                if (firstRefusal != null) { skipped.Add($"z={lane} {firstRefusal}"); continue; }
+                landing = l; walk = w; bottom = b; leverCell = lc; all = cells; z = lane;
+                break;
+            }
+            Assert.IsNotNull(all, "계단을 낼 수 있는 줄이 없다: " + string.Join(" / ", skipped));
+            if (skipped.Count > 0) sb.AppendLine($"        비껴 간 줄: {string.Join(" / ", skipped)} → z={z} 사용");
+
+            int changed = 0; var sw = Stopwatch.StartNew();
+            var refused = new List<string>();
+            foreach (var c in all)
+            {
+                var plan = TerrainFlattener.TryFlatten(World, c, ctx);
+                if (!plan.Ok) refused.Add($"{c}: {plan.Reason}"); else changed += plan.ChangeCount;
+            }
+            World.FlushDirtyChunks();
+            sw.Stop();
+            sb.AppendLine($"        평탄화 {all.Count}칸 (z={z}): 거부 {refused.Count}, 바뀐 표본 {changed}개, {sw.Elapsed.TotalMilliseconds:0.0}ms (재메쉬 포함)");
+            Assert.AreEqual(0, refused.Count, "평탄화가 거부됐다: " + string.Join(" / ", refused));
+
+            foreach (var c in landing) Assert.IsTrue(Rails.Place(c, RailKind.Flat, Facing.East), RailReason(c, RailKind.Flat, Facing.East));
+            for (int i = walk.Length - 1; i >= 0; i--) Assert.IsTrue(Rails.Place(walk[i], RailKind.Ramp, Facing.West), $"{walk[i]}: {RailReason(walk[i], RailKind.Ramp, Facing.West)}");
+            foreach (var c in bottom) Assert.IsTrue(Rails.Place(c, RailKind.Flat, Facing.East), $"{c}: {RailReason(c, RailKind.Flat, Facing.East)}");
+            World.FlushDirtyChunks();
+
+            var chain = new List<Vector3Int>();
+            Assert.IsTrue(Rails.TryGetChain(landing[0], chain), "고리");
+            Assert.AreEqual(Rails.Count, chain.Count, "사슬이 끊겼다");
+            Assert.AreEqual(landing.Count + rampCount + bottom.Count, chain.Count);
+
+            Inv.Add(ItemType.Lever, 1);
+            var lever = Yard.InstallLever(leverCell, Facing.South);
+            Assert.IsNotNull(lever, $"레버: {(Yard.CanInstallLever(leverCell, Facing.South, out var why0) ? "ok" : why0)}");
+            MoveCartTo(bottom[bottom.Count - 1]);
+            Assert.IsTrue(Yard.PullLever(lever, null, out string why), why);
+            float length = Cart.LastTravelLength;
+            float prevY = Cart.transform.position.y; bool monotonic = true;
+            int frames = 0;
+            while (Cart.IsTraveling && frames < 4000)
+            {
+                Yard.Step(Dt); frames++;
+                float y = Cart.transform.position.y;
+                if (y < prevY - 1e-3f) monotonic = false;
+                prevY = y;
+            }
+            bool atEnd = Yard.CartRailCell(out var endCell);
+            sb.AppendLine($"        사슬 {chain.Count}칸 {length:0.0}m → {frames}프레임({frames * Dt:0.0}초, {length / (frames * Dt):0.0} m/s), 도착 {endCell} (기대 {landing[0]}), 막힘={Cart.Stalled}, 단조 상승={monotonic}");
+            Debug.Log(sb.ToString());
+
+            Assert.IsFalse(Cart.Stalled, "평탄화한 계단에서 수레가 막혔다");
+            Assert.IsTrue(monotonic, "오르는 중에 높이가 되돌아갔다");
+            Assert.IsTrue(atEnd && endCell == landing[0], $"착지 서쪽 끝에 도착하지 않았다 ({endCell})");
+            yield return null;
+        }
+
         // ── 6. 레일 500개 프레임타임 ────────────────────────────────────────
+
+        [UnityTest]
+        public IEnumerator 레일_500개_사슬의_유휴_지지_스윕_비용을_잰다()
+        {
+            // 뱀 모양 한 사슬 503칸 (아래 프레임타임 테스트와 같은 무대) — 수레가 안 달리니 0.25초마다 도는 스윕이 실제로 전부 훑는다
+            int y = WorldSettings.YOfDepth(TestDepth);
+            var cells = new List<Vector3Int>();
+            for (int row = 0; row < 8; row++)
+            {
+                int z = 20 + row * 2;
+                bool east = (row & 1) == 0;
+                for (int i = 0; i < 62; i++) cells.Add(new Vector3Int(east ? 1 + i : 62 - i, y, z));
+                if (row < 7) cells.Add(new Vector3Int(east ? 62 : 1, y, z + 1));
+            }
+            foreach (var c in cells) Carve2(c);
+            World.FlushDirtyChunks();
+            foreach (var c in cells) Assert.IsTrue(Rails.Place(c, RailKind.Flat, Facing.East), $"{c}: {RailReason(c, RailKind.Flat, Facing.East)}");
+
+            for (int i = 0; i < 20; i++) Yard.SweepRailSupports();   // 워밍업
+            const int sweeps = 200;
+            var times = new double[sweeps];
+            int removed = 0;
+            var sw = Stopwatch.StartNew();
+            for (int i = 0; i < sweeps; i++)
+            {
+                long t0 = sw.ElapsedTicks;
+                removed += Yard.SweepRailSupports();
+                times[i] = (sw.ElapsedTicks - t0) * 1000.0 / Stopwatch.Frequency;
+            }
+            System.Array.Sort(times);
+            double median = times[sweeps / 2], p95 = times[(int)(sweeps * 0.95)], max = times[sweeps - 1];
+            // 굴착 보호 평가: 구가 걸치는 칸 상자 5x5x5 = 125칸을 한 틱에 한 번씩 묻는다 (경사 레일 출구 확장이 더한 사전 조회까지 포함)
+            var mid = cells[cells.Count / 2];
+            const int ticks = 2000;
+            int hits = 0;
+            var psw = Stopwatch.StartNew();
+            for (int t = 0; t < ticks; t++)
+                for (int dz = -2; dz <= 2; dz++)
+                for (int dy = -2; dy <= 2; dy++)
+                for (int dx = -2; dx <= 2; dx++)
+                    if (Yard.IsCellProtected(mid + new Vector3Int(dx, dy, dz))) hits++;
+            psw.Stop();
+            double perTick = psw.Elapsed.TotalMilliseconds / ticks;
+            Debug.Log($"[성능] 유휴 레일 {Rails.Count}개 지지 스윕 {sweeps}회: 중앙값 {median:0.000}ms / p95 {p95:0.000}ms / 최대 {max:0.000}ms (0.25초마다 한 번 — 프레임 비용 {median / 250.0 * 100.0:0.000}%), 걷은 것 {removed}\n" +
+                      $"        굴착 보호 평가(레일 {Rails.Count}개): 한 틱(5x5x5=125칸) {perTick * 1000.0:0.0}us, 보호 칸 {hits / ticks}/125");
+
+            Assert.AreEqual(0, removed, "평평한 바닥 위의 레일이 스윕에 걷혔다");
+            Assert.AreEqual(cells.Count, Rails.Count);
+            Assert.Less(p95, 2.0, $"레일 500개 유휴 스윕 p95 {p95:0.000}ms 는 너무 느리다");
+            Assert.Greater(hits / ticks, 0, "무대: 레일 한가운데 상자에 보호 칸이 하나도 없다");
+            Assert.Less(perTick, 0.5, $"굴착 한 틱의 보호 평가 {perTick * 1000.0:0.0}us 는 너무 느리다");
+            yield return null;
+        }
 
         [UnityTest]
         public IEnumerator 레일_500개_사슬을_달리는_동안_프레임타임을_잰다()

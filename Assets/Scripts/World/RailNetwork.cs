@@ -133,30 +133,58 @@ namespace ProjectMine.World
         }
 
         // ── 판정 ─────────────────────────────────────────────────────────────
+        //
+        // 지형 질문은 **지지 판정 한 곳**(<see cref="PlacementGround"/>)이 답한다 — 컨베이어·상자·판매기 …와 같은 함수다. 레일이 더하는 것은 셋뿐이다:
+        //  (1) 레일은 레일 위에 안 쌓는다(컨베이어의 "바로 아래가 컨베이어면 지지" 예외가 없다),
+        //  (2) 지상 판(웅덩이 포함)은 프리미티브 박스라 지형을 안 묻는다,
+        //  (3) 입구 경사로 표면 추종 레일은 경사로 박스가 받쳐서 지형 판정·스윕에서 통째로 면제다.
 
-        public bool IsCellFree(Vector3Int c)
+        /// <summary>
+        /// 이 칸 안에 지형이 없는가(<see cref="PlacementGround.IsClear"/>: 칸 표본 8개가 전부 공기 — 평균이 아니다). 광산 윗면 y=0 칸은 맵 밖 표본이 공기라 그대로 비어 있다.
+        /// 지상 판·월드가 없는 리그는 지형을 안 본다.
+        /// </summary>
+        bool IsTerrainClear(Vector3Int c)
         {
-            if (pieces.ContainsKey(c)) return false;
-            if (c.y >= 0) return true;
-            if (World == null) return true;
-            return !BlockDatabase.IsSolid(World.GetBlock(c.x, c.y, c.z));
+            if (World == null || !PlacementGround.InMine(c)) return true;
+            return PlacementGround.IsClear(World.Field, c);
         }
 
-        bool IsSolid(Vector3Int c)
+        /// <summary>이 칸이 비어 있는가 — 레일이 이미 있으면 아니다. 지형은 <see cref="IsTerrainClear"/>.</summary>
+        public bool IsCellFree(Vector3Int c) => !pieces.ContainsKey(c) && IsTerrainClear(c);
+
+        /// <summary>
+        /// 이 칸의 바닥이 레일을 받치는가 — **설치 판정(엄격)**. 지상 판 위(웅덩이 포함)는 그대로 지지된다. 웅덩이를 포함하는 이유: 웅덩이는 콜라이더 없는 판이라
+        /// 수레는 지나가는데 레일만 못 놓으면 통로 한가운데가 끊긴다. 광산 발자국 안은 지형이 그 칸 바닥을 평평하고 단단하게 받쳐야 한다
+        /// (<see cref="PlacementGround.Evaluate"/> — 사유는 NoFloor / Uneven 이 <see cref="PlacementGround"/> 문구 그대로 나온다). 칸이 막힌 것(Buried)은 호출한 쪽이 먼저 거른다.
+        /// 발자국 밖인데 지상 판도 아니면 받치는 게 없다. 레일은 레일 위에 쌓지 않으므로 컨베이어와 달리 "바로 아래가 설치물" 예외가 없다.
+        /// </summary>
+        public bool CheckFloor(Vector3Int c, out string reason)
         {
-            if (c.y >= 0 || World == null) return false;
-            if (!WorldSettings.InBounds(c.x, c.y, c.z)) return false;
-            return BlockDatabase.IsSolid(World.GetBlock(c.x, c.y, c.z));
+            reason = null;
+            if (SurfaceWorld.IsGroundPlaneCell(c)) return true;
+            if (World == null || !PlacementGround.InMine(c)) { reason = PlacementGround.NoFloorReason; return false; }
+
+            var verdict = PlacementGround.Evaluate(World.Field, c);
+            if (verdict == PlacementGround.Verdict.Ok) return true;
+            reason = PlacementGround.ReasonOf(verdict);
+            return false;
         }
 
         /// <summary>
-        /// 아래가 고체이거나 지상 판 위(웅덩이 포함)면 지지된다. 레일은 레일 위에 쌓지 않는다.
-        /// 웅덩이를 포함하는 이유: 웅덩이는 콜라이더 없는 판이라 수레는 지나가는데 레일만 못 놓으면 통로 한가운데가 끊긴다.
+        /// 이 칸이 어느 경사 레일의 **출구(c + 오르는 방향 + 위 한 칸)** 인가 — 굴착 보호가 출구 칸과 그 아래 지지 칸(= 디딤)을 지키려고 묻는다
+        /// (<see cref="MachineYard.IsCellProtected"/>). 출구에 레일이 있든 없든(사슬 끝 경사) 경사 레일이 그 칸을 소유한다.
+        /// 사전 조회 4번뿐이라 별도 색인이 없다 — 철거·복원·Clear 어느 경로든 같은 답이다.
         /// </summary>
-        public bool HasSupport(Vector3Int c)
+        public bool IsRampExit(Vector3Int cell)
         {
-            if (SurfaceWorld.IsGroundPlaneCell(c)) return true;
-            return IsSolid(c + Vector3Int.down);
+            if (pieces.Count == 0) return false;
+            for (int d = 0; d < 4; d++)
+            {
+                var facing = (Facing)d;
+                if (pieces.TryGetValue(cell - facing.Delta() - Vector3Int.up, out var p) && p.Kind == RailKind.Ramp && p.Facing == facing)
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>레일 좌표 범위: 광산 발자국 안(y WorldSettings.MinY..0, 2e-1부터 -64..0) 또는 지상 판(웅덩이 포함) 의 y=0.</summary>
@@ -165,38 +193,54 @@ namespace ProjectMine.World
 
         public const string BranchReason = "레일은 갈라지지 않는다 (이웃 레일은 둘까지)";
         public const string RampStepReason = "경사 레일 앞에 디딜 블록이 있어야 한다";
+        public const string RampStepUnevenReason = "경사 레일 앞 디딤 바닥이 평평하지 않다 (평탄화 도구로 다듬을 수 있다)";
         public const string RampHeadroomReason = "경사 레일 위 칸이 비어 있어야 한다";
         public const string RampExitReason = "경사 레일이 올라가는 칸이 비어 있어야 한다";
 
         /// <summary>
         /// 설치할 수 있는가. 안 되면 이유를 준다 (HUD 에 그대로 띄운다). 호출자가 준 종류는 <see cref="EffectiveKind"/> 로 바뀔 수 있다.
         /// 판정은 컨베이어와 같은 순서(경계 → 중복 → 블록 안 → 점유 → 지지)에 레일만의 것(분기·경사)을 더한 것이다.
+        ///
+        /// **평 레일 c** = 칸이 비었고(<see cref="PlacementGround.IsClear"/>) 바닥이 평평하고 단단하다(<see cref="CheckFloor"/>).
+        /// **경사 레일(c, 오르는 방향 d)** 은 같은 c 에 더해, 출구 E = c + d + 위 한 칸이 다음 셋을 만족해야 한다 — 옛 "앞 칸이 통째 고체(디딤)" 는 E 의 바닥으로 갈음했다
+        /// (E 의 지지 칸 = c + d 가 곧 디딤이다. 평탄화한 계단 두 칸(바닥 y, y+1)이 경사 레일 하나의 정의다):
+        ///  - 디딤: E 의 바닥이 평평하고 단단하다 (<see cref="PlacementGround.Evaluate"/>, 지상 판 예외 없음 — 지상으로 오르는 경사는 없다). 비었으면 <see cref="RampStepReason"/>, 평평하지 않으면 <see cref="RampStepUnevenReason"/>
+        ///  - 머리 위: c 의 위 칸이 비었고 레일이 없다 → <see cref="RampHeadroomReason"/>
+        ///  - 출구: E 가 비었고(E 에 레일이 이미 있으면 그 레일이 제 바닥을 증명하므로 칸이 비었는지만 본다) 다른 설치물이 없다 → <see cref="RampExitReason"/>
+        /// **입구 경사로 표면 추종 레일**은 경사로 박스가 받치므로 지형 판정(칸이 비었나·바닥)을 통째로 건너뛴다.
         /// </summary>
         public bool CanPlace(Vector3Int c, RailKind kind, Facing facing, out string reason)
         {
             kind = EffectiveKind(c, kind);
 
-            if (!InBounds(c)) { reason = "여기엔 놓을 수 없다"; return false; }
+            if (!InBounds(c)) { reason = PlacementGround.OutOfMineReason; return false; }
             if (SurfaceWorld.IsBlockedByStructure(c, out reason)) return false;   // 상점 건물 안
             if (pieces.ContainsKey(c)) { reason = "이미 레일이 있다"; return false; }
-            if (!IsCellFree(c)) { reason = "블록 안에는 놓을 수 없다"; return false; }
+            // 표면 추종은 경사로 박스가 받친다 — 키 칸 안에 트렌치 지형이 최대 ~0.18m 솟아 있어도(표본은 공기) 엄격한 칸 판정이 거부하면 안 된다
+            if (kind != RailKind.SurfaceRamp && !IsTerrainClear(c)) { reason = PlacementGround.BuriedReason; return false; }
             string occupant = OccupiedBy?.Invoke(c);
             if (occupant != null) { reason = $"{Korean.Subject(occupant)} 있는 칸이다"; return false; }
 
             if (kind == RailKind.Ramp)
             {
                 if (IsSurfaceRampZone(c)) { reason = "입구 경사로에는 평 레일을 놓는다"; return false; }
-                if (!HasSupport(c)) { reason = "바닥이 필요하다 (고체 블록 위에만)"; return false; }
-                Vector3Int front = c + facing.Delta();
-                if (!IsSolid(front)) { reason = RampStepReason; return false; }
-                if (!IsCellFree(c + Vector3Int.up)) { reason = RampHeadroomReason; return false; }
-                Vector3Int exit = front + Vector3Int.up;
-                if (!IsCellFree(exit) && !pieces.ContainsKey(exit)) { reason = RampExitReason; return false; }
+                if (!CheckFloor(c, out reason)) return false;
+                Vector3Int exit = c + facing.Delta() + Vector3Int.up;
+                bool exitHasRail = pieces.ContainsKey(exit);
+                if (!exitHasRail)
+                {
+                    // 디딤(= 출구의 바닥). Buried 면 출구가 막힌 것이라 아래 머리 위 검사 뒤에 출구 사유로 거부한다.
+                    var step = World != null ? PlacementGround.Evaluate(World.Field, exit) : PlacementGround.Verdict.NoFloor;
+                    if (step == PlacementGround.Verdict.NoFloor || step == PlacementGround.Verdict.OutOfMine) { reason = RampStepReason; return false; }
+                    if (step == PlacementGround.Verdict.Uneven) { reason = RampStepUnevenReason; return false; }
+                }
+                if (pieces.ContainsKey(c + Vector3Int.up) || !IsTerrainClear(c + Vector3Int.up)) { reason = RampHeadroomReason; return false; }
+                if (!IsTerrainClear(exit)) { reason = RampExitReason; return false; }
                 if (OccupiedBy?.Invoke(exit) != null) { reason = RampExitReason; return false; }
             }
             else if (kind == RailKind.Flat)
             {
-                if (!HasSupport(c)) { reason = "바닥이 필요하다 (고체 블록 위에만)"; return false; }
+                if (!CheckFloor(c, out reason)) return false;
             }
             // SurfaceRamp: 경사로 박스가 받친다
 
@@ -524,6 +568,20 @@ namespace ProjectMine.World
         readonly List<Vector3Int> sweepScratch = new List<Vector3Int>();
 
         /// <summary>
+        /// 이미 놓인 레일을 **계속 두어도 되는가** — 지지 소실 스윕의 판정. 설치 판정(<see cref="CheckFloor"/>)보다 **느슨하다**:
+        /// 설치는 바닥이 평평해야 하지만 스윕은 받치는 게 남아 있기만 하면 둔다(이웃 굴착의 둥근 모서리·세이브 양자화로 라인이 통째로 사라지면 안 된다).
+        /// 기존 지지 예외가 먼저고 지형 판정은 그 앞 분기를 통과 못 한 칸에만 쓴다: 지상 판(웅덩이 포함)은 둔다 → 광산 발자국 안은
+        /// <see cref="PlacementGround.SweepOk"/>(지지 칸 윗층 열 4개가 고체이고 칸 안 고체가 절반 미만 — 받치는 바닥이 비었거나 칸이 메워지면 회수).
+        /// 표면 추종 레일·수레가 선 칸은 이 함수 앞에서 이미 걸러진다. 경사 레일의 출구 바닥은 안 본다 — 굴착 보호가 그 칸을 지킨다.
+        /// </summary>
+        bool StillSupported(Vector3Int c)
+        {
+            if (SurfaceWorld.IsGroundPlaneCell(c)) return true;
+            if (World == null || !PlacementGround.InMine(c)) return false;
+            return PlacementGround.SweepOk(World.Field, c);
+        }
+
+        /// <summary>
         /// 지지를 잃은(아래 블록이 파인 / 칸이 메워진) 레일을 걷어낸다. 컨베이어와 같은 규칙 —
         /// <paramref name="tryReclaim"/> 이 인벤에 **실제로** 받았을 때만 지운다. 못 받으면 제자리에 둔다.
         /// 표면 추종 레일은 경사로 박스가 받치므로 대상이 아니다. 걷어낸 개수를 돌려준다.
@@ -535,8 +593,7 @@ namespace ProjectMine.World
             {
                 if (p.Kind == RailKind.SurfaceRamp) continue;
                 if (keep.HasValue && p.Cell == keep.Value) continue;   // 수레가 선 칸 — 걷어내면 수레가 레일 없이 뜬다 (X 도 거부하는 칸)
-                bool buried = p.Cell.y < 0 && World != null && BlockDatabase.IsSolid(World.GetBlock(p.Cell.x, p.Cell.y, p.Cell.z));
-                if (HasSupport(p.Cell) && !buried) continue;
+                if (StillSupported(p.Cell)) continue;
                 sweepScratch.Add(p.Cell);
             }
             int n = 0;

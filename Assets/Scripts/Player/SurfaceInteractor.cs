@@ -818,16 +818,6 @@ namespace ProjectMine.Player
             return true;
         }
 
-        /// <summary>조준 칸이 입구 경사로 위인가 (표면 추종 레일 칸).</summary>
-        public bool AimingAtEntranceRamp(out Vector3Int cell)
-        {
-            cell = default;
-            if (surface == null || surface.EntranceRamp == null || miner == null || miner.cam == null) return false;
-            var cam = miner.cam.transform;
-            return surface.EntranceRamp.Raycast(new Ray(cam.position, cam.forward), out var hit, miner.reach)
-                   && RailNetwork.TrySurfaceRampCellAt(hit.point, out cell);
-        }
-
         // ── 방향 ────────────────────────────────────────────────────────────
 
         /// <summary>지금 바라보는 수평 방향을 4방위로 스냅한 것. 회전의 기준이다.</summary>
