@@ -47,8 +47,8 @@ namespace ProjectMine.Tests
         {
             worldOld.Field.CopyFrom(pristine);
             worldNew.Field.CopyFrom(pristine);
-            worldOld.RebuildVeinOverrides();
-            worldNew.RebuildVeinOverrides();
+            worldOld.RebuildVeinOverrides(null);
+            worldNew.RebuildVeinOverrides(null);
         }
 
         static readonly BlockType[] FillMaterials =

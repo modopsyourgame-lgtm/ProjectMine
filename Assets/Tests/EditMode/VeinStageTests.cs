@@ -37,7 +37,7 @@ namespace ProjectMine.Tests
         public void Reset()
         {
             world.Field.CopyFrom(pristine);
-            world.RebuildVeinOverrides();   // 치트/가짜 광맥 원점 표도 처음으로
+            world.RebuildVeinOverrides(null);   // 치트/가짜 광맥 원점 표도 처음으로
         }
 
         /// <summary>지도 전체의 광맥 재질을 지층 재질로 덮어 광맥이 하나도 없는 월드를 만든다 (밀도는 그대로).</summary>
