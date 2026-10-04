@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Linq;
 using System.Diagnostics;
 using System.Reflection;
 using System.Text;
@@ -146,6 +147,48 @@ namespace ProjectMine.Tests
             Assert.Greater(ColorDistance(tier, full), 0.5f, "못 깎음(빨강)과 인벤 가득(파랑)이 너무 비슷하다");
             Assert.Greater(ColorDistance(idle, tier), 0.5f, "조준만(흰색)과 못 깎음(빨강)이 너무 비슷하다");
             Assert.Greater(ColorDistance(idle, full), 0.5f, "조준만(흰색)과 인벤 가득(파랑)이 너무 비슷하다");
+        }
+
+        /// <summary>테스트용 가짜 보호 쪽 — 모든 칸이 보호다. 지금 겨눈 곳이 어디든 보호 칸이 된다.</summary>
+        sealed class ProtectEverything : IProtectionSource
+        {
+            public bool IsCellProtected(Vector3Int cell) => true;
+        }
+
+        [UnityTest]
+        public IEnumerator 보호_칸을_조준하면_빨강이고_눌러도_흰색에서_노랑으로_안_차오른다()
+        {
+            // ColorFor 의 default 가 진행률 색(흰→노랑)이라 새 사유(Protected)를 case 로 안 넣으면 "깎이는 중" 처럼 보이는 거짓 안내가 된다.
+            var stage = new MiningRig.Stage(b, BlockType.HardStone, -19f);
+            miner.Protection = new ProtectEverything();
+            stage.Aim(stage.EyeAt(3f));
+            yield return null;
+            Color shown = indicator.CurrentColor;
+            var blocker = miner.Blocker;
+
+            var seen = new System.Collections.Generic.List<Color> { shown };
+            for (int t = 0; t < 10; t++)
+            {
+                miner.Tick(true, MiningRig.TickDt);
+                yield return null;
+                seen.Add(indicator.CurrentColor);
+            }
+            float progress = miner.Progress01;
+
+            // 보호를 풀면 조준만 하는 흰색으로 돌아온다
+            miner.Protection = null;
+            stage.Aim(stage.EyeAt(3f));
+            yield return null;
+            Color released = indicator.CurrentColor;
+
+            Debug.Log($"[검증] 보호 칸 표시색: 사유 {blocker}, 색 ({shown.r:0.00}, {shown.g:0.00}, {shown.b:0.00}), 눌러도 진행률 {progress:0.00}, 11프레임 색 거리(빨강) 최대 {seen.Max(c => ColorDistance(c, indicator.blockedColor)):0.000}, 풀면 ({released.r:0.00}, {released.g:0.00}, {released.b:0.00})");
+            Assert.AreEqual(MiningBlocker.Protected, blocker);
+            Assert.AreEqual(0f, ColorDistance(shown, indicator.blockedColor), 0.01f, "보호 칸이 빨강(blockedColor)이 아니다");
+            Assert.Greater(ColorDistance(shown, indicator.idleColor), 0.5f, "흰색(조준만)과 안 구분된다");
+            Assert.Greater(ColorDistance(shown, indicator.inventoryFullColor), 0.5f, "인벤 가득(파랑)과 안 구분된다");
+            Assert.AreEqual(0f, progress, "보호 칸을 눌렀는데 진행률이 올랐다");
+            foreach (var c in seen) Assert.AreEqual(0f, ColorDistance(c, indicator.blockedColor), 0.01f, "눌러도 색이 노랑 쪽으로 가면 안 된다");
+            Assert.AreEqual(0f, ColorDistance(released, indicator.idleColor), 0.01f, "보호를 풀었는데 조준만 하는 색이 아니다");
         }
 
         [UnityTest]

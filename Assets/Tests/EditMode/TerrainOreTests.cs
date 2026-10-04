@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using NUnit.Framework;
+using ProjectMine.Items;
 using ProjectMine.Voxel;
 using UnityEngine;
 
@@ -218,6 +219,200 @@ namespace ProjectMine.Tests
                 Debug.Log($"[검증] 깊이 {depth}: 호스트 1m³ 당 기대 광석 {expected:0.0000}개 (옛 칸당 확률 합) / 새 지형 실측 {actual:0.0000}개");
                 Assert.AreEqual(expected, actual, expected * 0.2 + 0.01, $"깊이 {depth} 의 광석 부피 비율 합이 다르다");
             }
+        }
+
+        // ── OreCollector (B-2: PlayerMiner 의 광석 회계를 평탄화와 같이 쓰도록 분리) ──
+
+        /// <summary>분리 전 PlayerMiner 의 PrepareOreLimits / CollectOre 를 한 줄도 안 고치고 옮긴 오라클 — "굴착 동작은 비트까지 그대로" 의 증거.</summary>
+        sealed class LegacyOreAccounting
+        {
+            public readonly float[] OreAccum = new float[256];
+            public readonly bool[] Blocked = new bool[256];
+            public readonly float[] VolumeCap = new float[256];
+
+            public void PrepareOreLimits(Inventory Inventory)
+            {
+                for (int m = 0; m < 256; m++) { Blocked[m] = false; VolumeCap[m] = float.PositiveInfinity; }
+                if (Inventory == null) return;
+
+                foreach (var band in OreDistribution.Bands)
+                {
+                    ItemType item = ItemDatabase.DropOf(band.Ore);
+                    int room = Inventory.RoomFor(item);
+                    int mat = (int)band.Ore;
+                    if (room <= 0)
+                    {
+                        Blocked[mat] = true;
+                        continue;
+                    }
+                    float cap = (room + 1f - OreAccum[mat]) * TerrainGenerator.OreVolumePerItem - 1e-4f;
+                    VolumeCap[mat] = Mathf.Max(0f, cap);
+                }
+            }
+
+            public void CollectOre(Inventory Inventory, float[] volumeByMaterial)
+            {
+                foreach (var band in OreDistribution.Bands)
+                {
+                    int mat = (int)band.Ore;
+                    float volume = volumeByMaterial[mat];
+                    if (volume <= 0f) continue;
+
+                    OreAccum[mat] += volume / TerrainGenerator.OreVolumePerItem;
+                    int whole = Mathf.FloorToInt(OreAccum[mat]);
+                    if (whole <= 0) continue;
+
+                    if (Inventory == null) continue;
+                    int added = Inventory.Add(ItemDatabase.DropOf(band.Ore), whole);
+                    OreAccum[mat] -= added;
+                }
+            }
+        }
+
+        [Test]
+        public void OreCollector_는_분리_전_굴착_회계와_임의_틱_열에서_비트까지_같다()
+        {
+            var rng = new System.Random(4242);
+            for (int scenario = 0; scenario < 6; scenario++)
+            {
+                // 칸이 모자란 인벤 (광석 5종이 칸 2~4개를 다툰다) — 막힘·상한·넘침이 다 나오게
+                int slots = 2 + scenario % 3;
+                var invOld = new Inventory(slotCount: slots);
+                var invNew = new Inventory(slotCount: slots);
+                var legacy = new LegacyOreAccounting();
+                var collector = new OreCollector();
+                var blocked = new bool[256];
+                var cap = new float[256];
+                var volumes = new float[256];
+                int blockedTicks = 0, cappedTicks = 0, collected = 0;
+
+                for (int tick = 0; tick < 400; tick++)
+                {
+                    // 가끔 인벤에서 꺼내 자리를 낸다 (양쪽 똑같이)
+                    if (tick % 37 == 0)
+                    {
+                        var ore = OreDistribution.Bands[rng.Next(0, OreDistribution.Bands.Length)].Ore;
+                        int take = rng.Next(1, 120);
+                        Assert.AreEqual(invOld.Remove(ItemDatabase.DropOf(ore), take), invNew.Remove(ItemDatabase.DropOf(ore), take));
+                    }
+
+                    legacy.PrepareOreLimits(invOld);
+                    collector.PrepareLimits(invNew, blocked, cap);
+                    for (int m = 0; m < 256; m++)
+                    {
+                        Assert.AreEqual(legacy.Blocked[m], blocked[m], $"시나리오 {scenario} 틱 {tick}: blocked[{m}]");
+                        Assert.AreEqual(legacy.VolumeCap[m], cap[m], $"시나리오 {scenario} 틱 {tick}: volumeCap[{m}]");
+                    }
+
+                    // 깎기가 하는 대로: 막힌 광석은 0, 아니면 상한까지만. (한 틱에 최대 ~1.7m³ — 드릴이 흙 파는 속도 근처)
+                    System.Array.Clear(volumes, 0, volumes.Length);
+                    foreach (var band in OreDistribution.Bands)
+                    {
+                        int mat = (int)band.Ore;
+                        if (rng.NextDouble() < 0.4) continue;
+                        float v = (float)rng.NextDouble() * 1.7f;
+                        if (blocked[mat]) { blockedTicks++; v = 0f; }
+                        else if (v > cap[mat]) { cappedTicks++; v = cap[mat]; }
+                        volumes[mat] = v;
+                    }
+
+                    legacy.CollectOre(invOld, volumes);
+                    collected += collector.Collect(invNew, volumes);
+
+                    foreach (var band in OreDistribution.Bands)
+                    {
+                        int mat = (int)band.Ore;
+                        Assert.AreEqual(legacy.OreAccum[mat], collector.Remainder(band.Ore), $"시나리오 {scenario} 틱 {tick}: 잔여 {band.Ore}");
+                        Assert.AreEqual(invOld.TotalCount(ItemDatabase.DropOf(band.Ore)), invNew.TotalCount(ItemDatabase.DropOf(band.Ore)), $"시나리오 {scenario} 틱 {tick}: 인벤 {band.Ore}");
+                    }
+                }
+                Debug.Log($"[검증] OreCollector 대 옛 회계 시나리오 {scenario} (칸 {slots}개): 400틱 비트까지 같음 — 막힌 광석 틱 {blockedTicks}회, 상한에 걸린 틱 {cappedTicks}회, 인벤에 들어간 아이템 {collected}개");
+                Assert.Greater(collected, 5, "무대 전제: 아이템이 실제로 들어와야 한다");
+            }
+        }
+
+        [Test]
+        public void OreCollector_Fits_는_굴착의_차단과_상한_규칙과_같다()
+        {
+            var rng = new System.Random(99);
+            var blocked = new bool[256];
+            var cap = new float[256];
+            var volumes = new float[256];
+            int fitCount = 0, refuseCount = 0;
+            for (int trial = 0; trial < 500; trial++)
+            {
+                var collector = new OreCollector();   // 판마다 새 누적기 (인벤 없이 쌓은 소수 몫이 판을 넘어 쌓이면 상한이 0 이 된다)
+                var inv = new Inventory(slotCount: rng.Next(1, 4));
+                foreach (var band in OreDistribution.Bands)
+                    if (rng.NextDouble() < 0.5) inv.Add(ItemDatabase.DropOf(band.Ore), rng.Next(0, 2 * Inventory.StackSize));
+                // 누적기에 소수 몫을 미리 쌓는다
+                System.Array.Clear(volumes, 0, volumes.Length);
+                foreach (var band in OreDistribution.Bands) volumes[(int)band.Ore] = (float)rng.NextDouble() * 0.9f;
+                collector.Collect(null, volumes);
+
+                collector.PrepareLimits(inv, blocked, cap);
+                System.Array.Clear(volumes, 0, volumes.Length);
+                bool expectedFit = true;
+                foreach (var band in OreDistribution.Bands)
+                {
+                    int mat = (int)band.Ore;
+                    if (rng.NextDouble() < 0.5) continue;
+                    float v = (float)rng.NextDouble() * 3f;
+                    volumes[mat] = v;
+                    if (blocked[mat] || v > cap[mat]) expectedFit = false;
+                }
+                bool fits = collector.Fits(inv, volumes, out BlockType blocker);
+                Assert.AreEqual(expectedFit, fits, $"#{trial}: Fits 가 PrepareLimits 의 blocked/volumeCap 규칙과 다르다");
+                if (fits) { fitCount++; Assert.AreEqual(BlockType.Air, blocker); }
+                else { refuseCount++; Assert.IsTrue(BlockDatabase.IsOre(blocker)); Assert.IsTrue(blocked[(int)blocker] || volumes[(int)blocker] > cap[(int)blocker]); }
+
+                // 받을 수 있다고 한 부피는 실제로 Collect 해도 넘치지 않는다 (소수 몫이 인벤 자리 밖으로 새지 않는다).
+                // 광석이 한 종류일 때만 본다: 두 종류가 빈 칸 하나를 다투면 RoomFor 가 그 칸을 둘 다에게 세어 준다 — 굴착(PrepareLimits)도 똑같이 그렇고,
+                // 그때 넘친 몫은 버려지지 않고 누적기에 남는다 (알려진 동작, 이 이동에서 바뀐 게 없다).
+                if (fits && OreDistribution.Bands.Count(band => volumes[(int)band.Ore] > 0f) == 1)
+                {
+                    var probe = new Inventory(slotCount: inv.SlotCount);
+                    foreach (var s in inv.Contents()) probe.Add(s.Type, s.Count);
+                    var probeCollector = new OreCollector();
+                    var carry = new float[256];
+                    foreach (var band in OreDistribution.Bands) carry[(int)band.Ore] = collector.Remainder(band.Ore);
+                    probeCollector.Collect(null, carry);
+                    int expectedItems = collector.PredictItems(volumes);
+                    int added = probeCollector.Collect(probe, volumes);
+                    Assert.AreEqual(expectedItems, added, $"#{trial}: 예측 개수와 실제 들어간 개수가 다르다");
+                    foreach (var band in OreDistribution.Bands)
+                        Assert.Less(probeCollector.Remainder(band.Ore), 1f + 1e-4f, $"#{trial}: 넘쳐 못 받은 몫이 남았다 ({band.Ore})");
+                }
+            }
+            Debug.Log($"[검증] OreCollector.Fits 대 PrepareLimits: 500판 중 받을 수 있다 {fitCount}판 / 거부 {refuseCount}판 — 전부 같은 규칙");
+            Assert.Greater(fitCount, 30);
+            Assert.Greater(refuseCount, 30);
+        }
+
+        [Test]
+        public void OreCollector_는_인벤이_없으면_누적만_하고_자리가_차면_넘친_몫을_남긴다()
+        {
+            var collector = new OreCollector();
+            var volumes = new float[256];
+            volumes[(int)BlockType.GoldOre] = 2.5f;
+
+            Assert.AreEqual(0, collector.Collect(null, volumes), "인벤 없이는 아이템이 안 나온다");
+            Assert.AreEqual(2.5f, collector.Remainder(BlockType.GoldOre), 1e-6f, "미너 단독 테스트: 누적만 한다");
+
+            var blocked = new bool[256];
+            var cap = new float[256];
+            collector.PrepareLimits(null, blocked, cap);
+            Assert.IsFalse(blocked.Any(x => x));
+            Assert.IsTrue(cap.All(float.IsPositiveInfinity), "인벤이 없으면 제한이 없다");
+            Assert.IsTrue(collector.Fits(null, volumes, out _));
+
+            // 자리가 1개분 남은 인벤: 2개가 나와야 하지만 1개만 들어가고 나머지 1.5 는 남는다
+            var tight = new Inventory(slotCount: 1);
+            tight.Add(ItemType.GoldOre, Inventory.StackSize - 1);
+            volumes[(int)BlockType.GoldOre] = 0f;
+            Assert.AreEqual(1, collector.Collect(tight, new float[256].Select((_, i) => i == (int)BlockType.GoldOre ? 0.01f : 0f).ToArray()));
+            Assert.AreEqual(Inventory.StackSize, tight.TotalCount(ItemType.GoldOre));
+            Assert.AreEqual(1.51f, collector.Remainder(BlockType.GoldOre), 1e-5f, "넘친 몫은 버리지 않는다");
         }
     }
 }

@@ -747,5 +747,155 @@ namespace ProjectMine.Tests
             Assert.AreEqual(33f, miner.TargetPoint.z, 0.1f);
             yield return null;
         }
+
+        // ── e. 굴착 보호 (B-2) ──
+
+        /// <summary>테스트용 가짜 보호 쪽 — MachineYard 가 실제 구현체를 붙이는 건 다음 슬라이스다.</summary>
+        sealed class ProtectionFake : IProtectionSource
+        {
+            public readonly System.Collections.Generic.HashSet<Vector3Int> Cells = new System.Collections.Generic.HashSet<Vector3Int>();
+            public bool IsCellProtected(Vector3Int cell) => Cells.Contains(cell);
+        }
+
+        /// <summary>벽(x=30) 위 조준: 눈을 (27,-6.9,46.1) 에 두면 조준점이 (30,-6.9,46.1) 이고 가장 가까운 고체 표본이 칸 (30,-7,46) 에 있다 (칸 경계·동률을 피한 값).</summary>
+        static readonly Vector3Int AimCell = new Vector3Int(30, -7, 46);
+
+        static Vector3 ProtectedEye(MiningRig.Stage stage) => stage.EyeAt(3f, 0.1f, 0.1f);
+
+        [UnityTest]
+        public IEnumerator 보호_칸을_조준하면_아무것도_안_깎고_사유가_나오고_곡괭이_유무와_상관없다()
+        {
+            var stage = new MiningRig.Stage(b, BlockType.WeakStone, WeakYc);
+            var protection = new ProtectionFake();
+            protection.Cells.Add(AimCell);
+            miner.Protection = protection;
+            int started = 0;
+            miner.MiningStarted += () => started++;
+
+            stage.Aim(ProtectedEye(stage));
+            Assert.IsTrue(miner.HasTarget);
+            Assert.IsTrue(TerrainCarver.TryNearestSolidSample(world.Field, miner.TargetPoint - miner.TargetNormalF * (WorldSettings.SampleSize * 0.3f), out int si, out int sj, out int sk));
+            Assert.AreEqual(AimCell, TerrainCarver.CellOfSample(si, sj, sk), "무대 전제: 조준점 안쪽 표본이 보호 칸에 있다");
+
+            var before = Snapshot();
+            var ledger = new MiningRig.Ledger(miner);
+            for (int t = 0; t < 40; t++) Assert.IsFalse(ledger.Step(), "보호 칸인데 깎기 틱이 돌았다");
+
+            string shown = MiningBlockerText.Of(miner.Blocker, miner.TargetType);
+            int changed = CountChanged(before, p => true, out _);
+            Debug.Log($"[검증] 보호 칸 조준: 조준 표본 칸 {AimCell}, 보호={miner.TargetProtected}, 사유 {miner.Blocker}, 문구 \"{shown}\", 깎임 가능 {miner.TargetBreakable}, 틱 {miner.CarveTickCount}, 바뀐 표본 {changed}개, MiningStarted {started}회");
+            Assert.IsTrue(miner.TargetProtected);
+            Assert.IsFalse(miner.TargetBreakable);
+            Assert.AreEqual(MiningBlocker.Protected, miner.Blocker);
+            Assert.AreEqual("설치물이 있어 깎을 수 없다 — 철거 모드로 먼저 걷는다", shown);
+            Assert.AreEqual(MiningBlockerText.ProtectedReason, shown);
+            Assert.AreEqual(0, miner.CarveTickCount);
+            Assert.AreEqual(0, changed, "보호 칸을 눌렀는데 밀도가 바뀌었다");
+            Assert.AreEqual(0, started, "깎지 못하는 클릭에서 MiningStarted 가 났다");
+            Assert.AreEqual(0f, miner.Progress01);
+
+            // 도구와 상관없다: 맨손이어도 드릴이어도 사유는 "보호" 다 (곡괭이를 사 와도 소용없는 자리이므로 곡괭이 필요 를 띄우면 거짓이다)
+            miner.Unequip();
+            stage.Aim(ProtectedEye(stage));
+            Assert.AreEqual(MiningBlocker.Protected, miner.Blocker, "맨손이어도 보호 사유가 먼저다");
+            miner.pickaxe = PickaxeTier.Drill;
+            stage.Aim(ProtectedEye(stage));
+            Assert.AreEqual(MiningBlocker.Protected, miner.Blocker);
+            for (int t = 0; t < 20; t++) Assert.IsFalse(ledger.Step());
+            Assert.AreEqual(0, CountChanged(before, p => true, out _), "드릴로도 보호 칸이 깎였다");
+
+            // 보호를 풀면(철거한 뒤) 같은 조준이 깎인다
+            miner.pickaxe = PickaxeTier.Wood;
+            miner.Protection = null;
+            stage.Aim(ProtectedEye(stage));
+            Assert.IsFalse(miner.TargetProtected);
+            Assert.IsTrue(miner.TargetBreakable);
+            Assert.AreEqual(MiningBlocker.None, miner.Blocker);
+            Assert.IsTrue(ledger.Step(), "보호를 풀었는데 안 깎인다");
+            Assert.Greater(CountChanged(before, p => true, out _), 0);
+            Assert.AreEqual(1, started);
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 조준점이_보호_밖이고_구만_보호_칸에_걸치면_보호_표본은_그대로_나머지만_깎인다()
+        {
+            var stage = new MiningRig.Stage(b, BlockType.WeakStone, WeakYc);
+            var protection = new ProtectionFake();
+            for (int x = 30; x <= 33; x++)
+            for (int z = 44; z <= 48; z++)
+                protection.Cells.Add(new Vector3Int(x, -6, z));   // 조준 칸 (30,-7,46) 바로 위 한 층 전체
+            miner.Protection = protection;
+            MiningRig.Equip(b, PickaxeTier.Wood);
+
+            stage.Aim(ProtectedEye(stage));
+            Assert.IsFalse(miner.TargetProtected, "조준점은 보호 밖이다");
+            Assert.IsTrue(miner.TargetBreakable);
+            Assert.AreEqual(MiningBlocker.None, miner.Blocker);
+
+            int started = 0;
+            miner.MiningStarted += () => started++;
+            var before = Snapshot();
+            double mass0 = MiningRig.TotalMass(world);
+            var ledger = new MiningRig.Ledger(miner);
+            int maxProtected = 0, ticks = 0;
+            for (int t = 0; t < 80; t++)
+            {
+                if (!ledger.Step()) break;
+                ticks++;
+                maxProtected = Mathf.Max(maxProtected, miner.LastCarve.ProtectedSamples);
+            }
+
+            int protectedChanged = 0, unprotectedChanged = 0;
+            var now = world.Field.Density;
+            for (int n = 0; n < now.Length; n++)
+            {
+                if (now[n] == before[n]) continue;
+                Vector3 p = SamplePos(n);
+                var cell = TerrainCarver.CellOfSample(Mathf.FloorToInt(p.x / WorldSettings.SampleSize), Mathf.FloorToInt((p.y - WorldSettings.MinY) / WorldSettings.SampleSize), Mathf.FloorToInt(p.z / WorldSettings.SampleSize));
+                if (protection.Cells.Contains(cell)) protectedChanged++; else unprotectedChanged++;
+            }
+            double removed = mass0 - MiningRig.TotalMass(world);
+            Debug.Log($"[검증] 보호 칸에 걸친 곡괭이 구: {ticks}틱, 보호 칸 표본 바뀜 {protectedChanged}개 / 보호 밖 표본 바뀜 {unprotectedChanged}개, 한 틱 최대 ProtectedSamples {maxProtected}, " +
+                      $"밀도 장 질량 감소 {removed:0.0000}m³ / 장부 {ledger.Removed:0.0000}m³, MiningStarted {started}회");
+            Assert.Greater(ticks, 5, "조준점이 보호 밖인데 깎이지 않았다");
+            Assert.AreEqual(0, protectedChanged, "구가 걸친 보호 칸의 표본이 깎였다");
+            Assert.Greater(unprotectedChanged, 30, "보호 밖 표본이 깎여야 한다");
+            Assert.Greater(maxProtected, 0, "구가 보호 칸에 걸쳤는데 보호로 남긴 표본이 없다고 한다");
+            Assert.AreEqual(removed, ledger.Removed, 2e-3, "장부가 보호분을 빼지 않았다");
+            Assert.AreEqual(1, started);
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 평탄화는_미너와_같은_광석_누적기를_써서_굴착이_남긴_소수_몫을_이어받는다()
+        {
+            var stage = new MiningRig.Stage(b, BlockType.WeakStone, WeakYc);
+            MiningRig.Equip(b, PickaxeTier.Wood);
+
+            // 굴착이 구리 0.375m³ 를 캐고 아이템 1개에 못 미친 상태 (같은 OreCollector 에 직접 넣는다)
+            var volume = new float[256];
+            volume[(int)BlockType.CopperOre] = 0.375f;
+            miner.Ore.Collect(inv, volume);
+            Assert.AreEqual(0.375f, miner.OreRemainder(BlockType.CopperOre), 1e-5f);
+            Assert.AreEqual(0, inv.TotalCount(ItemType.CopperOre));
+
+            // 벽 뒤 약한 돌 속 칸의 구리 5표본 (0.625m³) 을 평탄화로 깎는다 → 누적 1.0m³ = 아이템 1개
+            var cell = new Vector3Int(34, -8, 46);
+            PlacementGround.Base(cell, out int i0, out int j0, out int k0);
+            for (int dz = 0; dz < WorldSettings.SamplesPerMeter; dz++)
+            for (int dx = 0; dx < WorldSettings.SamplesPerMeter; dx++)
+                world.Field.Material[DensityField.Index(i0 + dx, j0, k0 + dz)] = (byte)BlockType.CopperOre;
+            world.Field.Material[DensityField.Index(i0, j0 + 1, k0)] = (byte)BlockType.CopperOre;
+
+            var plan = TerrainFlattener.TryFlatten(world, cell, FlattenContext.Of(miner));
+            Debug.Log($"[검증] 평탄화 + 굴착 공용 광석 누적기: 평탄화 {(plan.Applied ? "적용" : plan.Reason)}, 구리 깎임 {plan.RemovedByMaterial[(int)BlockType.CopperOre]:0.000}m³, 인벤 구리 {inv.TotalCount(ItemType.CopperOre)}개, 잔여 {miner.OreRemainder(BlockType.CopperOre):0.0000}");
+            Assert.IsTrue(plan.Applied, plan.Reason);
+            Assert.AreEqual(0.625f, plan.RemovedByMaterial[(int)BlockType.CopperOre], 1e-4f);
+            Assert.AreEqual(1, inv.TotalCount(ItemType.CopperOre), "굴착이 남긴 0.375 + 평탄화 0.625 = 1.0 → 아이템 1개");
+            Assert.AreEqual(0f, miner.OreRemainder(BlockType.CopperOre), 1e-4f);
+            Assert.AreEqual(PlacementGround.Verdict.Ok, PlacementGround.Evaluate(world.Field, cell));
+            yield return null;
+        }
     }
 }
