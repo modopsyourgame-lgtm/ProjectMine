@@ -70,7 +70,7 @@ namespace ProjectMine.Tests
             bootstrap.Inventory.Add(ItemType.Furnace, 2);
 
             var mineCell = new Vector3Int(10, WorldSettings.YOfDepth(5), 10);
-            world.SetBlock(mineCell.x, mineCell.y, mineCell.z, BlockType.Air);   // 자리만 파낸다 — 아래는 그대로 두어 지지가 남는다
+            CellStage.ClearCell(world, mineCell);   // 자리만 파낸다 — 아래는 그대로 두어 지지가 남는다 (자연 지층 = 정수 평면 바닥)
             bool okMine = yard.CanInstallFurnace(mineCell, out string whyMine);
             var installedMine = yard.InstallFurnace(mineCell);
 

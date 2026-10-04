@@ -211,7 +211,9 @@ namespace ProjectMine.Game
             if (view != null)
             {
                 view.ShowStatus(report.Ok
-                    ? $"저장했다 — 바뀐 표본 {report.ChangedSamples:N0}개, {report.Bytes / 1024f:0.0} KB"
+                    ? $"저장했다 — 바뀐 표본 {report.ChangedSamples:N0}개" +
+                      (report.ChangedMaterialSamples > 0 ? $", 바뀐 재질 표본 {report.ChangedMaterialSamples:N0}개" : "") +
+                      $", {report.Bytes / 1024f:0.0} KB"
                     : report.Message);
                 view.SetLoadAvailable(SaveSystem.Exists());
             }
@@ -226,7 +228,9 @@ namespace ProjectMine.Game
             if (report.Ok)
             {
                 AfterLoad?.Invoke();
-                if (view != null) view.ShowStatus($"불러왔다 — 되돌린 표본 {report.RestoredSamples:N0}개");
+                if (view != null)
+                    view.ShowStatus($"불러왔다 — 되돌린 표본 {report.RestoredSamples:N0}개" +
+                                    (report.RestoredMaterialSamples > 0 ? $", 되돌린 재질 표본 {report.RestoredMaterialSamples:N0}개" : ""));
             }
             else if (view != null)
             {

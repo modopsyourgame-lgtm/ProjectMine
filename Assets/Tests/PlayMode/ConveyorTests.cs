@@ -68,8 +68,14 @@ namespace ProjectMine.Tests
 
         // ── 무대 만들기 ───────────────────────────────────────────────────────
 
-        /// <summary>한 칸을 비운다. 아래 칸은 그대로 두므로 벨트가 설 자리가 된다.</summary>
-        void Carve(Vector3Int cell) => World.SetBlock(cell.x, cell.y, cell.z, BlockType.Air);
+        /// <summary>한 칸을 비운다. 아래 칸은 그대로 두므로(자연 지층 = 정수 평면 바닥) 벨트가 설 자리가 된다.</summary>
+        void Carve(Vector3Int cell) => CellStage.ClearCell(World, cell);
+
+        /// <summary>
+        /// 지지 소실 무대: 칸 아래 칸을 통째로 비운다. 굴착(보호를 거친다)이 아니라 **밀도를 직접 쓴다** — 굴착 보호가 생긴 뒤로는
+        /// 곡괭이·드릴 구로는 설치물 바로 아래를 못 깎으므로, "평탄화·치트·직접 편집으로 바닥이 사라진 경우" 를 이 길로 만든다.
+        /// </summary>
+        void RemoveSupportUnder(Vector3Int cell) => CellStage.ClearCell(World, cell + Vector3Int.down);
 
         Vector3Int Cell(int x, int depth, int z) => new Vector3Int(x, WorldSettings.YOfDepth(depth), z);
 
@@ -649,7 +655,7 @@ namespace ProjectMine.Tests
 
             // 세 번째 벨트 아래 블록을 판다
             var victim = line[2];
-            World.SetBlock(victim.x, victim.y - 1, victim.z, BlockType.Air);
+            RemoveSupportUnder(victim);
 
             int removed = Yard.SweepConveyorSupports();
             int after = bootstrap.Inventory.TotalCount(ItemType.ConveyorStraight);
@@ -675,7 +681,7 @@ namespace ProjectMine.Tests
 
             int stacked = Net.Count;
             var bottom = Cell(55, 9, 55);
-            World.SetBlock(bottom.x, bottom.y - 1, bottom.z, BlockType.Air);
+            RemoveSupportUnder(bottom);
 
             int removed = Yard.SweepConveyorSupports();
             Debug.Log($"[검증] 수직 스택 붕괴\n" +
@@ -699,7 +705,7 @@ namespace ProjectMine.Tests
             int before = Total();
 
             // 세 칸 아래를 한꺼번에 판다 — 한 스윕에 셋이 지지를 잃는다
-            foreach (var c in line) World.SetBlock(c.x, c.y - 1, c.z, BlockType.Air);
+            foreach (var c in line) RemoveSupportUnder(c);
             int removed1 = Yard.SweepConveyorSupports();
             int countFull = Net.Count, totalFull = Total();
 
@@ -739,7 +745,7 @@ namespace ProjectMine.Tests
             int Total() => inv.TotalCount(ItemType.ConveyorStraight) + Net.Count;
             int before = Total();
 
-            foreach (var c in line) World.SetBlock(c.x, c.y - 1, c.z, BlockType.Air);
+            foreach (var c in line) RemoveSupportUnder(c);
             int removed1 = Yard.SweepConveyorSupports();
             int leftAfter1 = Net.Count, total1 = Total();
 
@@ -781,7 +787,7 @@ namespace ProjectMine.Tests
             int copperBefore = inv.TotalCount(ItemType.CopperOre) + Net.ItemCount;
 
             foreach (var c in new[] { a, a + Facing.North.Delta(), a + Facing.North.Delta() * 2 })
-                World.SetBlock(c.x, c.y - 1, c.z, BlockType.Air);
+                RemoveSupportUnder(c);
             int removed1 = Yard.SweepConveyorSupports();
             bool oreBeltKept = Net.Has(a);   // 구리를 실은 직진은 구리 자리가 없어 남아야 한다
             int left1 = Net.Count;
@@ -1192,55 +1198,13 @@ namespace ProjectMine.Tests
             Assert.AreEqual((int)ConveyorSpec.ItemsPerSecond, at, "프레임당 진행이 의도와 다르다");
         }
 
-        // ── 광맥 찾기 (MachineTests 와 같은 방식) ─────────────────────────────
+        // ── 광맥 찾기 (VeinStage — 추출기 칸을 파낸 '설치 가능한 무대' 까지 준비한다) ─────────────────────────────
 
-        /// <summary>추출기 칸에서 사방 margin 칸이 맵 안에 드는 광맥. 라인·상자를 둘러 놓는 테스트용.</summary>
-        bool FindVeinWithMargin(int margin, out Vector3Int origin, out BlockType type)
-        {
-            for (int y = WorldSettings.MinY; y < WorldSettings.MaxYExclusive; y++)
-            for (int z = 0; z < WorldSettings.SizeZ; z++)
-            for (int x = 0; x < WorldSettings.SizeX; x++)
-            {
-                if (!VeinDistribution.IsVein(World.GetBlock(x, y, z))) continue;
-                if (!World.TryGetVeinOriginAt(x, y, z, out origin, out type)) continue;
-                var c = Extractor.CellOf(origin);
-                if (c.x - margin < 0 || c.z - margin < 0) continue;
-                if (c.x + margin >= WorldSettings.SizeX || c.z + margin >= WorldSettings.SizeZ) continue;
-                if (c.y >= 0) continue;   // 윗면이 지표면이면 라인 지지가 지상 규칙으로 바뀐다
-                if (!DigExtractorCell(origin)) continue;
-                return true;
-            }
-            origin = default; type = BlockType.Air;
-            return false;
-        }
+        /// <summary>추출기 칸에서 사방 margin 칸이 맵 안에 드는 광맥. 라인·상자를 둘러 놓는 테스트용(윗면이 지표면이면 라인 지지가 지상 규칙으로 바뀐다).</summary>
+        bool FindVeinWithMargin(int margin, out Vector3Int origin, out BlockType type) =>
+            VeinStage.Find(World, out origin, out type, margin: margin);
 
-        bool FindVein(out Vector3Int origin, out BlockType type)
-        {
-            for (int y = WorldSettings.MinY; y < WorldSettings.MaxYExclusive; y++)
-            for (int z = 0; z < WorldSettings.SizeZ; z++)
-            for (int x = 0; x < WorldSettings.SizeX; x++)
-            {
-                if (!VeinDistribution.IsVein(World.GetBlock(x, y, z))) continue;
-                if (!World.TryGetVeinOriginAt(x, y, z, out origin, out type)) continue;
-                if (!DigExtractorCell(origin)) continue;
-                return true;
-            }
-            origin = default; type = BlockType.Air;
-            return false;
-        }
-
-        /// <summary>
-        /// 추출기가 서는 칸(광맥 윗면 정중앙 위)을 파낸다. 자연 광맥은 파기 전엔 이 칸이 흙·돌이라
-        /// 설치가 거부된다 — 플레이어가 파낸 뒤 놓는 것과 같은 무대다. 그 칸이 다른 광맥 블록이면
-        /// 게임에서도 파낼 수 없어 설치 불가이므로 false (그 광맥은 쓰지 않는다).
-        /// </summary>
-        bool DigExtractorCell(Vector3Int origin)
-        {
-            var c = Extractor.CellOf(origin);
-            if (c.y >= 0 || !WorldSettings.InBounds(c.x, c.y, c.z)) return true;
-            if (VeinDistribution.IsVein(World.GetBlock(c.x, c.y, c.z))) return false;
-            World.SetBlock(c.x, c.y, c.z, BlockType.Air);
-            return true;
-        }
+        bool FindVein(out Vector3Int origin, out BlockType type) =>
+            VeinStage.Find(World, out origin, out type);
     }
 }

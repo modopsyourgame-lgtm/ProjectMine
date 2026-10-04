@@ -458,6 +458,8 @@ namespace ProjectMine.Game
             Shop.CartPlaced = () => Yard != null && Yard.CartPlaced;
 
             Interactor.yard = Yard;
+            // 굴착 보호 (B-2): 설치물이 선 칸과 그 아래 지지 바닥은 곡괭이·드릴 구가 깎지 않는다. Yard 는 BuildPlayer 보다 늦게 만들어져 여기서 잇는다.
+            if (Miner != null) Miner.Protection = Yard;
             Interactor.inventoryPanel = InventoryPanel;
             Interactor.hotbar = Hotbar;
             Interactor.ghost = Yard != null ? Yard.Ghost : null;

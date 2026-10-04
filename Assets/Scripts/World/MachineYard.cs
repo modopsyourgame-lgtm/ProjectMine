@@ -11,7 +11,7 @@ namespace ProjectMine.World
     /// 광맥은 2x2x2 덩어리라 어느 칸을 조준하든 같은 원점이 나오므로
     /// (VeinDistribution.TryGetVeinOrigin), 덩어리 옆칸을 짚어 두 대를 놓는 우회가 막힌다.
     /// </summary>
-    public class MachineYard : MonoBehaviour
+    public class MachineYard : MonoBehaviour, IProtectionSource
     {
         public VoxelWorld world;
         /// <summary>
@@ -304,6 +304,35 @@ namespace ProjectMine.World
             return null;
         }
 
+        // ── 굴착 보호 (IProtectionSource) ─────────────────────────────────────
+
+        /// <summary>
+        /// 이 칸의 표본을 깎거나 다듬으면 안 되는가 — **설치물이 선 칸과 그 바로 아래 지지 칸**(<see cref="PlacementGround.OwnedSamples"/> 와 같은 표본 집합).
+        /// 칸에 설치물이 있거나, 바로 위 칸에 설치물이 있어 이 칸이 그 지지 칸이면 참이다. 굴착 구(<see cref="TerrainCarver"/>)가 설치물에 걸치면
+        /// 그 칸의 표본만 남기고 나머지만 깎이고, 조준점이 보호 칸이면 아무것도 안 깎고 사유를 띄운다. 지우려면 철거 모드로 먼저 걷는다(철거는 이 보호를 안 거친다).
+        ///
+        /// **별도 색인을 두지 않는다.** 설치·철거·세이브 복원(<c>Restore*</c> 는 판정을 안 거친다)·<see cref="Clear"/> 어느 경로든 설치물 사전이 곧 진실이라,
+        /// 증분으로 유지하는 보호 집합은 경로 하나만 빠져도 라인이 무너진다. 그래서 묻는 순간 사전들에서 즉석으로 계산한다(칸마다 사전 조회 열몇 번 — 굴착 한 틱에
+        /// 구가 걸치는 칸 상자가 ≤5x5x5 라 무시할 만하다).
+        ///
+        /// 입구 경사로 표면 추종 레일(<see cref="RailKind.SurfaceRamp"/>)은 박스(프리미티브)가 받치므로 지형을 지킬 이유가 없어 제외한다.
+        /// </summary>
+        public bool IsCellProtected(Vector3Int cell) => HasInstallAt(cell) || HasInstallAt(cell + Vector3Int.up);
+
+        /// <summary>이 칸에 설치물(어느 종류든)이 서 있는가. 컨베이어는 <see cref="OccupantOf"/> 가 안 보므로 따로 묻는다.</summary>
+        bool HasInstallAt(Vector3Int cell)
+        {
+            if (Conveyors != null && Conveyors.Has(cell)) return true;
+            if (boxAt.ContainsKey(cell) || extractorCells.Contains(cell)) return true;
+            if (leverAt.ContainsKey(cell) || dockAt.ContainsKey(cell)) return true;
+            if (vendorAt.ContainsKey(cell) || unloaderAt.ContainsKey(cell)) return true;
+            if (furnaceAt.ContainsKey(cell) || casterAt.ContainsKey(cell) || combinerAt.ContainsKey(cell)) return true;
+            // 레일은 표면 추종(입구 경사로 박스가 받침)만 빼고 지킨다. 경사 레일은 자기 칸 + 출구 칸(c+d+up)과 각각의 아래 지지 칸까지 지켜야 한다 —
+            // 출구 칸 확장은 rails 슬라이스가 여기에 붙인다(예: Rails.IsRampExit(cell) 같은 호출). 지금은 레일 칸 자신과 그 아래 지지 칸만 지킨다.
+            if (Rails != null && Rails.TryGet(cell, out var piece) && piece.Kind != RailKind.SurfaceRamp) return true;
+            return false;
+        }
+
         /// <summary>레일 설치 판정용 — 레일 자신은 RailNetwork 가 이미 보므로 벨트까지만.</summary>
         string RailOccupantOf(Vector3Int cell)
         {
@@ -461,24 +490,12 @@ namespace ProjectMine.World
         ///
         /// 예전에는 InstallBox 가 "이미 상자가 있나" 만 보고 바로 놓았다. 지형을 안 보니
         /// 점프 중에 놓으면 공중에 뜨고, 벽을 보고 놓으면 바위 속으로 들어갔다.
-        /// 컨베이어와 **같은 지지·점유 규칙**을 쓴다 — 둘 다 바닥에 놓는 물건이다.
+        /// 컨베이어와 **같은 지지·점유 규칙**을 쓴다 — 둘 다 바닥에 놓는 물건이다(<see cref="CheckFloorCell"/>).
         /// </summary>
         public bool CanInstallBox(Vector3Int cell, out string reason)
         {
             if (boxAt.TryGetValue(cell, out var existing)) { reason = $"이미 {Korean.Subject(existing.DisplayName)} 있다"; return false; }
-            if (Conveyors == null) { reason = null; return true; }
-
-            if (cell.y == 0 && SurfaceWorld.IsGroundPlaneCell(cell) && SurfaceWorld.IsPondCell(cell)) { reason = ConveyorNetwork.PondReason; return false; }
-            if (!ConveyorSettings.InBoundsWithSurface(cell)) { reason = "여기엔 놓을 수 없다"; return false; }
-            if (SurfaceWorld.IsBlockedByStructure(cell, out reason)) return false;
-            if (!Conveyors.IsCellFree(cell)) { reason = "블록 안에는 놓을 수 없다"; return false; }
-            if (extractorCells.Contains(cell)) { reason = "추출기가 있는 칸이다"; return false; }
-            string occupant = OccupantOf(cell);   // 2c: 레일·레버·하역장 칸에도 못 놓는다 (반대 방향과 대칭)
-            if (occupant != null) { reason = $"{Korean.Subject(occupant)} 있는 칸이다"; return false; }
-            if (!Conveyors.HasSupport(cell)) { reason = "바닥이 필요하다 (고체 블록 위에만)"; return false; }
-
-            reason = null;
-            return true;
+            return CheckFloorCell(cell, out reason);
         }
 
         /// <summary>
@@ -581,7 +598,8 @@ namespace ProjectMine.World
         /// <summary>
         /// 판매기를 놓을 수 있는가. **지상(y ≥ 0)** 인지부터 본다 — 광산 안이면 다른 사유(블록 안·바닥
         /// 없음 등)가 먼저 통과해 버릴 수 있어서, 이 검사가 나머지보다 앞서야 한다(SPEC 15장).
-        /// 그 외 규칙은 상자와 같다(상점 건물 안·웅덩이 거부, 고체 블록 위에만).
+        /// 그 외 규칙은 상자와 같다(상점 건물 안·웅덩이 거부, 평평하고 단단한 바닥 위에만 — <see cref="CheckFloorCell"/>).
+        /// "지상" 은 y ≥ 0 이라 **광산 윗면(y=0) 발자국 칸**에는 놓인다(B-2에서 광산 안 설치 차단이 걷혔다).
         /// </summary>
         public const string VendorGroundOnlyReason = "지상에만 놓을 수 있다";
 
@@ -589,19 +607,7 @@ namespace ProjectMine.World
         {
             if (cell.y < 0) { reason = VendorGroundOnlyReason; return false; }
             if (vendorAt.ContainsKey(cell)) { reason = "이미 판매기가 있다"; return false; }
-            if (Conveyors == null) { reason = null; return true; }
-
-            if (cell.y == 0 && SurfaceWorld.IsGroundPlaneCell(cell) && SurfaceWorld.IsPondCell(cell)) { reason = ConveyorNetwork.PondReason; return false; }
-            if (!ConveyorSettings.InBoundsWithSurface(cell)) { reason = "여기엔 놓을 수 없다"; return false; }
-            if (SurfaceWorld.IsBlockedByStructure(cell, out reason)) return false;
-            if (!Conveyors.IsCellFree(cell)) { reason = "블록 안에는 놓을 수 없다"; return false; }
-            if (extractorCells.Contains(cell)) { reason = "추출기가 있는 칸이다"; return false; }
-            string occupant = OccupantOf(cell);
-            if (occupant != null) { reason = $"{Korean.Subject(occupant)} 있는 칸이다"; return false; }
-            if (!Conveyors.HasSupport(cell)) { reason = "바닥이 필요하다 (고체 블록 위에만)"; return false; }
-
-            reason = null;
-            return true;
+            return CheckFloorCell(cell, out reason);
         }
 
         public Vendor InstallVendor(Vector3Int cell, int fromSlot = -1)
@@ -664,24 +670,12 @@ namespace ProjectMine.World
         public bool CanInstallCaster(Vector3Int cell, out string reason) => CanInstallSmelter(cell, "주조기", out reason);
         public bool CanInstallCombiner(Vector3Int cell, out string reason) => CanInstallSmelter(cell, "조합기", out reason);
 
-        /// <summary>용광로·주조기·조합기 공통 자리 판정 — 상자와 같은 규칙(위치 제한 없음).</summary>
+        /// <summary>용광로·주조기·조합기 공통 자리 판정 — 상자와 같은 규칙(위치 제한 없음, <see cref="CheckFloorCell"/>).</summary>
         bool CanInstallSmelter(Vector3Int cell, string displayName, out string reason)
         {
             if (furnaceAt.ContainsKey(cell) || casterAt.ContainsKey(cell) || combinerAt.ContainsKey(cell))
             { reason = $"이미 {Korean.Subject(displayName)} 있다"; return false; }
-            if (Conveyors == null) { reason = null; return true; }
-
-            if (cell.y == 0 && SurfaceWorld.IsGroundPlaneCell(cell) && SurfaceWorld.IsPondCell(cell)) { reason = ConveyorNetwork.PondReason; return false; }
-            if (!ConveyorSettings.InBoundsWithSurface(cell)) { reason = "여기엔 놓을 수 없다"; return false; }
-            if (SurfaceWorld.IsBlockedByStructure(cell, out reason)) return false;
-            if (!Conveyors.IsCellFree(cell)) { reason = "블록 안에는 놓을 수 없다"; return false; }
-            if (extractorCells.Contains(cell)) { reason = "추출기가 있는 칸이다"; return false; }
-            string occupant = OccupantOf(cell);
-            if (occupant != null) { reason = $"{Korean.Subject(occupant)} 있는 칸이다"; return false; }
-            if (!Conveyors.HasSupport(cell)) { reason = "바닥이 필요하다 (고체 블록 위에만)"; return false; }
-
-            reason = null;
-            return true;
+            return CheckFloorCell(cell, out reason);
         }
 
         public Furnace InstallFurnace(Vector3Int cell, int fromSlot = -1)
@@ -855,22 +849,34 @@ namespace ProjectMine.World
         //  3) **버퍼가 없다** — 철거해도 돌려줄 내용물이 없다(인벤에 아이템 하나 들어갈 자리만 본다).
 
         /// <summary>
-        /// 바닥에 놓는 1칸 설치물의 공통 자리 판정 — 웅덩이·경계·상점 건물·블록 안·추출기 칸·다른 설치물·바닥.
-        /// 상자(<see cref="CanInstallBox"/>)·판매기·용광로가 각자 복사해 둔 것과 같은 규칙이다(위치 제한 없음).
+        /// 바닥에 놓는 1칸 설치물의 공통 자리 판정 — 상자·판매기·용광로·주조기·조합기·언로더가 전부 이 하나를 쓴다(예전엔 각자 복사본이었다).
+        /// 컨베이어 판정(<see cref="ConveyorNetwork.CanPlace"/>)과 같은 순서·같은 지형 질의다. 각 설치물 고유의 첫 검사(이미 있다 / 판매기 지상 한정)는 호출한 쪽이 먼저 한다.
+        /// <c>Conveyors == null</c>(리그)이면 지형·점유를 안 보고 통과한다.
         /// </summary>
         bool CheckFloorCell(Vector3Int cell, out string reason)
         {
             reason = null;
             if (Conveyors == null) return true;
+            return CheckFloorChain(cell, out reason);
+        }
 
+        /// <summary>
+        /// 자리 판정 사슬 본체 — **웅덩이 → 경계 → 상점 건물 → 칸이 막힘(벨트·지형) → 다른 설치물 → 지지** 순서다.
+        /// 점유 검사가 지지(지형) 검사보다 **먼저**라 "추출기 자리에 X 가 있다" 같은 문구가 지형 사유에 가려지지 않는다.
+        /// 막힘·지지의 지형 질의는 <see cref="ConveyorNetwork.IsCellFree"/> / <see cref="ConveyorNetwork.CheckSupport"/> 한 곳이 하고 거기서
+        /// <see cref="PlacementGround"/> 를 부른다 — 설치물 12종이 같은 판정을 쓴다. 벨트가 이미 있는 칸은 "블록 안에는 놓을 수 없다" 로 나온다(예전 그대로).
+        /// 레버·하역장(<see cref="CanInstallStation"/>)은 <c>Conveyors == null</c> 이어도 이 사슬을 타되 지형 두 줄(막힘·지지)만 건너뛴다.
+        /// </summary>
+        bool CheckFloorChain(Vector3Int cell, out string reason)
+        {
             if (cell.y == 0 && SurfaceWorld.IsGroundPlaneCell(cell) && SurfaceWorld.IsPondCell(cell)) { reason = ConveyorNetwork.PondReason; return false; }
-            if (!ConveyorSettings.InBoundsWithSurface(cell)) { reason = "여기엔 놓을 수 없다"; return false; }
+            if (!ConveyorSettings.InBoundsWithSurface(cell)) { reason = PlacementGround.OutOfMineReason; return false; }
             if (SurfaceWorld.IsBlockedByStructure(cell, out reason)) return false;
-            if (!Conveyors.IsCellFree(cell)) { reason = "블록 안에는 놓을 수 없다"; return false; }
-            if (extractorCells.Contains(cell)) { reason = "추출기가 있는 칸이다"; return false; }
-            string occupant = OccupantOf(cell);
+            if (Conveyors != null && !Conveyors.IsCellFree(cell)) { reason = PlacementGround.BuriedReason; return false; }
+            string occupant = OccupantOf(cell);   // 추출기 칸·레일·레버·하역장 …도 여기서 걸린다 (반대 방향 판정과 대칭)
             if (occupant != null) { reason = $"{Korean.Subject(occupant)} 있는 칸이다"; return false; }
-            if (!Conveyors.HasSupport(cell)) { reason = "바닥이 필요하다 (고체 블록 위에만)"; return false; }
+            if (Conveyors != null && !Conveyors.CheckSupport(cell, out reason)) return false;
+            reason = null;
             return true;
         }
 
@@ -1282,8 +1288,10 @@ namespace ProjectMine.World
         /// 자리가 생기면 다음 스윕(0.25초)이 회수한다. 산 물건은 어떤 경로로도 사라지지 않는다.
         /// 예전엔 걷어낸 뒤에 인벤에 넣어 보고 못 넣으면 잃었다.
         ///
-        /// 매 SetBlock 마다 이벤트를 쏘지 않고 주기로 훑는 이유: 굴착 말고도 세이브 복원(VoxelDelta)이
-        /// 한 번에 수만 칸을 바꾸고, 치트도 블록을 바꾼다. 어느 경로로 지형이 바뀌든 같은 검사로 잡힌다.
+        /// 지형이 바뀔 때마다 이벤트를 쏘지 않고 주기로 훑는 이유: 굴착 말고도 세이브 복원(VoxelDelta)이
+        /// 한 번에 수만 표본을 바꾸고, 치트도 지형을 바꾼다. 어느 경로로 지형이 바뀌든 같은 검사로 잡힌다.
+        /// 판정은 <see cref="ConveyorNetwork.SweepUnsupported"/> — 설치 판정보다 느슨하다(받치는 게 남아 있기만 하면 둔다).
+        /// 굴착은 설치물과 지지 칸을 깎지 못하니(<see cref="IsCellProtected"/>) 이 스윕이 걷는 것은 평탄화·직접 편집·치트처럼 보호를 거치지 않고 바닥이 사라진 경우다.
         /// </summary>
         public int SweepConveyorSupports()
         {
@@ -1700,13 +1708,7 @@ namespace ProjectMine.World
         {
             railCell = default; toRail = facing;
             string notFound = endOnly ? RailEndOnlyReason : RailSideOnlyReason;
-            if (cell.y == 0 && SurfaceWorld.IsGroundPlaneCell(cell) && SurfaceWorld.IsPondCell(cell)) { reason = ConveyorNetwork.PondReason; return false; }
-            if (!ConveyorSettings.InBoundsWithSurface(cell)) { reason = "여기엔 놓을 수 없다"; return false; }
-            if (SurfaceWorld.IsBlockedByStructure(cell, out reason)) return false;
-            if (Conveyors != null && !Conveyors.IsCellFree(cell)) { reason = "블록 안에는 놓을 수 없다"; return false; }
-            string occupant = OccupantOf(cell);
-            if (occupant != null) { reason = $"{Korean.Subject(occupant)} 있는 칸이다"; return false; }
-            if (Conveyors != null && !Conveyors.HasSupport(cell)) { reason = "바닥이 필요하다 (고체 블록 위에만)"; return false; }
+            if (!CheckFloorChain(cell, out reason)) return false;   // 리그(Conveyors == null)면 지형 두 줄만 건너뛴다
             if (Rails == null) { reason = notFound; return false; }
 
             bool found = false;

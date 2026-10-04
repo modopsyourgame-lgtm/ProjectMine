@@ -81,8 +81,8 @@ namespace ProjectMine.Tests
 
         Vector3Int Cell(int x, int depth, int z) => new Vector3Int(x, WorldSettings.YOfDepth(depth), z);
         Vector3Int Ground(int offset, int dz = 0) => new Vector3Int((int)SurfaceWorld.ValleyX + offset, 0, (int)SurfaceWorld.LaneZ + dz);
-        void Carve(Vector3Int c) => World.SetBlock(c.x, c.y, c.z, BlockType.Air);
-        void Carve2(Vector3Int c) { Carve(c); Carve(c + Vector3Int.up); }
+        void Carve(Vector3Int c) => CellStage.ClearCell(World, c);
+        void Carve2(Vector3Int c) => CellStage.ClearColumn(World, c);
 
         /// <summary>땅속 칸이면 사람 키 2칸을 판다. 지상(y ≥ 0)은 파지 않는다 — 복셀이 아니다.</summary>
         void Prep(Vector3Int c) { if (c.y < 0) Carve2(c); }
