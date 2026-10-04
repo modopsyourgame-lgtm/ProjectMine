@@ -14,15 +14,6 @@ namespace ProjectMine.Voxel
         public BlockType Type;
 
         public float Distance;
-
-        /// <summary>
-        /// 레거시 1m 칸 좌표 — 맞은 점 바로 안쪽(고체 쪽) 칸. 설치물 쪽 코드(B-2 대상)가 칸 단위로 조준을 읽는 호환용이다.
-        /// 새 지형 코드(깎기·표시)는 <see cref="Point"/> 와 <see cref="Normal"/> 을 쓴다.
-        /// </summary>
-        public Vector3Int Block;
-
-        /// <summary>레거시 칸 법선 — <see cref="Normal"/> 에서 절댓값이 가장 큰 축 하나만 남긴 ±1 벡터.</summary>
-        public Vector3Int BlockNormal;
     }
 
     /// <summary>
@@ -53,7 +44,6 @@ namespace ProjectMine.Voxel
                 {
                     Point = origin, Normal = Vector3.zero, Distance = 0f,
                     Type = field.MaterialNear(origin),
-                    Block = FloorToInt(origin), BlockNormal = Vector3Int.zero,
                 };
                 return true;
             }
@@ -74,17 +64,8 @@ namespace ProjectMine.Voxel
                     Vector3 point = origin + direction * hi;
                     Vector3 normal = field.SurfaceNormal(point);
                     BlockType type = field.MaterialNear(point - normal * (WorldSettings.SampleSize * 0.3f));
-                    Vector3Int axis = DominantAxis(normal);
 
-                    hit = new VoxelHit
-                    {
-                        Point = point, Normal = normal, Type = type, Distance = hi,
-                        BlockNormal = axis,
-                        Block = new Vector3Int(
-                            Mathf.FloorToInt(point.x - axis.x * 0.25f),
-                            Mathf.FloorToInt(point.y - axis.y * 0.25f),
-                            Mathf.FloorToInt(point.z - axis.z * 0.25f)),
-                    };
+                    hit = new VoxelHit { Point = point, Normal = normal, Type = type, Distance = hi };
                     return true;
                 }
 
@@ -100,17 +81,6 @@ namespace ProjectMine.Voxel
                 p.y < WorldSettings.MinY || p.y > 0.5f)
                 return 0f;
             return field.Sample(p);
-        }
-
-        static Vector3Int FloorToInt(Vector3 p) =>
-            new Vector3Int(Mathf.FloorToInt(p.x), Mathf.FloorToInt(p.y), Mathf.FloorToInt(p.z));
-
-        static Vector3Int DominantAxis(Vector3 n)
-        {
-            float ax = Mathf.Abs(n.x), ay = Mathf.Abs(n.y), az = Mathf.Abs(n.z);
-            if (ay >= ax && ay >= az) return new Vector3Int(0, n.y >= 0f ? 1 : -1, 0);
-            if (ax >= az) return new Vector3Int(n.x >= 0f ? 1 : -1, 0, 0);
-            return new Vector3Int(0, 0, n.z >= 0f ? 1 : -1);
         }
     }
 }

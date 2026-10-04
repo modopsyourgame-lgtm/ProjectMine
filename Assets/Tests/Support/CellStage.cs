@@ -5,15 +5,16 @@ using UnityEngine;
 namespace ProjectMine.Tests
 {
     /// <summary>
-    /// 테스트 무대 도우미 — **1m 정수 칸(Vector3Int)** 단위로 밀도 지형을 읽고 쓴다. 옛 <c>VoxelWorld.SetBlock/GetBlock/CountSolid</c>
-    /// (B-1 호환 층)의 테스트 전용 1:1 대체다. 호환 층이 사라져도 이 클래스만 남아 설치물·이동·조준 테스트가 무대를 만든다.
+    /// 테스트 무대 도우미 — **1m 정수 칸(Vector3Int)** 단위로 밀도 지형을 읽고 쓴다. B-1 에서 임시로 두었던 칸 단위 호환 층
+    /// (VoxelWorld 의 칸 읽기·쓰기·고체 칸 세기)을 테스트 전용으로 1:1 대체한 것이다. 호환 층은 B-2 정리에서 지워졌고, 이 클래스가
+    /// 설치물·이동·조준 테스트의 무대를 만든다.
     ///
     /// 규약 (세 헬퍼가 규약이 달라 생기던 off-by-one 을 여기서 끊는다):
     ///  - 칸 (x,y,z) = [x,x+1]x[y,y+1]x[z,z+1]. 칸 하나 = 표본 <see cref="WorldSettings.SamplesPerMeter"/>^3 개(2x2x2).
-    ///    표본 범위는 옛 SetBlock 과 같은 식으로 센다: i0 = x*SamplesPerMeter, j0 = (y-MinY)*SamplesPerMeter. **리터럴 2 를 쓰지 않는다.**
+    ///    표본 범위는 옛 칸 쓰기와 같은 식으로 센다: i0 = x*SamplesPerMeter, j0 = (y-MinY)*SamplesPerMeter. **리터럴 2 를 쓰지 않는다.**
     ///  - float 상자를 받지 않는다 — 정수 칸만. 그래서 양끝 포함/반열림 경계 규약 차이가 끼어들 틈이 없다.
-    ///  - 쓰기는 호출 뒤 <see cref="VoxelWorld.MarkDirtyRange"/> 까지 한다(바뀐 게 있을 때만). <see cref="VoxelWorld.FlushDirtyChunks"/> 는 호출자 몫이다(옛 SetBlock 과 같다).
-    ///  - 맵 밖 칸(<see cref="WorldSettings.InBounds"/> 가 거짓)은 옛 SetBlock 처럼 **건드리지 않는다**(단일 칸은 false). 상자는 맵에 걸친 부분만 쓴다.
+    ///  - 쓰기는 호출 뒤 <see cref="VoxelWorld.MarkDirtyRange"/> 까지 한다(바뀐 게 있을 때만). <see cref="VoxelWorld.FlushDirtyChunks"/> 는 호출자 몫이다(옛 칸 쓰기와 같다).
+    ///  - 맵 밖 칸(<see cref="WorldSettings.InBounds"/> 가 거짓)은 옛 칸 쓰기처럼 **건드리지 않는다**(단일 칸은 false). 상자는 맵에 걸친 부분만 쓴다.
     ///    그래서 지표 위 칸(y ≥ 0)을 <see cref="ClearColumn"/> 으로 비워도 안전하다.
     ///  - NUnit 을 쓰지 않는다 — EditMode·PlayMode 테스트 어셈블리가 같이 참조하는 순수 도우미다.
     ///
@@ -117,11 +118,11 @@ namespace ProjectMine.Tests
             return cells;
         }
 
-        // ── 읽기 (옛 GetBlock 의미 그대로) ──
+        // ── 읽기 (옛 칸 읽기 의미 그대로) ──
 
         /// <summary>
         /// 칸의 대표 재질. 칸 표본 전부의 평균 밀도가 0.5 이상이면 고체이고 재질은 고체 표본 중 가장 많은 것(동률이면 광석·광맥 우선).
-        /// 맵 밖은 Air. **옛 <c>VoxelWorld.GetBlock</c> 과 같은 값을 낸다**(호환 층이 살아 있는 동안 CellStageLegacyEquivalenceTests 가 맵 전체 262,144 칸에서 증명했다).
+        /// 맵 밖은 Air. **B-1 호환 층의 칸 읽기와 같은 값을 낸다**(호환 층이 살아 있던 동안 일회용 동등성 테스트가 맵 전체 262,144 칸에서 증명했다).
         /// </summary>
         public static BlockType TypeOf(VoxelWorld w, Vector3Int c)
         {
@@ -297,7 +298,7 @@ namespace ProjectMine.Tests
 
         // ── 내부 ──
 
-        /// <summary>정수 칸 상자를 표본 범위(양 끝 포함)로. 맵에 걸친 부분만(없으면 false) — 옛 SetBlock 의 InBounds 규약을 상자로 확장한 것.</summary>
+        /// <summary>정수 칸 상자를 표본 범위(양 끝 포함)로. 맵에 걸친 부분만(없으면 false) — 옛 칸 쓰기의 InBounds 규약을 상자로 확장한 것.</summary>
         static bool SampleBox(Vector3Int min, Vector3Int size, out int i0, out int j0, out int k0, out int i1, out int j1, out int k1)
         {
             i0 = Mathf.Max(0, min.x * N);

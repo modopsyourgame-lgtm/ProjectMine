@@ -60,7 +60,7 @@ namespace ProjectMine.Tests
         {
             Vector3Int back = facing.Opposite().Delta();
             var wall = cell + facing.Delta();
-            CellStage.FillCell(b.World, wall, BlockType.WeakStone);   // 옛 SetBlock(wall, WeakStone) — y=-1 칸이면 표면이 솟는다(CellStage 지표층 함정)
+            CellStage.FillCell(b.World, wall, BlockType.WeakStone);   // 칸 하나를 Full 로 — y=-1 칸이면 표면이 솟는다(CellStage 지표층 함정)
             Clear(b.World, cell + back, cell);
             Stand(b, cell + back, facing);
             LookAt(b, new Vector3(wall.x + 0.5f, wall.y + 0.5f, wall.z + 0.5f) - (Vector3)facing.Delta() * 0.5f);

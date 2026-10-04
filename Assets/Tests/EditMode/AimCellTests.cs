@@ -7,7 +7,7 @@ namespace ProjectMine.Tests
     /// <summary>
     /// 조준 칸 순수 함수 <see cref="AimCell.FromHit"/> 의 단위 테스트 (B-2 aim-cell). Unity 월드가 필요 없다 — 점·법선만 넣는다.
     ///
-    /// 이 함수는 옛 <c>hit.Block + hit.BlockNormal</c>(= <c>PlayerMiner.PlacementCell</c>)과 **같은 칸**을 내야 한다. 그래서 이 파일은
+    /// 이 함수는 B-1 임시 호환 층이 내던 설치 칸(맞은 점 안쪽 칸 + 법선 지배 축)과 **같은 칸**을 낸다(그 층의 필드는 B-2 정리에서 지웠다). 그래서 이 파일은
     ///  (1) 옛 공식을 아래 <see cref="Legacy"/> 에 그대로 옮겨 두고 무작위 점·법선으로 비교하고(공식 수준의 오라클),
     ///  (2) 칸 경계가 어디에 있는지(정수 평면에서 0.25m 떨어진 곳 = 반올림 잡음에 안 흔들린다, 경계 자체는 정수+0.25)를 못 박는다.
     /// 진짜 레이캐스트가 낸 히트로 같은 비교를 하는 쪽은 PlayMode 의 AimCellEquivalenceTests 다.
@@ -17,7 +17,7 @@ namespace ProjectMine.Tests
         const float Noise = 1e-3f;
         static readonly float Diag = Mathf.Sqrt(0.5f);   // 45° 법선의 성분 (0.70710678)
 
-        // ── 옛 공식 (VoxelRaycast.cs 의 Block/BlockNormal + PlayerMiner.PlacementCell) — 오라클 복사본 ──
+        // ── 옛 공식 (B-1 호환 층이 레이캐스트와 미너에서 계산하던 설치 칸 — 지금은 지워졌다) — 오라클 복사본 ──
 
         static Vector3Int LegacyAxis(Vector3 n)
         {
@@ -35,7 +35,7 @@ namespace ProjectMine.Tests
                 Mathf.FloorToInt(p.x - axis.x * 0.25f),
                 Mathf.FloorToInt(p.y - axis.y * 0.25f),
                 Mathf.FloorToInt(p.z - axis.z * 0.25f));
-            return block + axis;   // PlacementCell = TargetBlock + TargetNormal
+            return block + axis;   // 설치 칸 = 맞은 점 안쪽 칸 + 법선 지배 축
         }
 
         static int Floor(float v) => Mathf.FloorToInt(v);
@@ -221,7 +221,7 @@ namespace ProjectMine.Tests
         [Test]
         public void 법선이_0_이면_점이_속한_칸이다()
         {
-            // 시작점이 이미 고체 안일 때 옛 레이캐스트가 주던 약속: Block=floor(origin), BlockNormal=0.
+            // 시작점이 이미 고체 안일 때 옛 레이캐스트가 주던 약속: 안쪽 칸=floor(origin), 법선 축=0.
             Assert.AreEqual(Vector3Int.zero, AimCell.AxisOf(Vector3.zero));
             Assert.AreEqual(new Vector3Int(3, -5, 7), AimCell.FromHit(new Vector3(3.2f, -4.1f, 7.9f), Vector3.zero));
             Assert.AreEqual(new Vector3Int(-1, -1, -1), AimCell.FromHit(new Vector3(-0.001f, -0.999f, -0.5f), Vector3.zero));

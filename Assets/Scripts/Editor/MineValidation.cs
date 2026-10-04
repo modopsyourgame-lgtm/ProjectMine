@@ -180,6 +180,81 @@ namespace ProjectMine.EditorTools
             return failures;
         }
 
+        // ─────────────────────────────────────────────────────────────────────────────
+        // 칸 단위 지형 편집 (스크린샷 장면용)
+        //
+        // B-1 에서 임시로 두었던 칸 단위 호환 층(대량 굴착 유틸과 VoxelWorld 의 칸 읽기·쓰기)은 B-2 정리에서 걷었다. 장면이 쓰는 최소한만 여기에 둔다.
+        // Editor 어셈블리는 테스트 도우미(CellStage)를 못 보므로 같은 규약 — 정수 칸 하나 = 표본 2x2x2, 쓰기는 직접 밀도·재질 — 을 production API 로 다시 쓴다.
+        // 경사 레일 계단처럼 "바닥이 평평해야 놓이는" 장면은 게임과 같은 평탄화(TerrainFlattener)로 짠다.
+        // ─────────────────────────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// 칸 상자(min 에서 size 칸)의 고체 칸을 전부 비운다 — 표본 8개의 밀도를 0 으로, 재질은 그대로. 메쉬 재생성은 호출한 쪽 몫이다.
+        /// 칸 표본의 평균 밀도가 Iso 이상이던 칸만 센다(옛 호환 층의 "고체였던 칸 수"). 맵 밖 칸은 건너뛴다.
+        /// </summary>
+        static int CarveCells(VoxelWorld world, Vector3Int min, Vector3Int size)
+        {
+            const int n = WorldSettings.SamplesPerMeter;
+            var density = world.Field.Density;
+            int count = 0;
+            for (int y = 0; y < size.y; y++)
+            for (int z = 0; z < size.z; z++)
+            for (int x = 0; x < size.x; x++)
+            {
+                var c = new Vector3Int(min.x + x, min.y + y, min.z + z);
+                if (!WorldSettings.InBounds(c.x, c.y, c.z)) continue;
+                PlacementGround.Base(c, out int i0, out int j0, out int k0);
+
+                long sum = 0;
+                for (int dk = 0; dk < n; dk++)
+                for (int dj = 0; dj < n; dj++)
+                for (int di = 0; di < n; di++)
+                    sum += density[DensityField.Index(i0 + di, j0 + dj, k0 + dk)];
+                if (sum < (long)DensityScale.Iso * n * n * n) continue;
+
+                for (int dk = 0; dk < n; dk++)
+                for (int dj = 0; dj < n; dj++)
+                for (int di = 0; di < n; di++)
+                    density[DensityField.Index(i0 + di, j0 + dj, k0 + dk)] = 0;
+                world.MarkDirtyRange(i0, j0, k0, i0 + n - 1, j0 + n - 1, k0 + n - 1);
+                count++;
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// 칸 하나를 type 재질로 채운다 — 밀도는 자연 지층 규약값(<c>FromSignedDistance(표본 y)</c>)이라 깊은 칸은 Full 이고
+        /// 지표 칸(y=-1)은 윗 표본층이 0.75 로 남는다(Full 로 덮으면 표면이 +8cm 솟아 그 위 칸이 "바닥이 평평하지 않다" 가 된다). 맵 밖이면 아무 일도 없다.
+        /// </summary>
+        static void PaintCell(VoxelWorld world, Vector3Int c, BlockType type)
+        {
+            const int n = WorldSettings.SamplesPerMeter;
+            if (!WorldSettings.InBounds(c.x, c.y, c.z)) return;
+            PlacementGround.Base(c, out int i0, out int j0, out int k0);
+            for (int dk = 0; dk < n; dk++)
+            for (int dj = 0; dj < n; dj++)
+            for (int di = 0; di < n; di++)
+            {
+                int idx = DensityField.Index(i0 + di, j0 + dj, k0 + dk);
+                world.Field.Density[idx] = DensityScale.FromSignedDistance(WorldSettings.SampleCenterY(j0 + dj));
+                world.Field.Material[idx] = (byte)type;
+            }
+            world.MarkDirtyRange(i0, j0, k0, i0 + n - 1, j0 + n - 1, k0 + n - 1);
+        }
+
+        /// <summary>
+        /// 게임과 같은 평탄화(<see cref="TerrainFlattener"/>)로 칸 하나를 설치 가능 상태로 다듬는다 — 드릴을 든 채, 인벤 제한·보호·서 있는 자리 검사 없음.
+        /// 거부되면 사유를 경고로 남기고 false (장면이 조용히 빈 채로 찍히지 않게).
+        /// </summary>
+        static bool FlattenCell(VoxelWorld world, Vector3Int c)
+        {
+            var ctx = new FlattenContext { Tier = PickaxeTier.Drill, HasPickaxe = true };
+            var plan = TerrainFlattener.TryFlatten(world, c, ctx);
+            if (plan.Ok) return true;
+            Debug.LogWarning($"[검증] 평탄화 {c} 거부: {plan.Reason}");
+            return false;
+        }
+
         // ── 장면 도구 ──
 
         static TerrainScene NewTerrainScene(string name)
@@ -1025,7 +1100,7 @@ namespace ProjectMine.EditorTools
                 world.Generate();
 
                 // 모든 지층이 한 화면에 보이도록 단면을 낸다. 바닥 암반(깊이 38~39)은 남겨둔다.
-                int carved = VoxelEdit.CarveBox(world,
+                int carved = CarveCells(world,
                     new Vector3Int(24, WorldSettings.YOfDepth(37), 24),
                     new Vector3Int(16, 38, 16));
                 world.FlushDirtyChunks();
@@ -1427,13 +1502,17 @@ namespace ProjectMine.EditorTools
                       new Vector3(SurfaceWorld.TrenchStartX + 6f, -3.5f, z + 0.5f),
                       "지상에서 경사로를 내려다본 눈높이. 레일 두 줄과 침목이 경사면에 붙어 내려간다");
 
-                // ── 2) 지하 45° 경사 레일 계단: 보이도록 큰 공동을 파고 디딤 블록만 남긴다 ──
+                // ── 2) 지하 45° 경사 레일 계단: 보이도록 큰 공동을 파고, 게임과 같은 평탄화로 계단 칸을 다듬는다 ──
+                // 칸 (29, baseY) 은 계단 앞 평 레일 자리, (30+i, baseY+i) 가 경사 레일 칸 i 이자 앞 칸의 디딤 — 바닥 평면이 칸 바닥(y)에 서고 칸 + 위 칸이 빈다.
                 var pocketOrigin = new Vector3Int(28, WorldSettings.YOfDepth(14), 40);
-                VoxelEdit.CarveBox(world, pocketOrigin, new Vector3Int(16, 13, 10));   // x 28~43, 깊이 2~14, z 40~49
+                CarveCells(world, pocketOrigin, new Vector3Int(16, 13, 10));   // x 28~43, 깊이 2~14, z 40~49
                 var stairs = new System.Collections.Generic.List<Vector3Int>();
                 int baseY = WorldSettings.YOfDepth(13);
-                for (int i = 0; i <= 8; i++) world.SetBlock(30 + i, baseY - 1 + i, 44, BlockType.WeakStone);   // 지지 + 디딤
+                int flattened = FlattenCell(world, new Vector3Int(29, baseY, 44)) ? 1 : 0;
+                for (int i = 0; i <= 8; i++)
+                    if (FlattenCell(world, new Vector3Int(30 + i, baseY + i, 44))) flattened++;
                 world.FlushDirtyChunks();
+                Debug.Log($"[검증] 레일 데모 2 — 평탄화로 계단 10칸 중 {flattened}칸을 다듬었다");
                 rails.Place(new Vector3Int(29, baseY, 44), RailKind.Flat, Facing.East);
                 for (int i = 0; i < 8; i++)
                 {
@@ -1814,7 +1893,7 @@ namespace ProjectMine.EditorTools
                 world.Generate();
 
                 // 깊이 25(암반층 B 근처) ~ 63(맵 최하단) 전부가 한 화면에 보이도록 단면을 낸다.
-                int carved = VoxelEdit.CarveBox(world,
+                int carved = CarveCells(world,
                     new Vector3Int(24, WorldSettings.YOfDepth(63), 24),
                     new Vector3Int(16, 63 - 25 + 1, 16));
                 world.FlushDirtyChunks();
@@ -1837,9 +1916,9 @@ namespace ProjectMine.EditorTools
 
                 // 다이아몬드·에메랄드 색 비교용 — 단면 벽(x=40)에 심는다. 대조군으로 금도 함께 심는다.
                 int z = 30;
-                world.SetBlock(40, WorldSettings.YOfDepth(45), z, BlockType.DiamondOre);
-                world.SetBlock(40, WorldSettings.YOfDepth(50), z, BlockType.EmeraldOre);
-                world.SetBlock(40, WorldSettings.YOfDepth(55), z, BlockType.GoldOre);
+                PaintCell(world, new Vector3Int(40, WorldSettings.YOfDepth(45), z), BlockType.DiamondOre);
+                PaintCell(world, new Vector3Int(40, WorldSettings.YOfDepth(50), z), BlockType.EmeraldOre);
+                PaintCell(world, new Vector3Int(40, WorldSettings.YOfDepth(55), z), BlockType.GoldOre);
                 world.FlushDirtyChunks();
 
                 Shoot(cam, outputDir, "59_diamond_emerald_colors.png",
@@ -2086,12 +2165,13 @@ namespace ProjectMine.EditorTools
                 for (int z = 8; z < WorldSettings.SizeZ - 8; z++)
                 for (int x = 8; x < WorldSettings.SizeX - 8; x++)
                 {
-                    if (!VeinDistribution.IsVein(world.GetBlock(x, y, z))) continue;
+                    // 칸의 첫 표본 재질이 광맥인 칸만 (광맥은 칸에 정렬된 6x6x6 표본이라 광맥 안의 칸은 표본이 전부 광맥 재질이다)
+                    if (!VeinDistribution.IsVein(world.Field.MaterialAt(x * WorldSettings.SamplesPerMeter, (y - WorldSettings.MinY) * WorldSettings.SamplesPerMeter, z * WorldSettings.SamplesPerMeter))) continue;
                     if (!VeinDistribution.TryGetVeinOrigin(x, y, z, world.seed, out var origin, out var type))
                         continue;
 
                     // 덩어리 앞(-z 쪽)을 파서 관람용 공간을 만든다.
-                    int carved = VoxelEdit.CarveBox(world,
+                    int carved = CarveCells(world,
                         new Vector3Int(origin.x - 3, origin.y - 1, origin.z - 7),
                         new Vector3Int(8, 5, 7));
                     world.FlushDirtyChunks();
@@ -2108,7 +2188,7 @@ namespace ProjectMine.EditorTools
                     // 눈높이에서 본다. 통로 폭이 1 이라 2x2x2 든 3x3x3 이든 시야는 광맥 면으로 꽉 찬다.
                     int tx = origin.x + 1;                      // 가운데 열
                     int ty = origin.y;                          // 광맥 바닥 줄 = 통로 바닥
-                    int carvedTunnel = VoxelEdit.CarveBox(world,
+                    int carvedTunnel = CarveCells(world,
                         new Vector3Int(tx, ty, origin.z - 10),
                         new Vector3Int(1, 2, 10));
                     // 앞서 판 관람 공간(origin.z-7 ~ origin.z-1)이 통로 옆면을 뚫어 놓았으므로
@@ -2117,7 +2197,7 @@ namespace ProjectMine.EditorTools
                     for (int yy = origin.y - 1; yy < origin.y + 4; yy++)
                     for (int xx = origin.x - 3; xx < origin.x + 5; xx++)
                         if (xx != tx || yy < ty || yy >= ty + 2)
-                            world.SetBlock(xx, yy, zz, WorldSettings.BlockAtDepth(WorldSettings.DepthOf(yy)));
+                            PaintCell(world, new Vector3Int(xx, yy, zz), WorldSettings.BlockAtDepth(WorldSettings.DepthOf(yy)));
                     world.FlushDirtyChunks();
 
                     Debug.Log($"[검증] 1칸 통로 캡처 — 통로 ({tx}, {ty}~{ty + 1}, {origin.z - 10}~{origin.z - 1}) 굴착 {carvedTunnel}블록, " +
@@ -2399,13 +2479,13 @@ namespace ProjectMine.EditorTools
         {
             // 단면 벽(x=40)에 광석 3종을 세로로 심는다. 위부터 구리/철/금.
             int z = 30;
-            world.SetBlock(40, WorldSettings.YOfDepth(14), z, BlockType.CopperOre);
-            world.SetBlock(40, WorldSettings.YOfDepth(16), z, BlockType.IronOre);
-            world.SetBlock(40, WorldSettings.YOfDepth(18), z, BlockType.GoldOre);
+            PaintCell(world, new Vector3Int(40, WorldSettings.YOfDepth(14), z), BlockType.CopperOre);
+            PaintCell(world, new Vector3Int(40, WorldSettings.YOfDepth(16), z), BlockType.IronOre);
+            PaintCell(world, new Vector3Int(40, WorldSettings.YOfDepth(18), z), BlockType.GoldOre);
             // 모암 대비를 보려고 심층암 구간에도 하나씩
-            world.SetBlock(40, WorldSettings.YOfDepth(30), z, BlockType.CopperOre);
-            world.SetBlock(40, WorldSettings.YOfDepth(32), z, BlockType.IronOre);
-            world.SetBlock(40, WorldSettings.YOfDepth(34), z, BlockType.GoldOre);
+            PaintCell(world, new Vector3Int(40, WorldSettings.YOfDepth(30), z), BlockType.CopperOre);
+            PaintCell(world, new Vector3Int(40, WorldSettings.YOfDepth(32), z), BlockType.IronOre);
+            PaintCell(world, new Vector3Int(40, WorldSettings.YOfDepth(34), z), BlockType.GoldOre);
             world.FlushDirtyChunks();
             Debug.Log("[검증] 광석 색 비교용으로 x=40 벽면에 구리/철/금을 심었다 (깊이 14/16/18, 30/32/34)");
 

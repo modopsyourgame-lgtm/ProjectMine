@@ -10,7 +10,7 @@ namespace ProjectMine.Tests
 {
     /// <summary>
     /// <see cref="VeinStage.AimAtVein"/> — GameBootstrap 이 필요해 EditMode(VeinStageTests)에서 못 보는 단 하나의 도우미를 진짜 부트스트랩 위에서 증명한다.
-    /// 옛 4개 복사본(MachineTests/HotbarTests/AimPlacementTests/MineInstallGateTests)이 하던 "광맥 앞 터널 + 2.2m 뒤에서 조준" 과 같은 결과여야 한다:
+    /// 옛 4개 복사본(MachineTests/HotbarTests/AimPlacementTests/옛 설치 차단 테스트)이 하던 "광맥 앞 터널 + 2.2m 뒤에서 조준" 과 같은 결과여야 한다:
     /// 조준이 광맥 재질을 잡고 맞은 점이 광맥 남쪽 면(z = origin.z) 위다.
     /// </summary>
     public class VeinStageAimTests

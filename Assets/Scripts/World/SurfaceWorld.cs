@@ -130,7 +130,8 @@ namespace ProjectMine.World
 
             // B-1: 트렌치는 이제 지형 생성(TerrainGenerator.CarveEntrance)이 밀도 장에 구워 넣는다 — 부호 있는 거리로 파서
             // 벽(z=30, 33, x=15)과 착지면(y=-5)이 정확한 평면에 놓이고, 세이브 델타에 실리지 않는다(처음 상태의 일부).
-            // 여기서는 구워진 결과가 규약(착지면 y=-5, 경사로 윗면 아래)을 지키는지만 한 줄로 확인해 로그로 남긴다.
+            // 여기서는 구워진 결과가 규약(착지면 y=-5)을 지키는지만 한 줄로 확인해 로그로 남긴다. 경사로 박스 아래 트렌치 바닥은
+            // 박스 윗면보다 0.9m 아래에 깔린다(TerrainGenerator.RampClearance).
             float landing = LandingSurfaceHeight(world);
             Debug.Log($"[지상] 광산 입구 트렌치(지형에 구워짐): x {TrenchStartX}~{TrenchEndX + LandingRun + 1}, z {TrenchMinZ}~{TrenchMaxZ + 1}, " +
                       $"착지면 y={landing:0.00} (기대 -{TrenchDepth}.00)");
@@ -198,8 +199,8 @@ namespace ProjectMine.World
         /// <summary>
         /// 지상 평지가 이 칸을 받쳐 주는가.
         ///
-        /// 지상(x &lt; 0)은 복셀이 아니라 프리미티브 박스라 VoxelWorld.GetBlock 이 항상 Air 를 준다.
-        /// 그래서 "아래 칸이 고체 복셀인가" 만 보면 상점·계곡 구역 전체에 컨베이어를 못 놓는다.
+        /// 지상(x &lt; 0)은 복셀이 아니라 프리미티브 박스라 밀도 장이 그 자리를 비어 있는 것으로 읽는다(맵 발자국 밖).
+        /// 그래서 "아래가 고체 지형인가" 만 보면 상점·계곡 구역 전체에 컨베이어를 못 놓는다.
         /// 지면 박스와 **같은 상수**로 판정해서 그 구멍을 메운다.
         ///
         /// 웅덩이(ValleyPond)는 지면 위에 얹은 얇은 판이고 콜라이더도 없다. 물 위에 벨트를 놓는 것은

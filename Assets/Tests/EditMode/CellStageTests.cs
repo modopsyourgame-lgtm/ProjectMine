@@ -11,8 +11,8 @@ namespace ProjectMine.Tests
     /// <see cref="CellStage"/> (테스트 무대 도우미, TestSupport 어셈블리)의 계약. 칸 정렬(표본 8개), 맵 밖 규약, 지표층 함정, 방/바닥/계단이 만드는 정수 평면,
     /// 비평탄 변형이 내는 바닥 높이와 PlacementGround 판정, 그리고 독립 오라클 <see cref="CellStage.FloorHeights"/> 가 production 의 평평함 계산과 일치하는지.
     ///
-    /// 이 클래스는 **호환 층(VoxelWorld.GetBlock/SetBlock)을 쓰지 않는다** — 호환 층이 사라져도 그대로 남는다.
-    /// 옛 SetBlock/GetBlock 과의 표본 단위 동등성은 CellStageLegacyEquivalenceTests 가 따로 증명한다(호환 층이 살아 있는 동안만 가능한 검증).
+    /// B-1 임시 호환 층과의 표본 단위 동등성은 층이 살아 있던 동안 일회용 테스트가 증명했고(맵 전체 262,144 칸·섞은 연산열), 층을 걷으면서 그 테스트도 지웠다.
+    /// 이 클래스는 호환 층 없이 성립하는 성질(계약)만 본다.
     /// 월드는 클래스 전체가 하나를 공유하고 테스트마다 처음 상태로 되돌린다(생성+메쉬가 테스트마다 0.4초씩 들지 않게).
     /// </summary>
     public class CellStageTests

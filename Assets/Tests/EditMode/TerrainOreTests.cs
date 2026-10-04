@@ -166,7 +166,7 @@ namespace ProjectMine.Tests
                 var c = new Vector3(origin.x + 1.5f, origin.y + 1.5f, origin.z + 1.5f);
                 var m = world.Field.MaterialNear(c);
                 if (m != type) wrong++;
-                Assert.AreEqual(type, world.GetBlock(origin.x + 1, origin.y + 1, origin.z + 1), $"광맥 {origin} 의 가운데 칸(레거시 칸 읽기)");
+                Assert.AreEqual(type, CellStage.TypeOf(world, new Vector3Int(origin.x + 1, origin.y + 1, origin.z + 1)), $"광맥 {origin} 의 가운데 칸(1m 칸 대표 재질)");
             }
             Debug.Log($"[검증] 해시가 정한 광맥 {expectedVeins}개 — 중심 표본 재질이 광맥이 아닌 것 {wrong}개 (옛 실측: 436개)");
             Assert.Greater(expectedVeins, 300);

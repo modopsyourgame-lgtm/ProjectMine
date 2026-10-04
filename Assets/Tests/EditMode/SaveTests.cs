@@ -68,7 +68,7 @@ namespace ProjectMine.Tests
                 fresh.Generate(w => VoxelDelta.Apply(decoded, w));
 
                 Assert.IsTrue(TerrainTestHelpers.SameDensity(world, fresh, out string first), $"복원된 지형이 원본과 다르다: {first}");
-                Assert.AreEqual(world.Field.CountSolid(), fresh.Field.CountSolid(), "고체 표본 수가 다르다");
+                Assert.AreEqual(world.Field.CountSolidSamples(), fresh.Field.CountSolidSamples(), "고체 표본 수가 다르다");
 
                 // 메쉬도 같아야 한다 — 청크별 삼각형 수·정점 수를 대조한다 (Dirty 전파 / 재메쉬 경로가 달라도 결과는 같다).
                 int chunksCompared = 0;
@@ -296,7 +296,7 @@ namespace ProjectMine.Tests
         // --- 도우미 ---
 
         /// <summary>
-        /// 청크 경계(8m 배수)를 여러 번 가로지르는 패턴으로 깎는다 (곡괭이·드릴 구, 레거시 칸 SetBlock 포함).
+        /// 청크 경계(8m 배수)를 여러 번 가로지르는 패턴으로 깎는다 (곡괭이·드릴 구, 칸 단위 비우기 포함).
         /// 밀도가 바뀐 표본 수(깎기 틱 합)를 돌려준다.
         /// </summary>
         public static int CarveTestPattern(VoxelWorld world)

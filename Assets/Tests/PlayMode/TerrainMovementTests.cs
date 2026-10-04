@@ -226,17 +226,12 @@ namespace ProjectMine.Tests
 
         /// <summary>
         /// 상자 안 표본의 재질을 mat 으로 통일한다 (밀도는 그대로). 광맥·암반층·광석 덩어리는 깎기에서 빠지거나 시드마다 달라서
-        /// 굴 모양이 시드에 흔들린다 — 균질한 돌로 만들어 두고 판다 (TerrainTestHelpers.FillMaterial 의 복사: EditMode 헬퍼는 못 쓴다).
+        /// 굴 모양이 시드에 흔들린다 — 균질한 돌로 만들어 두고 판다. 표본 범위는 TestSupport 의 <see cref="SampleStage"/>(양끝 포함 규약)가 정한다.
         /// </summary>
         public void UniformMaterial(Vector3 min, Vector3 max, BlockType mat)
         {
-            int i0 = Mathf.Max(0, WorldSettings.SampleIndexOf(min.x)), i1 = Mathf.Min(DensityField.SX - 1, WorldSettings.SampleIndexOf(max.x));
-            int j0 = Mathf.Max(0, WorldSettings.SampleIndexOfY(min.y)), j1 = Mathf.Min(DensityField.SY - 1, WorldSettings.SampleIndexOfY(max.y));
-            int k0 = Mathf.Max(0, WorldSettings.SampleIndexOf(min.z)), k1 = Mathf.Min(DensityField.SZ - 1, WorldSettings.SampleIndexOf(max.z));
-            for (int j = j0; j <= j1; j++)
-            for (int k = k0; k <= k1; k++)
-            for (int i = i0; i <= i1; i++)
-                World.Field.Material[DensityField.Index(i, j, k)] = (byte)mat;
+            var material = World.Field.Material;
+            SampleStage.ForEachInclusive(min, max, (n, i, j, k) => material[n] = (byte)mat);
         }
 
         /// <summary>
@@ -245,9 +240,7 @@ namespace ProjectMine.Tests
         /// </summary>
         public void SetFloorProfile(Vector3 min, Vector3 max, Func<float, float> floorAtX)
         {
-            int i0 = Mathf.Max(0, WorldSettings.SampleIndexOf(min.x)), i1 = Mathf.Min(DensityField.SX - 1, WorldSettings.SampleIndexOf(max.x));
-            int j0 = Mathf.Max(0, WorldSettings.SampleIndexOfY(min.y)), j1 = Mathf.Min(DensityField.SY - 1, WorldSettings.SampleIndexOfY(max.y));
-            int k0 = Mathf.Max(0, WorldSettings.SampleIndexOf(min.z)), k1 = Mathf.Min(DensityField.SZ - 1, WorldSettings.SampleIndexOf(max.z));
+            SampleStage.InclusiveRange(min, max, out int i0, out int j0, out int k0, out int i1, out int j1, out int k1);
             for (int j = j0; j <= j1; j++)
             for (int k = k0; k <= k1; k++)
             for (int i = i0; i <= i1; i++)

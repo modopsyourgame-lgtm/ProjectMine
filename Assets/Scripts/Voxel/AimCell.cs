@@ -5,11 +5,11 @@ namespace ProjectMine.Voxel
     /// <summary>
     /// **조준 칸 — 조준선이 맞힌 점·법선에서 설치·평탄화가 겨누는 1m 정수 칸을 구하는 순수 함수 하나** (B-2).
     ///
-    /// 옛 코드는 레이캐스트가 칸을 두 개 내고(<c>VoxelHit.Block</c> = 맞은 점 안쪽 칸, <c>VoxelHit.BlockNormal</c> = 법선의 지배 축) 미너가
-    /// <c>PlacementCell = TargetBlock + TargetNormal</c> 로 합쳤다. 이 함수가 그 합을 점·법선만으로 대신한다(옛 필드는 호환 층이라 B-2 끝에 지운다):
+    /// B-1 의 임시 호환 층은 레이캐스트가 칸을 두 개 내고(맞은 점 안쪽 칸, 법선의 지배 축) 미너가 둘을 더해 설치 칸으로 썼다. 이 함수가 그 합을
+    /// 점·법선만으로 구한다(그 필드들은 B-2 정리에서 지웠다 — 이 공식이 옛 합과 같다는 증명은 EditMode <c>AimCellTests</c> 의 오라클 복사본에 남아 있다):
     ///
     /// <code>
-    ///   axis = DominantAxis(normal)                              // 법선에서 절댓값이 가장 큰 축 하나, ±1 (동률은 y → x → z 순)
+    ///   axis = AxisOf(normal)                                    // 법선에서 절댓값이 가장 큰 축 하나, ±1 (동률은 y → x → z 순)
     ///   cell = floor(point - axis * 0.25) + axis                 // 점에서 면 안쪽으로 0.25m 물러선 칸의 면 바깥 이웃
     /// </code>
     ///

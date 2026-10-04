@@ -143,7 +143,7 @@ namespace ProjectMine.Player
 
         /// <summary>
         /// 지상 구조물(박스) 콜라이더 — 조준선이 이것을 먼저 지나면 그 뒤의 밀도 지형은 조준하지 않는다("지상은 깎이지 않는다").
-        /// 지금 대상은 입구 경사로 박스(SurfaceWorld.EntranceRamp) 하나다: 트렌치 바닥(밀도 지형)이 경사로 윗면 8cm 아래에 깔려 있어서
+        /// 지금 대상은 입구 경사로 박스(SurfaceWorld.EntranceRamp) 하나다: 트렌치 바닥(밀도 지형)이 경사로 윗면 90cm 아래(TerrainGenerator.RampClearance)에 깔려 있어서
         /// 밀도만 보고 조준하면 경사로를 겨눈 점이 그 밑 흙으로 잡혀 박스 밑을 파게 된다. 비워 두면 첫 조준 때 씬의 SurfaceWorld 에서 찾는다.
         /// </summary>
         public Collider groundBlocker;
@@ -178,16 +178,7 @@ namespace ProjectMine.Player
         /// <summary>조준한 점의 표면 법선 (바깥 = 공기 쪽).</summary>
         public Vector3 TargetNormalF { get; private set; }
 
-        /// <summary>
-        /// 레거시 1m 칸 좌표 — 조준점 바로 안쪽 칸. 설치물 쪽 코드(B-2 대상)가 칸 단위로 조준을 읽는 호환용이다.
-        /// </summary>
-        public Vector3Int TargetBlock { get; private set; }
-
-        /// <summary>레거시 칸 법선 (축 하나만 남긴 ±1). 설치는 맞은 칸이 아니라 그 면 앞의 빈 칸에 한다.</summary>
-        public Vector3Int TargetNormal { get; private set; }
-
-        /// <summary>조준한 면 바로 앞의 칸 (레거시 설치 자리).</summary>
-        public Vector3Int PlacementCell => TargetBlock + TargetNormal;
+        // 조준 칸(설치·평탄화가 겨누는 1m 칸)은 미너가 아니라 AimCell.FromHit(TargetPoint, TargetNormalF) 한 함수가 정한다.
 
         /// <summary>카메라에서 조준점까지 거리(m). 없으면 +∞. 설치 조준이 지면 평면 교차와 비교한다.</summary>
         public float TargetDistance { get; private set; }
@@ -277,8 +268,6 @@ namespace ProjectMine.Player
             HasTarget = true;
             TargetPoint = hit.Point;
             TargetNormalF = hit.Normal;
-            TargetBlock = hit.Block;
-            TargetNormal = hit.BlockNormal;
             TargetDistance = hit.Distance;
             TargetType = hit.Type;
             EvaluateTarget(hit.Type, hit.Point, hit.Normal);
@@ -447,8 +436,6 @@ namespace ProjectMine.Player
             TargetDistance = float.PositiveInfinity;
             TargetPoint = default;
             TargetNormalF = default;
-            TargetBlock = default;
-            TargetNormal = default;
             TargetType = BlockType.Air;
             TargetProtected = false;
             TargetBreakable = false;

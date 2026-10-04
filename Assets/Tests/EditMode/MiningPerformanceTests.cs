@@ -38,6 +38,37 @@ namespace ProjectMine.Tests
             if (host != null) Object.DestroyImmediate(host);
         }
 
+        /// <summary>
+        /// 직육면체 칸 범위의 고체 칸을 전부 비운다(칸 하나씩 <see cref="CellStage.ClearCell"/>). 고체였던 칸만 센다 — 한 프레임에 칸 100개를 지우는 일을 흉내 낸다.
+        /// 메쉬 재생성은 하지 않는다(호출한 쪽이 FlushDirtyChunks 타이밍을 통제한다).
+        /// </summary>
+        static int CarveCells(VoxelWorld w, Vector3Int min, Vector3Int size, List<Vector3Int> removed = null)
+        {
+            int count = 0;
+            for (int y = 0; y < size.y; y++)
+            for (int z = 0; z < size.z; z++)
+            for (int x = 0; x < size.x; x++)
+            {
+                var p = new Vector3Int(min.x + x, min.y + y, min.z + z);
+                if (!CellStage.IsSolid(w, p)) continue;
+                if (!CellStage.ClearCell(w, p)) continue;
+                removed?.Add(p);
+                count++;
+            }
+            return count;
+        }
+
+        /// <summary>고체로 읽히는 1m 칸 수 (맵 전체).</summary>
+        static int CountSolidCells(VoxelWorld w)
+        {
+            int n = 0;
+            for (int y = WorldSettings.MinY; y < WorldSettings.MaxYExclusive; y++)
+            for (int z = 0; z < WorldSettings.SizeZ; z++)
+            for (int x = 0; x < WorldSettings.SizeX; x++)
+                if (CellStage.IsSolid(w, new Vector3Int(x, y, z))) n++;
+            return n;
+        }
+
         [Test]
         public void 한_프레임에_100블록_파괴_비용을_측정한다()
         {
@@ -46,7 +77,7 @@ namespace ProjectMine.Tests
             var removed = new List<Vector3Int>();
 
             var sw = Stopwatch.StartNew();
-            int count = VoxelEdit.CarveBox(world, min, new Vector3Int(5, 4, 5), removed);
+            int count = CarveCells(world, min, new Vector3Int(5, 4, 5), removed);
             int rebuilt = world.FlushDirtyChunks();
             sw.Stop();
 
@@ -66,7 +97,7 @@ namespace ProjectMine.Tests
             var removed = new List<Vector3Int>();
 
             var sw = Stopwatch.StartNew();
-            int count = VoxelEdit.CarveBox(world, min, new Vector3Int(5, 4, 5), removed);
+            int count = CarveCells(world, min, new Vector3Int(5, 4, 5), removed);
             int rebuilt = world.FlushDirtyChunks();
             sw.Stop();
 
@@ -87,7 +118,7 @@ namespace ProjectMine.Tests
             var sw = Stopwatch.StartNew();
             for (int i = 0; i < samples; i++)
             {
-                world.SetBlock(new Vector3Int(40, -6 - i, 40), BlockType.Air);
+                CellStage.ClearCell(world, new Vector3Int(40, -6 - i, 40));
                 world.FlushDirtyChunks();
             }
             sw.Stop();
@@ -101,14 +132,16 @@ namespace ProjectMine.Tests
         public void 굴착_후에도_지형_상태가_일관된다()
         {
             // B-1: 처음 지형은 입구 트렌치만큼 고체가 모자란다(64³ 이 아니다) — 깎은 수는 그 기준선과의 차이로 본다.
-            int baseline = world.CountSolid();
+            int baseline = CountSolidCells(world);
+            double massBefore = world.Field.TotalMass();
             var min = new Vector3Int(20, -12, 20);
-            VoxelEdit.CarveBox(world, min, new Vector3Int(5, 4, 5));
+            CarveCells(world, min, new Vector3Int(5, 4, 5));
             world.FlushDirtyChunks();
 
-            Assert.AreEqual(baseline - 100, world.CountSolid());
-            Assert.AreEqual(BlockType.Air, world.GetBlock(22, -10, 22));
-            Assert.AreNotEqual(BlockType.Air, world.GetBlock(19, -10, 22), "범위 밖 블록까지 지워졌다");
+            Assert.AreEqual(baseline - 100, CountSolidCells(world));
+            Assert.AreEqual(massBefore - 100.0, world.Field.TotalMass(), 1e-6, "꽉 찬 칸 100개를 지웠으니 질량이 정확히 100m³ 줄어야 한다");
+            Assert.AreEqual(BlockType.Air, CellStage.TypeOf(world, new Vector3Int(22, -10, 22)));
+            Assert.AreNotEqual(BlockType.Air, CellStage.TypeOf(world, new Vector3Int(19, -10, 22)), "범위 밖 블록까지 지워졌다");
         }
     }
 }

@@ -9,8 +9,8 @@ namespace ProjectMine.Tests
 {
     /// <summary>
     /// <see cref="VeinStage"/> (광맥·추출기 무대 도우미, TestSupport 어셈블리)의 계약 — 7개 테스트 파일에 복사돼 있던 FindVein/DigExtractorCell 의
-    /// 단일 출처. 호환 층(GetBlock)을 쓰지 않는 성질만 여기서 본다. 옛 전수 스캔과 같은 광맥·같은 밀도를 고르는지는
-    /// CellStageLegacyEquivalenceTests 가 호환 층이 살아 있는 동안 증명한다. (AimAtVein 은 GameBootstrap 이 필요해 EditMode 에서 못 본다 — PlayMode 소비 테스트가 증명한다.)
+    /// 단일 출처. 호환 층 없이 성립하는 성질만 여기서 본다. (옛 전수 스캔과 같은 광맥·같은 밀도를 고르는지는 호환 층이 살아 있던 동안 일회용 테스트가 증명했다.
+    /// AimAtVein 은 GameBootstrap 이 필요해 EditMode 에서 못 본다 — PlayMode 소비 테스트가 증명한다.)
     /// </summary>
     public class VeinStageTests
     {

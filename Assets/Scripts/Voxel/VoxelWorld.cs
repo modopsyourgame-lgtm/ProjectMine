@@ -7,7 +7,7 @@ namespace ProjectMine.Voxel
 {
     /// <summary>
     /// 밀도 지형 전체. B-1 이전에는 1m 블록 복셀이었고, 지금은 0.5m 간격 표본의 밀도(0~1)와 재질이다.
-    /// 클래스 이름이 아직 VoxelWorld 인 것은 설치물·테스트 쪽 참조 수십 곳을 B-2 까지 건드리지 않으려는 것이다.
+    /// 클래스 이름이 아직 VoxelWorld 인 것은 설치물·테스트 쪽 참조 수십 곳을 건드리지 않으려는 것이다.
     ///
     /// 구조:
     ///  - <see cref="Field"/>  표본 데이터 (밀도 ushort + 재질 byte). 표면(밀도 0.5 를 지나는 면)이 곧 지형 모양이다.
@@ -15,9 +15,9 @@ namespace ProjectMine.Voxel
     ///                         프레임 끝(LateUpdate)에 Dirty 청크만 다시 만든다.
     ///  - 깎기는 <see cref="TerrainCarver"/> 가 밀도를 줄이고 <see cref="MarkDirtyRange"/> 로 알린다.
     ///
-    /// "레거시 칸 API"(GetBlock/SetBlock/CountSolid): 설치물(컨베이어·레일·추출기 …)과 옛 테스트가 1m 칸 단위로 지형을
-    /// 묻고 쓴다. B-2 에서 설치물을 새 지형에 맞출 때까지 컴파일과 회귀 검증을 지키려고 남겨 둔 얇은 호환 층이다 —
-    /// 1m 칸 하나 = 표본 8개(2x2x2) 의 묶음으로 읽고 쓴다. 새 지형 코드(깎기·조준·세이브)는 이 API 를 쓰지 않는다.
+    /// 설치물(컨베이어·레일·추출기 …)은 1m 칸 단위로 놓이지만 지형을 칸으로 읽지 않는다 — <see cref="PlacementGround"/> 가
+    /// 칸의 표본 열을 <see cref="Field"/> 에서 직접 읽어 지지를 판정한다. 이 클래스는 1m 칸 단위 읽기·쓰기 API 를 갖지 않는다
+    /// (B-1 에서 임시로 두었던 호환 층은 B-2 에서 걷었다).
     /// </summary>
     public class VoxelWorld : MonoBehaviour
     {
@@ -306,110 +306,7 @@ namespace ProjectMine.Voxel
             Mathf.FloorToInt((p.y - WorldSettings.MinY) / WorldSettings.ChunkMeters),
             Mathf.FloorToInt(p.z / WorldSettings.ChunkMeters));
 
-        // ── 레거시 칸 API (B-2 에서 설치물을 새 지형에 맞출 때까지의 호환 층) ──
-
-        static int SampleBase(int blockCoord) => blockCoord * WorldSettings.SamplesPerMeter;
-        static int SampleBaseY(int blockY) => (blockY - WorldSettings.MinY) * WorldSettings.SamplesPerMeter;
-
-        /// <summary>
-        /// 1m 칸 (x,y,z) 의 대표 재질. 칸 안 표본 8개의 평균 밀도가 0.5 이상이면 고체이고, 재질은 고체 표본 중 가장 많은 것(동률이면 광석·광맥 우선).
-        /// 맵 밖은 공기다. 설치물 코드가 "이 칸이 비었나 / 아래 칸이 단단한가" 를 묻는 용도 — 매끈한 표면의 정확한 높이는 B-2 에서 다룬다.
-        /// </summary>
-        public BlockType GetBlock(int x, int y, int z)
-        {
-            if (!WorldSettings.InBounds(x, y, z)) return BlockType.Air;
-
-            int i0 = SampleBase(x), j0 = SampleBaseY(y), k0 = SampleBase(z);
-            int sum = 0;
-            for (int dk = 0; dk < WorldSettings.SamplesPerMeter; dk++)
-            for (int dj = 0; dj < WorldSettings.SamplesPerMeter; dj++)
-            for (int di = 0; di < WorldSettings.SamplesPerMeter; di++)
-                sum += Field.Density[DensityField.Index(i0 + di, j0 + dj, k0 + dk)];
-
-            const int cellSamples = WorldSettings.SamplesPerMeter * WorldSettings.SamplesPerMeter * WorldSettings.SamplesPerMeter;
-            if (sum < DensityScale.Iso * cellSamples) return BlockType.Air;
-
-            // 재질 다수결 (고체 표본만)
-            int bestCount = 0;
-            BlockType best = BlockType.Air;
-            for (int dk = 0; dk < WorldSettings.SamplesPerMeter; dk++)
-            for (int dj = 0; dj < WorldSettings.SamplesPerMeter; dj++)
-            for (int di = 0; di < WorldSettings.SamplesPerMeter; di++)
-            {
-                int n = DensityField.Index(i0 + di, j0 + dj, k0 + dk);
-                if (Field.Density[n] < DensityScale.Iso) continue;
-                var m = (BlockType)Field.Material[n];
-                int count = 0;
-                for (int ek = 0; ek < WorldSettings.SamplesPerMeter; ek++)
-                for (int ej = 0; ej < WorldSettings.SamplesPerMeter; ej++)
-                for (int ei = 0; ei < WorldSettings.SamplesPerMeter; ei++)
-                {
-                    int n2 = DensityField.Index(i0 + ei, j0 + ej, k0 + ek);
-                    if (Field.Density[n2] >= DensityScale.Iso && Field.Material[n2] == (byte)m) count++;
-                }
-                bool special = OreDistribution.IsOre(m) || VeinDistribution.IsVein(m);
-                bool bestSpecial = OreDistribution.IsOre(best) || VeinDistribution.IsVein(best);
-                if (count > bestCount || (count == bestCount && special && !bestSpecial))
-                {
-                    bestCount = count;
-                    best = m;
-                }
-            }
-            return best;
-        }
-
-        public BlockType GetBlock(Vector3Int p) => GetBlock(p.x, p.y, p.z);
-
-        /// <summary>
-        /// 1m 칸을 통째로 쓴다. Air 면 칸 안 표본 8개를 비우고(깎기), 아니면 8개를 꽉 채워 그 재질로 칠한다.
-        /// 칸 경계가 표본 경계와 일치해 평면 벽·바닥은 정수 좌표에 놓인다(모서리만 둥글게 모따기된다).
-        /// 바뀐 게 없으면 false.
-        /// </summary>
-        public bool SetBlock(int x, int y, int z, BlockType type)
-        {
-            if (!WorldSettings.InBounds(x, y, z)) return false;
-            if (GetBlock(x, y, z) == type) return false;
-
-            int i0 = SampleBase(x), j0 = SampleBaseY(y), k0 = SampleBase(z);
-            int i1 = i0 + WorldSettings.SamplesPerMeter - 1;
-            int j1 = j0 + WorldSettings.SamplesPerMeter - 1;
-            int k1 = k0 + WorldSettings.SamplesPerMeter - 1;
-
-            bool air = type == BlockType.Air;
-            for (int k = k0; k <= k1; k++)
-            for (int j = j0; j <= j1; j++)
-            for (int i = i0; i <= i1; i++)
-            {
-                int n = DensityField.Index(i, j, k);
-                if (air)
-                {
-                    Field.Density[n] = 0;
-                }
-                else
-                {
-                    Field.Density[n] = DensityScale.Full;
-                    Field.Material[n] = (byte)type;
-                }
-            }
-
-            MarkDirtyRange(i0, j0, k0, i1, j1, k1);
-            return true;
-        }
-
-        public bool SetBlock(Vector3Int p, BlockType type) => SetBlock(p.x, p.y, p.z, type);
-
-        /// <summary>고체로 읽히는 1m 칸 수 (레거시 칸 API 기준).</summary>
-        public int CountSolid()
-        {
-            int n = 0;
-            for (int y = WorldSettings.MinY; y < WorldSettings.MaxYExclusive; y++)
-            for (int z = 0; z < WorldSettings.SizeZ; z++)
-            for (int x = 0; x < WorldSettings.SizeX; x++)
-                if (BlockDatabase.IsSolid(GetBlock(x, y, z))) n++;
-            return n;
-        }
-
-        // ── 광맥 조회 · 치트 광맥 (호환 층이 아니다 — 필드와 해시·원점 표만 읽는다) ──
+        // ── 광맥 조회 · 치트 광맥 (필드와 해시·원점 표만 읽는다) ──
 
         /// <summary>
         /// 이 좌표를 품은 광맥의 원점. 자연 생성이든 손으로 놓은 것이든 여기로 물어본다.
@@ -443,7 +340,7 @@ namespace ProjectMine.Voxel
         /// **재질 전용이다.** 자연 광맥과 같은 규칙(<see cref="TerrainGenerator.StampVein"/>)으로 6x6x6 = 216 표본에 광맥 재질을 칠하되,
         /// 밀도는 지형이 이미 고체인 표본은 그대로 두고 비어 있던(Iso 미만) 표본만 **지층 규약값**(<see cref="DensityScale.FromSignedDistance"/>(표본 y):
         /// 맨 윗층 0.75, 그 아래 1.0)으로 올린다. Full 로 덮으면 안 된다 — 지표 바로 아래 층(0.75)이 1.0 이 되어 등치면이 y=+0.083m 로
-        /// 솟고(위 맵 밖 층 0.25 와의 보간), 지표 칸 위에 서는 추출기 자리가 "바닥이 평평하지 않다" 로 걸린다. 옛 구현(칸 단위 SetBlock = Full 쓰기)의 결함이었다.
+        /// 솟고(위 맵 밖 층 0.25 와의 보간), 지표 칸 위에 서는 추출기 자리가 "바닥이 평평하지 않다" 로 걸린다. 칸 단위로 Full 을 쓰던 B-1 임시 호환 층 구현의 결함이었다.
         /// 그래서 처음 상태 지표에 놓은 광맥은 밀도 델타가 0 이고 세이브에는 재질 변화분 216 표본만 실린다.
         /// 원점 표(<see cref="veinOverrides"/>)에 등록한다 — 세이브가 이 표를 따로 저장한다.
         /// </summary>

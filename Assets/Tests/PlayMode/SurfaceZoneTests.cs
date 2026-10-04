@@ -141,7 +141,7 @@ namespace ProjectMine.Tests
 
             var target = new Vector3Int(40, WorldSettings.YOfDepth(3), 40);
             for (int i = 1; i <= 3; i++)
-                bootstrap.World.SetBlock(target.x, target.y + i, target.z, BlockType.Air);
+                CellStage.ClearCell(bootstrap.World, new Vector3Int(target.x, target.y + i, target.z));
             bootstrap.World.FlushDirtyChunks();
 
             camT.position = new Vector3(target.x + 0.5f, target.y + 2.5f, target.z + 0.5f);
@@ -153,7 +153,7 @@ namespace ProjectMine.Tests
             {
                 miner.Tick(true, Dt);
                 yield return null;
-                broken = !BlockDatabase.IsSolid(bootstrap.World.GetBlock(target));
+                broken = !CellStage.IsSolid(bootstrap.World, target);
             }
 
             Debug.Log($"[검증] 광산 안(깊이 3) 굴착: 파괴={broken}");
@@ -168,7 +168,7 @@ namespace ProjectMine.Tests
 
             var target = new Vector3Int(44, WorldSettings.YOfDepth(3), 44);
             for (int i = 1; i <= 3; i++)
-                bootstrap.World.SetBlock(target.x, target.y + i, target.z, BlockType.Air);
+                CellStage.ClearCell(bootstrap.World, new Vector3Int(target.x, target.y + i, target.z));
             bootstrap.World.FlushDirtyChunks();
 
             camT.position = new Vector3(target.x + 0.5f, target.y + 2.5f, target.z + 0.5f);
@@ -183,7 +183,7 @@ namespace ProjectMine.Tests
             Assert.IsTrue(miner.HasTarget);
             Assert.IsFalse(miner.TargetBreakable);
             Assert.AreEqual(MiningBlocker.NoPickaxe, miner.Blocker);
-            Assert.IsTrue(BlockDatabase.IsSolid(bootstrap.World.GetBlock(target)), "맨손인데 블록이 파였다");
+            Assert.IsTrue(CellStage.IsSolid(bootstrap.World, target), "맨손인데 블록이 파였다");
 
             // 못 캐는 상태이므로 하이라이트도 "캘 수 있음(흰색)" 이면 안 된다.
             var color = bootstrap.Highlight.CurrentColor;

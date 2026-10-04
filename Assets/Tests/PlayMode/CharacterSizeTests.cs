@@ -81,8 +81,8 @@ namespace ProjectMine.Tests
             int floorY = WorldSettings.YOfDepth(floorDepth);
             for (int i = 0; i <= length; i++)
             {
-                world.SetBlock(startX + i, floorY + 1, z, BlockType.Air);
-                world.SetBlock(startX + i, floorY + 2, z, BlockType.Air);
+                CellStage.ClearCell(world, new Vector3Int(startX + i, floorY + 1, z));
+                CellStage.ClearCell(world, new Vector3Int(startX + i, floorY + 2, z));
             }
             world.FlushDirtyChunks();
 
@@ -280,8 +280,8 @@ namespace ProjectMine.Tests
             int z = 20;
             for (int x = 26; x <= 40; x++)          // x = 32 청크 경계를 가로지른다
             {
-                world.SetBlock(x, floorY + 1, z, BlockType.Air);
-                world.SetBlock(x, floorY + 2, z, BlockType.Air);
+                CellStage.ClearCell(world, new Vector3Int(x, floorY + 1, z));
+                CellStage.ClearCell(world, new Vector3Int(x, floorY + 2, z));
             }
             world.FlushDirtyChunks();
 
@@ -311,13 +311,13 @@ namespace ProjectMine.Tests
 
             for (int x = 20; x <= 26; x++)
             {
-                world.SetBlock(x, floorY + 1, z, BlockType.Air);
-                world.SetBlock(x, floorY + 2, z, BlockType.Air);
+                CellStage.ClearCell(world, new Vector3Int(x, floorY + 1, z));
+                CellStage.ClearCell(world, new Vector3Int(x, floorY + 2, z));
             }
             for (int zz = z; zz <= z + 6; zz++)
             {
-                world.SetBlock(26, floorY + 1, zz, BlockType.Air);
-                world.SetBlock(26, floorY + 2, zz, BlockType.Air);
+                CellStage.ClearCell(world, new Vector3Int(26, floorY + 1, zz));
+                CellStage.ClearCell(world, new Vector3Int(26, floorY + 2, zz));
             }
             world.FlushDirtyChunks();
 

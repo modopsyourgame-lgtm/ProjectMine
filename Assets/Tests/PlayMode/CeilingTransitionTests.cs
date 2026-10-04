@@ -18,7 +18,7 @@ namespace ProjectMine.Tests
     /// 천장이 3칸에서 2칸으로 낮아지는 지점에서 그 스윕이 천장 턱에 걸린다.
     ///
     /// 모든 이동은 진짜 FirstPersonController.Tick() (그 안의 characterController.Move())을 매 프레임 호출한다.
-    /// B-1 이후에도 이 테스트는 레거시 칸 호환 층(SetBlock)으로 판 칸 단위 천장에서 stepOffset 이 전진을 끊는지를 본다 —
+    /// B-1 이후에도 이 테스트는 칸 단위(CellStage.ClearCell)로 판 천장에서 stepOffset 이 전진을 끊는지를 본다 —
     /// 구 굴에서 천장이 서서히 낮아지는 경우는 TerrainMovementTests 가 본다.
     /// </summary>
     public class CeilingTransitionTests
@@ -68,7 +68,7 @@ namespace ProjectMine.Tests
             int floorY = WorldSettings.YOfDepth(floorDepth);
             for (int i = 0; i < ceilingHeights.Length; i++)
             for (int level = 1; level <= ceilingHeights[i]; level++)
-                world.SetBlock(startX + i, floorY + level, z, BlockType.Air);
+                CellStage.ClearCell(world, new Vector3Int(startX + i, floorY + level, z));
 
             world.FlushDirtyChunks();
 
@@ -205,7 +205,7 @@ namespace ProjectMine.Tests
             int pitY = WorldSettings.YOfDepth(0);   // y = -1
             for (int x = 20; x <= 23; x++)
             for (int zz = 38; zz <= 41; zz++)
-                world.SetBlock(x, pitY, zz, BlockType.Air);
+                CellStage.ClearCell(world, new Vector3Int(x, pitY, zz));
             world.FlushDirtyChunks();
 
             // 걸어서 시도

@@ -721,7 +721,7 @@ namespace ProjectMine.Tests
         [UnityTest]
         public IEnumerator 입구_경사로_박스를_겨눠도_조준이_없고_깎이지_않는다()
         {
-            // 경사로는 지상 구조물(박스)이다 — 복셀(밀도) 지형이 아니라서 깎이면 안 된다. 다만 트렌치 바닥(밀도 지형)이 경사로 윗면 8cm 아래에 깔려 있어서
+            // 경사로는 지상 구조물(박스)이다 — 복셀(밀도) 지형이 아니라서 깎이면 안 된다. 다만 트렌치 바닥(밀도 지형)이 경사로 윗면 90cm 아래(TerrainGenerator.RampClearance)에 깔려 있어서
             // 밀도만 보는 조준이 그 바닥을 맞힐 수 있다 — 그 자리를 실측한다.
             miner.pickaxe = PickaxeTier.Drill;
             var ramp = b.Surface.EntranceRamp;

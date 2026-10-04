@@ -91,7 +91,7 @@ namespace ProjectMine.Tests
             int pz = Mathf.FloorToInt(player.position.z);
             for (int dz = -1; dz <= 1; dz++)
             for (int dx = -1; dx <= 1; dx++)
-                bootstrap.World.SetBlock(px + dx, WorldSettings.YOfDepth(0), pz + dz, BlockType.Air);
+                CellStage.ClearCell(bootstrap.World, new Vector3Int(px + dx, WorldSettings.YOfDepth(0), pz + dz));
 
             for (int i = 0; i < 90; i++) yield return null;
             float after = player.position.y;
@@ -139,7 +139,7 @@ namespace ProjectMine.Tests
             for (int d = 0; d < WorldSettings.BedrockCDepth; d++)
             for (int dz = -1; dz <= 1; dz++)
             for (int dx = -1; dx <= 1; dx++)
-                bootstrap.World.SetBlock(px + dx, WorldSettings.YOfDepth(d), pz + dz, BlockType.Air);
+                CellStage.ClearCell(bootstrap.World, new Vector3Int(px + dx, WorldSettings.YOfDepth(d), pz + dz));
 
             var controller = bootstrap.PlayerController.GetComponent<CharacterController>();
             controller.enabled = false;

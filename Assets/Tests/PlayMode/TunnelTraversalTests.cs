@@ -14,7 +14,7 @@ namespace ProjectMine.Tests
     /// "파냈는데 앞으로 못 간다" 재현 시도 — 굴착 경로·블록 종류·검증 방식을 바꿔 가며 좁힌다.
     ///
     /// B-1(밀도 지형) 이후:
-    ///  - 1칸 폭 x 2칸 높이 갱도(레거시 칸 호환 층의 SetBlock)는 아직 의미가 있다 — 설치물 테스트가 그 갱도를 쓴다. 다만 Surface Nets 가
+    ///  - 1칸 폭 x 2칸 높이 갱도(CellStage.ClearCell 로 칸 단위로 판 것)는 아직 의미가 있다 — 설치물 테스트가 그 갱도를 쓴다. 다만 Surface Nets 가
     ///    바닥·벽이 만나는 모서리를 깎아서(모따기) 바닥이 가운데가 낮은 얕은 V 자가 된다. 그래서 캡슐을 바닥 평면에 **딱 붙여** 놓는
     ///    정적 겹침 검사는 1cm 쯤 걸린다 — 실제 CharacterController 는 접촉 여유(skinWidth)만큼 뜬 채 지나가므로 발을 skinWidth 만큼 띄워 검사한다.
     ///  - 새 지형에서 사용자가 파는 굴은 곡괭이 구(r=0.8)·드릴 구(r=1.6)가 이어진 둥근 굴이다. 그 굴을 **진짜 PlayerMiner** 로 파고
@@ -69,8 +69,8 @@ namespace ProjectMine.Tests
         void PlacePlayerStandingAt(int x, int z, int floorDepth)
         {
             int floorY = WorldSettings.YOfDepth(floorDepth);
-            world.SetBlock(x, floorY + 1, z, BlockType.Air);   // 다리 칸
-            world.SetBlock(x, floorY + 2, z, BlockType.Air);   // 머리 칸
+            CellStage.ClearCell(world, new Vector3Int(x, floorY + 1, z));   // 다리 칸
+            CellStage.ClearCell(world, new Vector3Int(x, floorY + 2, z));   // 머리 칸
             world.FlushDirtyChunks();
 
             characterController.enabled = false;
@@ -139,7 +139,7 @@ namespace ProjectMine.Tests
                     corridor.Add(new Vector3Int(x, floorY + 1, z));
                     corridor.Add(new Vector3Int(x, floorY + 2, z));
                 }
-                foreach (var b in corridor) world.SetBlock(b, BlockType.Air);
+                foreach (var b in corridor) CellStage.ClearCell(world, b);
                 world.FlushDirtyChunks();
                 Physics.SyncTransforms();
                 yield return new WaitForFixedUpdate();
@@ -356,8 +356,8 @@ namespace ProjectMine.Tests
                 // 정면 4칸을 다리+머리 두 층 모두 판다 (2칸 높이 통로)
                 for (int step = 1; step <= 4; step++)
                 {
-                    world.SetBlock(x + step, floorY + 1, z, BlockType.Air);
-                    world.SetBlock(x + step, floorY + 2, z, BlockType.Air);
+                    CellStage.ClearCell(world, new Vector3Int(x + step, floorY + 1, z));
+                    CellStage.ClearCell(world, new Vector3Int(x + step, floorY + 2, z));
                 }
                 world.FlushDirtyChunks();
                 Physics.SyncTransforms();
@@ -457,9 +457,9 @@ namespace ProjectMine.Tests
             PlacePlayerStandingAt(x, z, floorDepth);
             int floorY = WorldSettings.YOfDepth(floorDepth);
 
-            // 재현 상태를 만든다: 머리층만 3칸 파고 다리층은 그대로 둔다 (레거시 칸 호환 층).
+            // 재현 상태를 만든다: 머리층만 3칸 파고 다리층은 그대로 둔다 (칸 단위 쓰기).
             for (int step = 1; step <= 3; step++)
-                world.SetBlock(x + step, floorY + 2, z, BlockType.Air);
+                CellStage.ClearCell(world, new Vector3Int(x + step, floorY + 2, z));
             // 그리고 곡괭이 구 하나를 같은 굴 안쪽에 찍는다 (새 지형 깎기도 덤프에 나오는지)
             rig.Carve(new Vector3(x + 5.5f, floorY + 1.6f, z + 0.5f), 0.8f);
             rig.Commit();

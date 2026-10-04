@@ -12,20 +12,15 @@ using UnityEngine.TestTools;
 namespace ProjectMine.Tests
 {
     /// <summary>
-    /// **레거시 오라클 동등성** (B-2 aim-cell) — 새 조준 칸 함수 <see cref="AimCell.FromHit"/> 이, 진짜 PlayerMiner 가 낸 히트(점·법선)로
-    /// 옛 <c>hit.Block + hit.BlockNormal</c>(= <see cref="PlayerMiner.PlacementCell"/>) 과 **모든 조준에서 같은 칸**을 내는지 수천 번의 조준으로 단언한다.
-    ///
-    /// 왜 필요한가: 옛 칸 필드(<c>VoxelHit.Block/BlockNormal</c>, <c>PlayerMiner.TargetBlock/TargetNormal/PlacementCell</c>)는 호환 층이라 B-2 끝에 지운다.
-    /// 지우고 나면 y 정수 경계에서 한 칸 어긋나는 off-by-one 을 판정할 오라클이 없다 — 지우기 전에 여기서 못 박는다.
-    /// 이 클래스는 옛 필드를 읽는 마지막 장소다. 호환 층을 지우는 슬라이스(cleanup)는 아래 <see cref="Probe"/> 에서 <c>m.PlacementCell</c> 비교를 걷어내고,
-    /// 분류·동률 집계의 기준으로 쓰는 <c>m.TargetNormal</c> 을 <c>AimCell.AxisOf(n)</c> 으로 바꾸면 된다 — "겨눈 칸" 단언(<c>intended</c>)·
-    /// 바닥 높이 스윕의 해석적 기대값·집계는 옛 필드 없이 그대로 돈다.
+    /// **조준 칸 실측** (B-2 aim-cell) — 진짜 PlayerMiner 의 레이캐스트가 낸 히트(점·법선)로 <see cref="AimCell.FromHit"/> 이 "조준한 칸" 을
+    /// 수천 번의 조준에서 정확히 내는지 단언한다. 단언의 기준은 호출자가 약속한 칸(<c>intended</c> — AimRig 가 겨눈다고 한 칸, 바닥 높이 스윕의 해석적 기대값
+    /// floor(h+0.75))이다. B-1 임시 호환 층의 조준 칸과 비교하던 단계는 그 필드들이 B-2 정리에서 지워지면서 같이 걷었다 — 이 공식이 옛 합과
+    /// 같다는 공식 수준의 증명은 EditMode <c>AimCellTests</c> 의 오라클 복사본이 계속 지킨다. 분류·동률 집계는 <see cref="AimCell.AxisOf"/> 로 센다.
     ///
     /// 조준은 AimRig 가 하는 모양 그대로(AimAtFloor·LookAtFloor·AimAtWall·Corridor·Stand)와, 그 모양이 닿지 않는 곳(방 전방위·둥근 바닥·비탈·
-    /// 광맥 면·입구 착지면·광산 윗면)을 카메라를 직접 놓아 훑는다. 칸 비우기는 밀도 표본을 직접 쓴다(호환 층 SetBlock 을 안 쓴다) —
-    /// 단 AimRig 자체는 호환 층을 쓰므로 그 부분은 AimRig 가 새 도우미로 옮겨 갈 때 따라간다.
+    /// 광맥 면·입구 착지면·광산 윗면)을 카메라를 직접 놓아 훑는다. 칸 비우기는 밀도 표본을 직접 쓴다.
     ///
-    /// 집계 표의 열: 조준 수 / 표적 없음(사거리 밖·지상 박스에 가림) / 비교한 수 / 불일치 / 법선 분류(바닥·벽·천장·고체 안) /
+    /// 집계 표의 열: 조준 수 / 표적 없음(사거리 밖·지상 박스에 가림) / 비교한 수 / 법선 분류(바닥·벽·천장·고체 안) /
     /// 동률 근처(|n.y|≈max(|n.x|,|n.z|) 또는 |n.x|≈|n.z|, 차 &lt; 1e-3) / 바닥 y 경계 근처(p.y-0.25 가 정수 ±1e-3) /
     /// 첫 초안(설계 §5 의 floor(p.y+0.5) 안)과 어긋난 수.
     /// </summary>
@@ -70,12 +65,12 @@ namespace ProjectMine.Tests
         [OneTimeTearDown]
         public void LogGrandTotal()
         {
-            var sb = new StringBuilder("[검증] 조준 칸 레거시 오라클 — 전체 합계" + System.Environment.NewLine);
+            var sb = new StringBuilder("[검증] 조준 칸 — 전체 합계" + System.Environment.NewLine);
             var sum = new Tally("합계");
             foreach (var t in Tallies) sum.Add(t);
             sb.AppendLine(Tally.Header);
             sb.AppendLine(sum.Row());
-            sb.AppendLine($"        옛 공식 대비 불일치 {sum.Mismatch} / 비교 {sum.Compared}");
+            sb.AppendLine($"        겨눈 칸 단언 {sum.IntendedChecked}건 중 어긋남 {sum.IntendedMiss} / 비교 {sum.Compared}");
             Debug.Log(sb.ToString());
         }
 
@@ -86,15 +81,15 @@ namespace ProjectMine.Tests
         sealed class Tally
         {
             public const string Header =
-                "        장면                                      조준  표적없음  비교  불일치  바닥  벽  천장  안  동률근처  경계근처  초안차이(y/xz)";
+                "        장면                                      조준  표적없음  비교  바닥  벽  천장  안  동률근처  경계근처  초안차이(y/xz)";
 
             public readonly string Name;
-            public int Aims, NoTarget, Compared, Mismatch, IntendedChecked, IntendedMiss;
+            public int Aims, NoTarget, Compared, IntendedChecked, IntendedMiss;
             public int Floor, Wall, Ceiling, Inside;
             public int NearTieYH, NearTieXZ, NearBoundary;
             public int DraftDiff, DraftDiffY, DraftDiffXZ;
             public int SideWhileLookingDown, LookingDown, SideWhileSteepBand;
-            public readonly int[] SideVerdict = new int[5];   // 옆 칸(옛)이 PlacementGround 로 어떤 판정이었나 (Verdict 값 순서)
+            public readonly int[] SideVerdict = new int[5];   // 옆 칸 읽기가 PlacementGround 로 어떤 판정이었나 (Verdict 값 순서)
             public readonly int[] UpVerdict = new int[5];     // 같은 조준을 바닥으로 읽은 칸의 판정
             public readonly List<string> Examples = new List<string>();        // 불일치·겨눈 칸 어긋남 (단언 메시지에 쓴다)
             public readonly List<string> DraftExamples = new List<string>();   // 첫 초안과 어긋난 사례 (로그용)
@@ -107,7 +102,7 @@ namespace ProjectMine.Tests
 
             public void Add(Tally o)
             {
-                Aims += o.Aims; NoTarget += o.NoTarget; Compared += o.Compared; Mismatch += o.Mismatch;
+                Aims += o.Aims; NoTarget += o.NoTarget; Compared += o.Compared;
                 IntendedChecked += o.IntendedChecked; IntendedMiss += o.IntendedMiss;
                 Floor += o.Floor; Wall += o.Wall; Ceiling += o.Ceiling; Inside += o.Inside;
                 NearTieYH += o.NearTieYH; NearTieXZ += o.NearTieXZ; NearBoundary += o.NearBoundary;
@@ -117,7 +112,7 @@ namespace ProjectMine.Tests
             }
 
             public string Row() =>
-                $"        {Name,-36} {Aims,6} {NoTarget,8} {Compared,6} {Mismatch,6} {Floor,6} {Wall,4} {Ceiling,5} {Inside,3} {NearTieYH + NearTieXZ,8} {NearBoundary,8} {DraftDiff,6} ({DraftDiffY}/{DraftDiffXZ})";
+                $"        {Name,-36} {Aims,6} {NoTarget,8} {Compared,6} {Floor,6} {Wall,4} {Ceiling,5} {Inside,3} {NearTieYH + NearTieXZ,8} {NearBoundary,8} {DraftDiff,6} ({DraftDiffY}/{DraftDiffXZ})";
         }
 
         Tally NewTally(string name)
@@ -127,7 +122,7 @@ namespace ProjectMine.Tests
             return t;
         }
 
-        /// <summary>설계 §5 의 첫 초안 — 버린 규칙. 옛 칸과 얼마나 어긋났는지 숫자로 남기려고 복사해 둔다.</summary>
+        /// <summary>설계 §5 의 첫 초안 — 버린 규칙. 지금 공식과 얼마나 어긋났는지 숫자로 남기려고 복사해 둔다.</summary>
         static Vector3Int Draft(Vector3 p, Vector3 n)
         {
             if (n.y >= 0.5f) return new Vector3Int(FloorI(p.x + n.x * 0.25f), FloorI(p.y + 0.5f), FloorI(p.z + n.z * 0.25f));
@@ -140,7 +135,7 @@ namespace ProjectMine.Tests
         /// <summary>
         /// 미너의 현재 조준 하나를 검사한다. 표적이 없으면(사거리 밖·입구 경사로 박스에 가림) 센 뒤 넘어간다.
         /// <paramref name="intended"/> 가 있으면 "이 조준이 겨눈 칸" 도 단언한다(테스트 의도 — AimRig 가 겨눈다고 약속한 칸).
-        /// <paramref name="lookingDown"/> 이면 바닥을 내려다본 조준으로 보고 옛 공식이 옆 칸을 고른 경우를 따로 센다 —
+        /// <paramref name="lookingDown"/> 이면 바닥을 내려다본 조준으로 보고 공식이 옆 칸을 고른 경우를 따로 센다 —
         /// <paramref name="region"/> 이 있으면 그 안에 맞은 점만 센다(방 벽·천장에 맞은 조준은 진짜 벽이라 빼야 모양 위의 선택만 남는다).
         /// </summary>
         void Probe(Tally t, Vector3Int? intended = null, bool lookingDown = false, Bounds? region = null)
@@ -151,15 +146,8 @@ namespace ProjectMine.Tests
             t.Compared++;
 
             Vector3 p = m.TargetPoint, n = m.TargetNormalF;
-            Vector3Int legacy = m.PlacementCell;
-            Vector3Int legacyAxis = m.TargetNormal;
+            Vector3Int axis = AimCell.AxisOf(n);
             Vector3Int cell = AimCell.FromHit(p, n);
-
-            if (cell != legacy || AimCell.AxisOf(n) != legacyAxis)
-            {
-                t.Mismatch++;
-                t.Example($"불일치 p={p:F4} n={n:F4}: 옛 {legacy}(축 {legacyAxis}), 새 {cell}(축 {AimCell.AxisOf(n)})");
-            }
 
             if (intended.HasValue)
             {
@@ -167,24 +155,24 @@ namespace ProjectMine.Tests
                 if (cell != intended.Value)
                 {
                     t.IntendedMiss++;
-                    t.Example($"겨눈 칸 {intended.Value} 인데 새 {cell} (옛 {legacy}) p={p:F4} n={n:F4}");
+                    t.Example($"겨눈 칸 {intended.Value} 인데 {cell} (축 {axis}) p={p:F4} n={n:F4}");
                 }
             }
 
-            // 법선 분류 (옛 필드 기준 — 새 함수와 독립)
+            // 법선 분류 (지배 축 기준)
             bool horizontal = false;
-            if (legacyAxis == Vector3Int.zero) t.Inside++;
-            else if (legacyAxis.y > 0) t.Floor++;
-            else if (legacyAxis.y < 0) t.Ceiling++;
+            if (axis == Vector3Int.zero) t.Inside++;
+            else if (axis.y > 0) t.Floor++;
+            else if (axis.y < 0) t.Ceiling++;
             else { t.Wall++; horizontal = true; }
 
             // 동률·경계 근처 (잡음에 흔들릴 수 있는 조준)
-            if (legacyAxis != Vector3Int.zero)
+            if (axis != Vector3Int.zero)
             {
                 float ax = Mathf.Abs(n.x), ay = Mathf.Abs(n.y), az = Mathf.Abs(n.z);
                 if (Mathf.Abs(ay - Mathf.Max(ax, az)) < 1e-3f) t.NearTieYH++;
                 else if (horizontal && Mathf.Abs(ax - az) < 1e-3f) t.NearTieXZ++;
-                if (legacyAxis.y > 0)
+                if (axis.y > 0)
                 {
                     float f = p.y - 0.25f;
                     if (Mathf.Abs(f - Mathf.Round(f)) < 1e-3f) t.NearBoundary++;
@@ -193,24 +181,24 @@ namespace ProjectMine.Tests
 
             // 첫 초안과의 차이
             Vector3Int draft = Draft(p, n);
-            if (draft != legacy)
+            if (draft != cell)
             {
                 t.DraftDiff++;
-                if (draft.y != legacy.y) t.DraftDiffY++;
-                if (draft.x != legacy.x || draft.z != legacy.z) t.DraftDiffXZ++;
-                t.DraftExample($"초안 차이 p={p:F4} n={n:F4}: 옛/새 {legacy}, 초안 {draft}");
+                if (draft.y != cell.y) t.DraftDiffY++;
+                if (draft.x != cell.x || draft.z != cell.z) t.DraftDiffXZ++;
+                t.DraftExample($"초안 차이 p={p:F4} n={n:F4}: 공식 {cell}, 초안 {draft}");
             }
 
-            // 바닥을 내려다봤는데 옛 공식이 옆 칸(벽 앞 칸)을 고른 경우: 두 후보를 지지 판정(PlacementGround)으로 비교한다.
+            // 바닥을 내려다봤는데 공식이 옆 칸(벽 앞 칸)을 고른 경우: 두 후보를 지지 판정(PlacementGround)으로 비교한다.
             if (lookingDown && (!region.HasValue || region.Value.Contains(p)))
             {
                 t.LookingDown++;
                 if (horizontal)
                 {
                     t.SideWhileLookingDown++;
-                    if (n.y >= 0.5f) t.SideWhileSteepBand++;   // 기울기 45~60°: 초안은 바닥으로, 옛 공식은 벽으로 읽는 띠
+                    if (n.y >= 0.5f) t.SideWhileSteepBand++;   // 기울기 45~60°: 초안은 바닥으로, 공식은 벽으로 읽는 띠
                     Vector3Int up = AimCell.FromHit(p, Vector3.up);   // 같은 조준을 바닥으로 읽은 칸
-                    t.SideVerdict[(int)PlacementGround.Evaluate(Field, legacy, out _)]++;
+                    t.SideVerdict[(int)PlacementGround.Evaluate(Field, cell, out _)]++;
                     t.UpVerdict[(int)PlacementGround.Evaluate(Field, up, out _)]++;
                 }
             }
@@ -229,7 +217,7 @@ namespace ProjectMine.Tests
 
         void AimAt(Vector3 eye, Vector3 target) => AimFrom(eye, target - eye);
 
-        /// <summary>정수 칸 범위 [min, min+size) 의 표본을 전부 같은 밀도로 쓴다 (칸 정렬 — 옛 SetBlock 과 같은 표본 범위).</summary>
+        /// <summary>정수 칸 범위 [min, min+size) 의 표본을 전부 같은 밀도로 쓴다 (칸 정렬 — 정수 칸 하나 = 표본 2x2x2).</summary>
         void SetCells(Vector3Int min, Vector3Int size, ushort density)
         {
             int n = WorldSettings.SamplesPerMeter;
@@ -273,22 +261,20 @@ namespace ProjectMine.Tests
         /// <summary>끝에서 표를 로그로 남기고 불일치·겨눈 칸 어긋남이 있으면 예시와 함께 실패시킨다.</summary>
         void Report(string title, params Tally[] tallies)
         {
-            var sb = new StringBuilder("[검증] 조준 칸 레거시 오라클 — " + title + System.Environment.NewLine);
+            var sb = new StringBuilder("[검증] 조준 칸 — " + title + System.Environment.NewLine);
             sb.AppendLine(Tally.Header);
             foreach (var t in tallies)
             {
                 sb.AppendLine(t.Row());
                 if (t.IntendedChecked > 0) sb.AppendLine($"            └ 겨눈 칸 단언 {t.IntendedChecked}건 중 어긋남 {t.IntendedMiss}");
                 if (t.LookingDown > 0 && t.SideWhileLookingDown > 0)
-                    sb.AppendLine($"            └ 모양 위 내려다본 조준 {t.LookingDown} 중 옛 공식이 옆 칸(벽 앞 칸)을 고른 수 {t.SideWhileLookingDown} (그중 기울기 45~60° 띠 {t.SideWhileSteepBand})");
+                    sb.AppendLine($"            └ 모양 위 내려다본 조준 {t.LookingDown} 중 공식이 옆 칸(벽 앞 칸)을 고른 수 {t.SideWhileLookingDown} (그중 기울기 45~60° 띠 {t.SideWhileSteepBand})");
                 foreach (var e in t.Examples) sb.AppendLine("            ! " + e);
                 foreach (var e in t.DraftExamples) sb.AppendLine("            · " + e);
             }
             Debug.Log(sb.ToString());
 
-            // 불일치를 먼저 전부 확인하고(이게 이 클래스의 본업이다) 그다음 겨눈 칸을 본다. 로그는 이미 찍었다.
-            foreach (var t in tallies)
-                Assert.AreEqual(0, t.Mismatch, $"[{t.Name}] 새 함수가 옛 칸과 다르다 — 예시: {string.Join(" | ", t.Examples)}");
+            // 겨눈 칸 어긋남이 이 클래스의 본업이다. 로그는 이미 찍었다.
             foreach (var t in tallies)
                 Assert.AreEqual(0, t.IntendedMiss, $"[{t.Name}] 겨눈 칸과 다른 칸이 나왔다 — 예시: {string.Join(" | ", t.Examples)}");
         }
@@ -299,7 +285,7 @@ namespace ProjectMine.Tests
         static readonly Facing[] Facings = { Facing.North, Facing.East, Facing.South, Facing.West };
 
         [UnityTest]
-        public IEnumerator AimRig_바닥_조준은_모든_높이에서_옛_칸과_같고_겨눈_칸이다()
+        public IEnumerator AimRig_바닥_조준은_모든_높이에서_겨눈_칸이다()
         {
             // 광산 윗면(y=0)부터 맵 최하단 바로 위(-62)까지, 4방위 — AimPlacementTests 가 쓰는 AimAtFloor 그대로.
             var tFloor = NewTally("AimAtFloor 4방위 × 17높이");
@@ -311,7 +297,7 @@ namespace ProjectMine.Tests
                 Probe(tFloor, cell);
             }
 
-            // LookAtFloor 로 칸 안의 위치를 바꿔 가며 겨눈다: 안쪽(0.25~0.75)은 겨눈 칸이어야 하고, 가장자리·모서리(0.02, 0.98)는 옛 칸과 같기만 하면 된다 —
+            // LookAtFloor 로 칸 안의 위치를 바꿔 가며 겨눈다: 안쪽(0.25~0.75)은 겨눈 칸이어야 하고, 가장자리·모서리(0.02, 0.98)는 칸을 단언하지 않는다(분류·집계만) —
             // 칸 가장자리 2cm 는 복도 벽과 바닥이 만나는 모따기(둥글린 모서리)에 레이가 먼저 닿아 이웃 칸이 잡힐 수 있다(맞은 점이 이웃 칸 안이다).
             var tGrid = NewTally("LookAtFloor 칸 안쪽 3x3 격자");
             var tEdge = NewTally("LookAtFloor 칸 가장자리(2cm) 격자");
@@ -356,7 +342,7 @@ namespace ProjectMine.Tests
         // ══ 2. AimRig 벽 조준 · 복도 훑기 ════════════════════════════════════
 
         [UnityTest]
-        public IEnumerator AimRig_벽_조준과_복도_훑기가_옛_칸과_같다()
+        public IEnumerator AimRig_벽_조준과_복도_훑기가_겨눈_칸이고_옆면으로_읽힌다()
         {
             // AimAtWall: 벽 앞 칸이 겨눈 칸 (바닥이 없는 칸을 조준하는 유일한 방법 — HotbarTests 가 쓴다).
             var tWall = NewTally("AimAtWall 4방위 × 6높이");
@@ -438,7 +424,7 @@ namespace ProjectMine.Tests
         // ══ 3. 방 안 전방위 ═══════════════════════════════════════════════════
 
         [UnityTest]
-        public IEnumerator 방_안에서_사방을_훑어도_옛_칸과_같다_모서리와_천장_포함()
+        public IEnumerator 방_안에서_사방을_훑으면_바닥_벽_천장이_다_잡힌다_모서리와_천장_포함()
         {
             // 세 방(7x4x7 / 4x3x4 / 3x3x3), 방마다 눈 위치 셋(한가운데·벽 곁·모서리 곁), 시선을 yaw 10° × pitch 10° 간격으로.
             var rooms = new[]
@@ -544,7 +530,7 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 광산_윗면_y0_과_입구_착지면을_겨눠도_옛_칸과_같고_겨눈_칸이다()
+        public IEnumerator 광산_윗면_y0_과_입구_착지면을_겨눠도_겨눈_칸이다()
         {
             // 광산 윗면: 자연 지표(표본 0.75 + 맵 밖 0.25 → 등치면 y=0). 위에서 내려다본다.
             var tTop = NewTally("광산 윗면 y=0 (3곳 × 5x5)");
@@ -561,7 +547,7 @@ namespace ProjectMine.Tests
             var tLand = NewTally("입구 착지면 y=-5 격자");
             var eyeL = new Vector3(12.5f, -5f + 1.6f, 31.5f);
             // 목표 좌표는 정수가 아니게 둔다 — 수평 좌표가 칸 경계 정확히 위면 어느 이웃이 잡히든 맞는 조준이라 "겨눈 칸" 을 단언할 수 없다.
-            // 경계 위 조준은 따로 옛 칸과 같기만 확인한다(아래 tLandBoundary).
+            // 경계 위 조준은 따로 맞는지만 확인한다(아래 tLandBoundary).
             foreach (float tx in new[] { 11.3f, 12.3f, 13.6f, 14.7f })
             foreach (float tz in new[] { 30.3f, 30.7f, 31.3f, 31.7f, 32.4f, 32.8f })
             {
@@ -598,7 +584,7 @@ namespace ProjectMine.Tests
         // ══ 5. 둥근 바닥 · 비탈 ═══════════════════════════════════════════════
 
         [UnityTest]
-        public IEnumerator 둥근_바닥과_비탈에서도_옛_칸과_같다_옆_칸을_고르는_경우를_센다()
+        public IEnumerator 둥근_바닥과_비탈에서_옆_칸을_고르는_경우를_센다()
         {
             // 방 하나(9x14x9)에 모양을 바꿔 가며 쓰고 무작위로 훑는다. 모양은 전부 SDF(면 위 0.5 등치면)다.
             const int y0 = -28;
@@ -692,10 +678,10 @@ namespace ProjectMine.Tests
 
             Report("둥근 바닥·비탈", all.ToArray());
 
-            // 판단용 요약: 모양 위를 내려다본 조준이 옆 칸(벽 앞 칸)을 고른 경우, 두 후보 — 옛 칸(옆)과 같은 조준을 바닥으로 읽은 칸(위) — 의 지지 판정 분포.
+            // 판단용 요약: 모양 위를 내려다본 조준이 옆 칸(벽 앞 칸)을 고른 경우, 두 후보 — 공식이 고른 옆 칸과 같은 조준을 바닥으로 읽은 칸(위) — 의 지지 판정 분포.
             // 지지 판정이 "칸이 비었나 + 바닥이 있나" 를 말해 주므로, 어느 칸이 그 조준이 가리키려던 자리에 가까운지 가를 근거가 된다.
             var sb = new StringBuilder("[검증] 모양 위를 내려다본 조준이 옆 칸(벽 앞 칸)을 고른 경우 — 판단 자료 (방 벽·천장에 맞은 조준은 뺐다)" + System.Environment.NewLine);
-            sb.AppendLine("        모양                      내려다봄  옆칸선택  45~60°띠 │ 옛(옆 칸)  Ok/Buried/NoFloor/Uneven │ 바닥으로 읽은 칸  Ok/Buried/NoFloor/Uneven");
+            sb.AppendLine("        모양                      내려다봄  옆칸선택  45~60°띠 │ 공식(옆 칸)  Ok/Buried/NoFloor/Uneven │ 바닥으로 읽은 칸  Ok/Buried/NoFloor/Uneven");
             var roundSum = new Tally("둥근 모양 합계 (SDF)");
             var carvedSum = new Tally("깎은 구멍 합계 (Carver)");
             var slopeSum = new Tally("비탈 합계");
@@ -729,7 +715,7 @@ namespace ProjectMine.Tests
         // ══ 6. 광맥 면 ════════════════════════════════════════════════════════
 
         [UnityTest]
-        public IEnumerator 광맥_면을_2_2m_앞에서_훑어도_옛_칸과_같고_겨눈_칸이다()
+        public IEnumerator 광맥_면을_2_2m_앞에서_훑어도_겨눈_칸이다()
         {
             // 자연 광맥 셋을 찾아(밀도 장 직접 스캔) 정면에 방을 파고, 광맥 면을 격자로 겨눈다. 광맥 면은 정수 평면 z=origin.z 의 벽이다.
             var veins = FindVeins(3);
@@ -756,7 +742,7 @@ namespace ProjectMine.Tests
                     if (Miner.HasTarget && VeinDistribution.IsVein(Miner.TargetType)) veinHits++;
                 }
 
-                // 칸 경계 정확히 위(수평 좌표가 정수)를 겨눈다 → 이웃 어느 쪽이든 맞는 조준이라 겨눈 칸은 단언하지 않고 옛 칸과 같기만 본다.
+                // 칸 경계 정확히 위(수평 좌표가 정수)를 겨눈다 → 이웃 어느 쪽이든 맞는 조준이라 겨눈 칸은 단언하지 않고 맞았는지만 센다.
                 for (float fx = 0f; fx <= 3f; fx += 1f)
                 for (float fy = 0f; fy <= 3f; fy += 1f)
                 {

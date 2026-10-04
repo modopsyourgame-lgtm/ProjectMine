@@ -41,7 +41,7 @@ namespace ProjectMine.Tests
 
         /// <summary>
         /// 칸 (x,y,z) 의 표본 8개가 전부 광맥 재질인가. 광맥은 칸에 정렬된 6x6x6 표본이라 광맥 안의 칸은 표본이 전부 광맥 재질이다.
-        /// (옛 GetBlock 은 8표본 다수결이었다 — 이 테스트들은 호환 층 없이 필드 재질만 읽는다.)
+        /// (칸 대표 재질은 8표본 다수결이다 — 이 테스트들은 다수결 없이 필드 재질만 읽는다.)
         /// </summary>
         static bool IsVeinCell(VoxelWorld w, int x, int y, int z)
         {

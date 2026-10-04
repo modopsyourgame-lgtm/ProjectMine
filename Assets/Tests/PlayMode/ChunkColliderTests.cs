@@ -22,7 +22,7 @@ namespace ProjectMine.Tests
     /// 청크는 8m(표본 16^3) 이다. 청크 경계는 8m 배수(x/z = 8·n, y = -8·n)이고 옛 16/32/48 경계는 그 부분집합이다.
     /// 청크 인덱스 y 는 아래가 0 이다(월드 y 와 부호가 반대).
     ///
-    /// 뒤쪽 "레거시 칸" 테스트는 1m 칸 호환 층(SetBlock)이 만든 구멍·갱도에 같은 질문을 던진다 — 설치물 테스트의 무대가 그 층이다.
+    /// 뒤쪽 "칸 단위" 테스트는 1m 칸을 통째로 비운 구멍·갱도(CellStage.ClearCell)에 같은 질문을 던진다 — 설치물 테스트의 무대가 그 모양이다.
     /// </summary>
     public class ChunkColliderTests
     {
@@ -57,13 +57,8 @@ namespace ProjectMine.Tests
 
         void FillStoneBox(Vector3 min, Vector3 max)
         {
-            int i0 = Mathf.Max(0, WorldSettings.SampleIndexOf(min.x)), i1 = Mathf.Min(DensityField.SX - 1, WorldSettings.SampleIndexOf(max.x));
-            int j0 = Mathf.Max(0, WorldSettings.SampleIndexOfY(min.y)), j1 = Mathf.Min(DensityField.SY - 1, WorldSettings.SampleIndexOfY(max.y));
-            int k0 = Mathf.Max(0, WorldSettings.SampleIndexOf(min.z)), k1 = Mathf.Min(DensityField.SZ - 1, WorldSettings.SampleIndexOf(max.z));
-            for (int j = j0; j <= j1; j++)
-            for (int k = k0; k <= k1; k++)
-            for (int i = i0; i <= i1; i++)
-                world.Field.Material[DensityField.Index(i, j, k)] = (byte)BlockType.WeakStone;
+            var material = world.Field.Material;
+            SampleStage.ForEachInclusive(min, max, (n, i, j, k) => material[n] = (byte)BlockType.WeakStone);
         }
 
         /// <summary>구를 끝까지(구면까지) 깎는다 — 드릴 티어에 아주 큰 작업량.</summary>
@@ -276,7 +271,7 @@ namespace ProjectMine.Tests
             Debug.Log(sb.ToString());
         }
 
-        // ═══ 레거시 칸 호환 층 (SetBlock) — 설치물 테스트의 무대 ═══
+        // ═══ 칸 단위 구멍·갱도 (CellStage.ClearCell) — 설치물 테스트의 무대 ═══
         //
         // 1m 칸 하나 = 표본 2x2x2 를 비운다. 칸의 모서리·꼭짓점은 Surface Nets 가 깎아(모따기) 구석이 안으로 0.17m 쯤 들어오므로
         // 칸 안쪽을 훑는 프로브는 구석을 피한다(반폭 0.3 → 구석 점 합 0.6 > 모따기 면 0.5).
@@ -299,7 +294,7 @@ namespace ProjectMine.Tests
 
         IEnumerator DigAndSettle(IEnumerable<Vector3Int> blocks)
         {
-            foreach (var b in blocks) world.SetBlock(b, BlockType.Air);
+            foreach (var b in blocks) CellStage.ClearCell(world, b);
             yield return Settle();
         }
 
@@ -325,7 +320,7 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 레거시_칸_청크_내부에서_판_칸은_통과할_수_있다()
+        public IEnumerator 칸_단위_청크_내부에서_판_칸은_통과할_수_있다()
         {
             var blocks = new List<Vector3Int>
             {
@@ -340,7 +335,7 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 레거시_칸_청크_경계에서_판_칸은_통과할_수_있다()
+        public IEnumerator 칸_단위_청크_경계에서_판_칸은_통과할_수_있다()
         {
             // 청크 경계(8m 배수)에 딱 붙은 로컬 좌표 0 / 7 지점들
             var blocks = new List<Vector3Int>
@@ -362,7 +357,7 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 레거시_칸_수직_갱도는_청크_경계를_넘어도_전부_통과할_수_있다()
+        public IEnumerator 칸_단위_수직_갱도는_청크_경계를_넘어도_전부_통과할_수_있다()
         {
             // 지표면에서 깊이 36까지 내리판다. y = -8, -16, -24, -32 경계를 지난다.
             var blocks = new List<Vector3Int>();
@@ -374,7 +369,7 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 레거시_칸_수평_갱도는_청크_경계를_넘어도_전부_통과할_수_있다()
+        public IEnumerator 칸_단위_수평_갱도는_청크_경계를_넘어도_전부_통과할_수_있다()
         {
             // x 경계 32 와 z 경계 32 를 각각 가로지르는 두 갱도
             var blocks = new List<Vector3Int>();
@@ -386,7 +381,7 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 레거시_칸_플레이어_키만큼_판_통로는_캡슐이_지나갈_수_있다()
+        public IEnumerator 칸_단위_플레이어_키만큼_판_통로는_캡슐이_지나갈_수_있다()
         {
             // 신고된 증상 그대로: "파냈는데 지나갈 수 없다".
             // 블록 한 칸(1m)만 파면 키 1.7m 캡슐은 못 지나간다. 두 칸(2m)을 파야 지나간다.
@@ -436,7 +431,7 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 레거시_칸_판_통로를_캡슐로_쓸어서_지나갈_수_있다()
+        public IEnumerator 칸_단위_판_통로를_캡슐로_쓸어서_지나갈_수_있다()
         {
             // 박스 프로브는 칸 경계에 붙은 벽을 못 본다. 스윕은 본다.
             // 유령 콜라이더가 남아 있다면 이 테스트가 잡아야 한다.
@@ -489,7 +484,7 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 레거시_칸_플레이어가_들어갈_크기의_방은_전부_통과할_수_있다()
+        public IEnumerator 칸_단위_플레이어가_들어갈_크기의_방은_전부_통과할_수_있다()
         {
             // 8개 청크가 만나는 꼭짓점(32, -16, 32)을 중심으로 3x3x3 방을 판다.
             var blocks = new List<Vector3Int>();

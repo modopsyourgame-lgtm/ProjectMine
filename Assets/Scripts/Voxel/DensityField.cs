@@ -56,7 +56,7 @@ namespace ProjectMine.Voxel
         /// <summary>표본 인덱스 = (j*SZ + k)*SX + i. x 가 가장 빠르게 변한다.</summary>
         public readonly ushort[] Density = new ushort[SX * SY * SZ];
 
-        /// <summary>재질. 밀도가 0 이 되어도 안 바뀐다 — 깎기는 밀도만 건드린다(재질 편집은 B-2 이후).</summary>
+        /// <summary>재질. 밀도가 0 이 되어도 안 바뀐다 — 깎기는 밀도만 건드린다. 재질을 쓰는 곳은 평탄화(채운 바닥)와 치트 광맥(F9)뿐이고, 세이브가 재질 변화분으로 저장한다.</summary>
         public readonly byte[] Material = new byte[SX * SY * SZ];
 
         public static int Index(int i, int j, int k) => (j * SZ + k) * SX + i;
@@ -152,7 +152,7 @@ namespace ProjectMine.Voxel
         }
 
         /// <summary>밀도 ≥ Iso 인 표본 수.</summary>
-        public int CountSolid()
+        public int CountSolidSamples()
         {
             int count = 0;
             for (int n = 0; n < Density.Length; n++)

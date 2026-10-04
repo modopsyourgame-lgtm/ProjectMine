@@ -13,12 +13,12 @@ namespace ProjectMine.Tests
     /// <code>
     ///   갈래            스캔 순서                  광맥 원점 조회                         쓰는 곳(옛)
     ///   DeepFirst      y = MinY → -1, z, x         World.TryGetVeinOriginAt (치트 포함)    Conveyor/Placement/Demolition/Hotbar/AimPlacement
-    ///   ShallowFirst   y = -1 → MinY, z, x         VeinDistribution.TryGetVeinOrigin(해시)  MachineTests, MineInstallGateTests (minDepth 옵션)
+    ///   ShallowFirst   y = -1 → MinY, z, x         VeinDistribution.TryGetVeinOrigin(해시)  MachineTests, 옛 설치 차단 테스트 (minDepth 옵션)
     /// </code>
     ///
-    /// 선택 규칙은 옛 스캔과 같다 — 칸을 그 순서로 훑어 **옛 GetBlock 이 광맥으로 읽는 첫 칸**이 속한 광맥(설치 불가한 광맥은 건너뛴다).
+    /// 선택 규칙은 옛 스캔과 같다 — 칸을 그 순서로 훑어 **칸 대표 재질이 광맥인 첫 칸**이 속한 광맥(설치 불가한 광맥은 건너뛴다).
     /// 다만 옛 구현은 262k 칸 x 표본 8개를 읽었고(광맥이 없는 깊은 쪽까지 전부), 여기는 재질 배열의 광맥 표본에서 후보 칸만 모아 정렬한다.
-    /// 호환 층이 살아 있는 동안은 CellStageLegacyEquivalenceTests 가 옛 스캔과 같은 광맥·같은 밀도를 고르는지 증명한다(정리 슬라이스가 그 파일과 함께 지운다).
+    /// (B-1 임시 호환 층과 같은 광맥을 고르는지는 호환 층이 살아 있던 동안 일회용 동등성 테스트가 증명했고, 층을 걷으면서 그 테스트도 지웠다.)
     /// AimAtVein 은 VeinStageAimTests(PlayMode) 가 진짜 부트스트랩으로 증명한다.
     /// </summary>
     public static class VeinStage
@@ -27,7 +27,7 @@ namespace ProjectMine.Tests
         {
             /// <summary>가장 깊은 칸부터(y = MinY 위로). 옛 5개 복사본.</summary>
             DeepFirst,
-            /// <summary>가장 얕은 칸부터(y = -1 아래로). 옛 MachineTests/MineInstallGateTests.</summary>
+            /// <summary>가장 얕은 칸부터(y = -1 아래로). 옛 MachineTests/설치 차단 테스트.</summary>
             ShallowFirst,
         }
 
@@ -140,7 +140,7 @@ namespace ProjectMine.Tests
 
         // ── 내부 ──
 
-        /// <summary>추출기 칸이 지하이고 그 칸이 (옛 GetBlock 기준) 광맥이면 막힌 광맥이다.</summary>
+        /// <summary>추출기 칸이 지하이고 그 칸이 (칸 대표 재질 기준) 광맥이면 막힌 광맥이다.</summary>
         static bool ExtractorCellBlocked(VoxelWorld w, Vector3Int origin)
         {
             var c = Extractor.CellOf(origin);

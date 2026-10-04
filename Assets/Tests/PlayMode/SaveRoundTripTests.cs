@@ -426,7 +426,7 @@ namespace ProjectMine.Tests
             File.WriteAllText(savePath, json);
 
             int moneyBefore = bootstrap.Finances.Money;
-            int solidBefore = bootstrap.World.Field.CountSolid();
+            int solidBefore = bootstrap.World.Field.CountSolidSamples();
             string invBefore = bootstrap.Inventory.ToString();
 
             LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("불러오기 거부"));
@@ -438,11 +438,11 @@ namespace ProjectMine.Tests
             Debug.Log($"[검증] 버전 99 파일 거부\n" +
                       $"        결과 {load.Status}: \"{load.Message}\"\n" +
                       $"        거부 후 소지금 {bootstrap.Finances.Money:N0}(이전 {moneyBefore:N0}), " +
-                      $"고체 표본 {bootstrap.World.Field.CountSolid():N0}(이전 {solidBefore:N0}), 인벤 동일={invBefore == bootstrap.Inventory.ToString()}");
+                      $"고체 표본 {bootstrap.World.Field.CountSolidSamples():N0}(이전 {solidBefore:N0}), 인벤 동일={invBefore == bootstrap.Inventory.ToString()}");
 
             Assert.AreEqual(LoadStatus.VersionMismatch, load.Status);
             Assert.AreEqual(moneyBefore, bootstrap.Finances.Money, "거부했는데 소지금이 바뀌었다");
-            Assert.AreEqual(solidBefore, bootstrap.World.Field.CountSolid(), "거부했는데 월드가 바뀌었다");
+            Assert.AreEqual(solidBefore, bootstrap.World.Field.CountSolidSamples(), "거부했는데 월드가 바뀌었다");
             Assert.AreEqual(invBefore, bootstrap.Inventory.ToString(), "거부했는데 인벤이 바뀌었다");
         }
 
@@ -662,7 +662,7 @@ namespace ProjectMine.Tests
     }
 
     /// <summary>
-    /// 세이브 테스트가 지형을 바꾸는 무대. 호환 층(SetBlock)을 쓰지 않고 깎기와 표본 직접 쓰기만 쓴다.
+    /// 세이브 테스트가 지형을 바꾸는 무대. 깎기와 표본 직접 쓰기만 쓴다.
     /// 평탄화 도구 본체는 다른 슬라이스의 일이라 "평탄화한 바닥" 은 같은 모양을 표본 쓰기로 흉내 낸다.
     /// </summary>
     static class SaveStage
@@ -722,13 +722,8 @@ namespace ProjectMine.Tests
         /// <summary>표본 중심이 상자 안인 표본의 재질만 바꾼다 (밀도는 그대로).</summary>
         public static void FillMaterial(VoxelWorld world, Vector3 min, Vector3 max, BlockType material)
         {
-            int i0 = Mathf.Max(0, WorldSettings.SampleIndexOf(min.x)), i1 = Mathf.Min(DensityField.SX - 1, WorldSettings.SampleIndexOf(max.x));
-            int j0 = Mathf.Max(0, WorldSettings.SampleIndexOfY(min.y)), j1 = Mathf.Min(DensityField.SY - 1, WorldSettings.SampleIndexOfY(max.y));
-            int k0 = Mathf.Max(0, WorldSettings.SampleIndexOf(min.z)), k1 = Mathf.Min(DensityField.SZ - 1, WorldSettings.SampleIndexOf(max.z));
-            for (int j = j0; j <= j1; j++)
-            for (int k = k0; k <= k1; k++)
-            for (int i = i0; i <= i1; i++)
-                world.Field.Material[DensityField.Index(i, j, k)] = (byte)material;
+            SampleStage.InclusiveRange(min, max, out int i0, out int j0, out int k0, out int i1, out int j1, out int k1);
+            SampleStage.ForEachInclusive(min, max, (n, i, j, k) => world.Field.Material[n] = (byte)material);
             world.MarkDirtyRange(i0, j0, k0, i1, j1, k1);
         }
     }
