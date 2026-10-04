@@ -123,6 +123,13 @@ namespace ProjectMine.Voxel
         /// <summary>공기였던 표본이 고체가 되는 수 (서 있는 자리 검사의 대상).</summary>
         public int SolidGainSamples;
 
+        /// <summary>
+        /// 머리 위 칸(c+1)의 일부를 못 비웠다 — 그 표본의 재질이 못 다듬는 것(다른 광맥 · 바닥 암반 · 티어 모자란 암반)이라 그대로 두었다.
+        /// 칸 자체(c)는 설치 가능하게 다듬어진다. 위 칸은 서 있을 머리 공간·경사 레일의 위 칸일 뿐이라 이것 때문에 칸 전체를 거부하지 않는다
+        /// (거부하면 "위 광맥이 막고 있는" 추출기 자리가 영영 평탄화가 안 된다).
+        /// </summary>
+        public bool HeadroomLimited;
+
         // ── 질량 회계 (밀도 변화 x 표본 부피, m³) ──
 
         public float RemovedVolume;
@@ -177,6 +184,7 @@ namespace ProjectMine.Voxel
             RemovedVolume = FilledVolume = OreOverwrittenVolume = Work = RequiredSeconds = 0f;
             PredictedOreItems = 0;
             OutOfRangeWrite = false;
+            HeadroomLimited = false;
             System.Array.Clear(RemovedByMaterial, 0, RemovedByMaterial.Length);
         }
 
@@ -325,8 +333,9 @@ namespace ProjectMine.Voxel
                     return plan.Refuse(FlattenRefusal.RampColumn);
 
             // 이하 사유 판단이 바뀌는 표본 목록에 의존하므로 목표값을 먼저 전부 계산한다.
+            PickaxeTier tier = ctx.HasPickaxe ? ctx.Tier : PickaxeTier.Wood;
             bool inMap = PlacementGround.InMine(cell) && cell.y >= WorldSettings.MinY && cell.y <= WorldSettings.MaxYExclusive;
-            if (inMap) BuildChanges(field, cell, plan);
+            if (inMap) BuildChanges(field, cell, plan, tier);
 
             // 3. 서 있는 자리: 새로 고체가 되는 표본이 서 있는 캡슐과 겹치면 안 된다. 이미 평평한 칸 위에 서 있는 건 늘 괜찮다 (고체가 새로 안 생긴다).
             if (ctx.Player.Present && plan.SolidGainSamples > 0 && OverlapsSolidGain(ctx.Player, plan))
@@ -338,7 +347,7 @@ namespace ProjectMine.Voxel
 
             // 5. 못 다듬는 재질: 밀도가 **깎이거나** 이미 고체인 표본이 바뀌는 곳의 재질만 본다 (채워지는 공기 표본의 옛 재질은 상관없다).
             //    광맥·바닥 암반은 어떤 곡괭이로도 안 되므로 티어 부족보다 앞이다. 티어 부족은 가장 높은 요구 티어를 알려 준다.
-            PickaxeTier tier = ctx.HasPickaxe ? ctx.Tier : PickaxeTier.Wood;
+            //    (머리 위 칸 c+1 의 못 다듬는 표본은 BuildChanges 가 이미 계획에서 뺐다 — HeadroomLimited.)
             bool vein = false, bottom = false;
             BlockType veinMat = BlockType.Air, tierMat = BlockType.Air;
             int tierRequired = -1;
@@ -391,7 +400,7 @@ namespace ProjectMine.Voxel
         }
 
         /// <summary>발자국 열 4개의 목표 밀도를 계산해 바뀌는 표본만 계획에 올린다 (맵 안 칸 전용).</summary>
-        static void BuildChanges(DensityField field, Vector3Int cell, FlattenPlan plan)
+        static void BuildChanges(DensityField field, Vector3Int cell, FlattenPlan plan, PickaxeTier tier)
         {
             PlacementGround.Base(cell, out int i0, out int j0, out int k0);
             int n = WorldSettings.SamplesPerMeter;
@@ -422,8 +431,24 @@ namespace ProjectMine.Voxel
                 Propose(field, plan, i, j0 - 1, k, newB0, true);
                 Propose(field, plan, i, j0, k, newL0, true);
                 for (int h = 1; h < FlattenClearHeight * n; h++)
+                {
+                    // 머리 위 칸(c+1)은 "할 수 있는 만큼" 비운다: 못 다듬는 재질(다른 광맥·바닥 암반·티어 모자란 암반)의 표본은 건드리지 않고 넘어간다.
+                    // 칸 자체(c)는 그대로 엄격하다 — 거기서 못 다듬는 재질이 바뀌면 아래 5단계가 거부한다.
+                    if (h >= n && !CanClearHeadroom(field, i, j0 + h, k, tier)) { plan.HeadroomLimited = true; continue; }
                     Propose(field, plan, i, j0 + h, k, 0, false);
+                }
             }
+        }
+
+        /// <summary>머리 위 표본을 비워도 되는가 — 이미 공기(밀도 0)이거나, 재질이 이 티어로 깎을 수 있는 것이다.</summary>
+        static bool CanClearHeadroom(DensityField field, int i, int j, int k, PickaxeTier tier)
+        {
+            if (!DensityField.InRange(i, j, k)) return true;   // 맵 위 하늘 — Propose 가 알아서 건너뛴다
+            int index = DensityField.Index(i, j, k);
+            if (field.Density[index] == 0) return true;
+            var mat = (BlockType)field.Material[index];
+            if (mat == BlockType.Air) return true;
+            return BlockDatabase.CanBreak(mat, tier);
         }
 
         /// <summary>

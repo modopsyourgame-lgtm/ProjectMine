@@ -540,15 +540,50 @@ namespace ProjectMine.Tests
         public void 거부_우선순위_광맥이_티어_부족보다_앞이고_티어_부족은_가장_높은_요구를_알려_준다()
         {
             SetMaterialCells(Site, Above(Site, 2), BlockType.BedrockA);
-            SetSample(Site, 0, 0, 3, Full, BlockType.CopperVein);   // 위 칸 구석에 광맥 하나
+            SetSample(Site, 0, 0, 1, Full, BlockType.CopperVein);   // 칸 안 위층(L1) 구석에 광맥 하나 — 칸(c) 자체는 엄격하다
             var plan = TerrainFlattener.Plan(world, Site, Ctx(PickaxeTier.Wood));
             Assert.AreEqual(FlattenRefusal.Vein, plan.Refusal, "광맥(영영 못 깎음)이 티어 부족보다 앞이다");
 
-            SetSample(Site, 0, 0, 3, Full, BlockType.BedrockC);   // 광맥 대신 드릴 전용 암반
+            SetSample(Site, 0, 0, 1, Full, BlockType.BedrockC);   // 광맥 대신 드릴 전용 암반
             plan = TerrainFlattener.Plan(world, Site, Ctx(PickaxeTier.Wood));
             Assert.AreEqual(FlattenRefusal.TierTooLow, plan.Refusal);
             Assert.AreEqual(BlockType.BedrockC, plan.RefusalMaterial, "가장 높은 요구 티어를 알려야 한다");
             Assert.AreEqual("드릴 필요", plan.Reason);
+        }
+
+        [Test]
+        public void 머리_위_칸의_못_다듬는_재질은_거부하지_않고_넘어가며_칸은_다듬어진다()
+        {
+            // 위 칸(c+1) 구석에 다른 광맥 / 드릴 전용 암반 / 맵 바닥 암반이 있어도: 칸(c)은 설치 가능하게 다듬어지고 그 표본은 그대로 남는다.
+            // (실측: 자연 광맥 436개 중 8개가 "추출기 칸은 막히지 않았는데 바로 위 칸이 다른 광맥" — 위 칸까지 엄격하면 영영 평탄화가 안 된다.)
+            foreach (var blocker in new[] { BlockType.CopperVein, BlockType.BedrockC, BlockType.BedrockBottom })
+            {
+                FillCells(BoxMin, BoxMaxExclusive, Full, BlockType.WeakStone);
+                SetSample(Site, 0, 1, 3, Full, blocker);   // 위 칸 윗층 구석
+                SetSample(Site, 1, 1, 2, Full, blocker);   // 위 칸 아래층 구석
+                int veinA = At(Site, 0, 1, 3), veinB = At(Site, 1, 1, 2);
+
+                var plan = TerrainFlattener.TryFlatten(world, Site, Ctx(PickaxeTier.Wood));
+
+                Assert.IsTrue(plan.Applied, $"{blocker}: {plan.Reason}");
+                Assert.IsTrue(plan.HeadroomLimited, $"{blocker}: 머리 위를 다 못 비웠다고 알려야 한다");
+                Assert.AreEqual(PlacementGround.Verdict.Ok, PlacementGround.Evaluate(F, Site), $"{blocker}: 칸 자체는 설치 가능");
+                Assert.AreEqual(Full, F.Density[veinA], $"{blocker}: 못 다듬는 표본은 그대로");
+                Assert.AreEqual((byte)blocker, F.Material[veinA]);
+                Assert.AreEqual(Full, F.Density[veinB]);
+                Assert.IsTrue(TerrainFlattener.Plan(world, Site, Ctx(PickaxeTier.Wood)).AlreadyFlat, "다시 하면 바뀌는 것이 없다(멱등)");
+            }
+
+            // 칸 안(c) 의 같은 재질은 여전히 거부 — 위 칸만 느슨하다
+            FillCells(BoxMin, BoxMaxExclusive, Full, BlockType.WeakStone);
+            SetSample(Site, 0, 1, 1, Full, BlockType.CopperVein);
+            Assert.AreEqual(FlattenRefusal.Vein, TerrainFlattener.Plan(world, Site, Ctx(PickaxeTier.Wood)).Refusal);
+
+            // 위 칸이 깎을 수 있는 재질이면 평소처럼 비운다 (HeadroomLimited 아님)
+            FillCells(BoxMin, BoxMaxExclusive, Full, BlockType.WeakStone);
+            var normal = TerrainFlattener.TryFlatten(world, Site, Ctx(PickaxeTier.Wood));
+            Assert.IsTrue(normal.Applied, normal.Reason);
+            Assert.IsFalse(normal.HeadroomLimited);
         }
 
         [Test]
@@ -786,11 +821,11 @@ namespace ProjectMine.Tests
             // 아래부터는 약한 돌 상자 안 Site 에서: 서 있는 자리 → 재질 → 곡괭이 → 인벤
             StagePit(Site);
             var inPit = PlayerCapsule.At(new Vector3(20.5f, -10f, 20.5f), 0.35f, 1.7f);
-            SetSample(Site, 0, 0, 3, Full, BlockType.CopperVein);   // 광맥 하나 (비울 곳)
-            SetSample(Site, 1, 0, 3, Full, BlockType.CopperOre);    // 구리 하나 (비울 곳)
+            SetSample(Site, 0, 0, 1, Full, BlockType.CopperVein);   // 광맥 하나 (칸 안 위층 — 비울 곳)
+            SetSample(Site, 1, 0, 3, Full, BlockType.CopperOre);    // 구리 하나 (위 칸 — 비울 곳)
             Assert.AreEqual(FlattenRefusal.StandingSpot, TerrainFlattener.Plan(world, Site, Ctx(PickaxeTier.Wood, hasPickaxe: false, inv: full, ore: new OreCollector(), player: inPit)).Refusal);
             Assert.AreEqual(FlattenRefusal.Vein, TerrainFlattener.Plan(world, Site, Ctx(PickaxeTier.Wood, hasPickaxe: false, inv: full, ore: new OreCollector())).Refusal);
-            SetSample(Site, 0, 0, 3, 0);   // 광맥 치움
+            SetSample(Site, 0, 0, 1, 0);   // 광맥 치움
             Assert.AreEqual(FlattenRefusal.NoPickaxe, TerrainFlattener.Plan(world, Site, Ctx(PickaxeTier.Wood, hasPickaxe: false, inv: full, ore: new OreCollector())).Refusal);
             Assert.AreEqual(FlattenRefusal.InventoryFull, TerrainFlattener.Plan(world, Site, Ctx(PickaxeTier.Wood, inv: full, ore: new OreCollector())).Refusal);
             Assert.IsTrue(TerrainFlattener.Plan(world, Site, Ctx(PickaxeTier.Wood, inv: new Inventory(), ore: new OreCollector())).Ok);
