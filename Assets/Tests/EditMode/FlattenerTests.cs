@@ -446,6 +446,43 @@ namespace ProjectMine.Tests
         }
 
         [Test]
+        public void 빈_칸_하나를_두_광석이_다투면_칸_전체를_거부하고_칸이_둘이면_둘_다_받는다()
+        {
+            // 칸 안은 구리 1m³ (아이템 1개), 위 칸은 철 1m³ (아이템 1개). RoomFor 는 종류마다 따로 세서 빈 칸 하나를 구리도 철도 자기 자리라고 답한다 —
+            // 평탄화는 "받을 수 없으면 칸 전체 거부" 라서 종류를 합쳐 봐야 한다 (안 그러면 철이 누적기에 1 이 넘게 남은 채 칸이 다듬어진다).
+            SetMaterialCells(Site, Above(Site, 1), BlockType.CopperOre);
+            SetMaterialCells(Site + Vector3Int.up, Above(Site, 2), BlockType.IronOre);
+            var before = (ushort[])F.Density.Clone();
+            var materialBefore = (byte[])F.Material.Clone();
+
+            var oneSlot = new Inventory(slotCount: 1);
+            var ore = new OreCollector();
+            Assert.AreEqual(Inventory.StackSize, oneSlot.RoomFor(ItemType.CopperOre));
+            Assert.AreEqual(Inventory.StackSize, oneSlot.RoomFor(ItemType.IronOre), "무대 전제: 두 종류가 같은 빈 칸을 자기 자리로 센다");
+
+            var plan = TerrainFlattener.TryFlatten(world, Site, Ctx(inv: oneSlot, ore: ore));
+            Debug.Log($"[검증] 빈 칸 하나 + 구리 1m³ + 철 1m³: 사유 {plan.Refusal} / 막은 광석 {plan.RefusalMaterial}, 적용 {plan.Applied}, 변경 {plan.ChangeCount}");
+            Assert.AreEqual(FlattenRefusal.InventoryFull, plan.Refusal);
+            Assert.IsTrue(plan.RefusalMaterial == BlockType.CopperOre || plan.RefusalMaterial == BlockType.IronOre);
+            Assert.IsFalse(plan.Applied);
+            Assert.AreEqual(0, plan.ChangeCount);
+            Assert.IsTrue(SameArrays(before, F.Density), "거부인데 밀도가 바뀌었다");
+            Assert.IsTrue(materialBefore.SequenceEqual(F.Material));
+            Assert.AreEqual(0f, ore.Remainder(BlockType.CopperOre));
+            Assert.AreEqual(0f, ore.Remainder(BlockType.IronOre), "거부인데 광석이 누적기에 남았다");
+            Assert.AreEqual(0, oneSlot.TotalCount());
+
+            // 칸이 둘이면 둘 다 받는다
+            var twoSlots = new Inventory(slotCount: 2);
+            var accepted = TerrainFlattener.TryFlatten(world, Site, Ctx(inv: twoSlots, ore: ore));
+            Assert.IsTrue(accepted.Applied, accepted.Reason);
+            Assert.AreEqual(1, twoSlots.TotalCount(ItemType.CopperOre));
+            Assert.AreEqual(1, twoSlots.TotalCount(ItemType.IronOre));
+            Assert.AreEqual(0f, ore.Remainder(BlockType.CopperOre), 1e-4f);
+            Assert.AreEqual(0f, ore.Remainder(BlockType.IronOre), 1e-4f);
+        }
+
+        [Test]
         public void 광석_자리가_0이면_소수_몫만_나오는_작은_광석도_굴착처럼_거부한다()
         {
             // 굴착(PrepareLimits)은 자리 0 인 광석을 차단한다 — 부피가 1m³ 미만이어도. 평탄화(Fits)가 같은 규칙인지 본다.

@@ -338,7 +338,7 @@ namespace ProjectMine.Tests
             var blocked = new bool[256];
             var cap = new float[256];
             var volumes = new float[256];
-            int fitCount = 0, refuseCount = 0;
+            int fitCount = 0, refuseCount = 0, jointOnlyRefusals = 0;
             for (int trial = 0; trial < 500; trial++)
             {
                 var collector = new OreCollector();   // 판마다 새 누적기 (인벤 없이 쌓은 소수 몫이 판을 넘어 쌓이면 상한이 0 이 된다)
@@ -352,24 +352,31 @@ namespace ProjectMine.Tests
 
                 collector.PrepareLimits(inv, blocked, cap);
                 System.Array.Clear(volumes, 0, volumes.Length);
-                bool expectedFit = true;
+                // 기대: (가) 종류마다 PrepareLimits 의 blocked/volumeCap 규칙 ∧ (나) 종류를 합쳐서 인벤이 다 받을 수 있다 (CanAcceptAll — Add 와 같은 순서로 칸 사본에 넣어 본다).
+                // RoomFor 는 종류마다 따로 세서 빈 칸 하나를 두 종류가 같이 세므로 (가) 만으로는 모자란다 — 굴착은 넘친 몫을 누적기에 남기지만 평탄화는 칸 전체를 거부해야 한다.
+                bool perOreOk = true;
+                var predicted = new List<Inventory.Slot>();
                 foreach (var band in OreDistribution.Bands)
                 {
                     int mat = (int)band.Ore;
                     if (rng.NextDouble() < 0.5) continue;
                     float v = (float)rng.NextDouble() * 3f;
                     volumes[mat] = v;
-                    if (blocked[mat] || v > cap[mat]) expectedFit = false;
+                    if (blocked[mat] || v > cap[mat]) perOreOk = false;
+                    int whole = Mathf.FloorToInt(collector.Remainder(band.Ore) + v / TerrainGenerator.OreVolumePerItem);
+                    if (whole > 0) predicted.Add(new Inventory.Slot { Type = ItemDatabase.DropOf(band.Ore), Count = whole });
                 }
-                bool fits = collector.Fits(inv, volumes, out BlockType blocker);
-                Assert.AreEqual(expectedFit, fits, $"#{trial}: Fits 가 PrepareLimits 의 blocked/volumeCap 규칙과 다르다");
-                if (fits) { fitCount++; Assert.AreEqual(BlockType.Air, blocker); }
-                else { refuseCount++; Assert.IsTrue(BlockDatabase.IsOre(blocker)); Assert.IsTrue(blocked[(int)blocker] || volumes[(int)blocker] > cap[(int)blocker]); }
+                bool jointOk = inv.CanAcceptAll(predicted);
+                bool expectedFit = perOreOk && jointOk;
+                if (perOreOk && !jointOk) jointOnlyRefusals++;
 
-                // 받을 수 있다고 한 부피는 실제로 Collect 해도 넘치지 않는다 (소수 몫이 인벤 자리 밖으로 새지 않는다).
-                // 광석이 한 종류일 때만 본다: 두 종류가 빈 칸 하나를 다투면 RoomFor 가 그 칸을 둘 다에게 세어 준다 — 굴착(PrepareLimits)도 똑같이 그렇고,
-                // 그때 넘친 몫은 버려지지 않고 누적기에 남는다 (알려진 동작, 이 이동에서 바뀐 게 없다).
-                if (fits && OreDistribution.Bands.Count(band => volumes[(int)band.Ore] > 0f) == 1)
+                bool fits = collector.Fits(inv, volumes, out BlockType blocker);
+                Assert.AreEqual(expectedFit, fits, $"#{trial}: Fits 가 (종류별 blocked/volumeCap) ∧ (종류 합산 CanAcceptAll) 와 다르다");
+                if (fits) { fitCount++; Assert.AreEqual(BlockType.Air, blocker); }
+                else { refuseCount++; Assert.IsTrue(BlockDatabase.IsOre(blocker), $"#{trial}: 막은 광석이 광석이 아니다"); Assert.Greater(volumes[(int)blocker], 0f); }
+
+                // 받을 수 있다고 한 부피는 실제로 Collect 해도 넘치지 않는다 (소수 몫이 인벤 자리 밖으로 새지 않는다) — 광석이 여럿이어도.
+                if (fits)
                 {
                     var probe = new Inventory(slotCount: inv.SlotCount);
                     foreach (var s in inv.Contents()) probe.Add(s.Type, s.Count);
@@ -384,9 +391,10 @@ namespace ProjectMine.Tests
                         Assert.Less(probeCollector.Remainder(band.Ore), 1f + 1e-4f, $"#{trial}: 넘쳐 못 받은 몫이 남았다 ({band.Ore})");
                 }
             }
-            Debug.Log($"[검증] OreCollector.Fits 대 PrepareLimits: 500판 중 받을 수 있다 {fitCount}판 / 거부 {refuseCount}판 — 전부 같은 규칙");
+            Debug.Log($"[검증] OreCollector.Fits 대 (PrepareLimits ∧ CanAcceptAll): 500판 중 받을 수 있다 {fitCount}판 / 거부 {refuseCount}판 (그중 종류 합산 때문에만 거부된 판 {jointOnlyRefusals}) — 전부 같은 규칙");
             Assert.Greater(fitCount, 30);
             Assert.Greater(refuseCount, 30);
+            Assert.Greater(jointOnlyRefusals, 5, "무대 전제: 종류 합산 때문에만 거부되는 판(빈 칸 하나를 두 종류가 다툼)이 섞여야 한다");
         }
 
         [Test]

@@ -804,6 +804,20 @@ namespace ProjectMine.Tests
             for (int t = 0; t < 20; t++) Assert.IsFalse(ledger.Step());
             Assert.AreEqual(0, CountChanged(before, p => true, out _), "드릴로도 보호 칸이 깎였다");
 
+            // 사유 우선순위(설계가 안 정한 판단): 보호가 재질 관문(티어 부족·인벤 가득)보다 앞이다 — 어떤 도구·인벤이어도 소용없는 자리이기 때문이다.
+            MiningRig.FillMaterial(world, stage.TunnelMin(), stage.TunnelMax, BlockType.BedrockA);
+            miner.pickaxe = PickaxeTier.Wood;
+            stage.Aim(ProtectedEye(stage));
+            Assert.AreEqual(BlockType.BedrockA, miner.TargetType, "무대 전제: 조준 재질이 나무 곡괭이로 못 깎는 암반");
+            Assert.AreEqual(MiningBlocker.Protected, miner.Blocker, "티어 부족(암반 A)보다 보호가 먼저다");
+            MiningRig.FillMaterial(world, stage.TunnelMin(), stage.TunnelMax, BlockType.CopperOre);
+            inv.Add(ItemType.CopperOre, inv.Capacity);
+            stage.Aim(ProtectedEye(stage));
+            Assert.AreEqual(BlockType.CopperOre, miner.TargetType);
+            Assert.AreEqual(MiningBlocker.Protected, miner.Blocker, "인벤 가득(구리)보다 보호가 먼저다");
+            MiningRig.FillMaterial(world, stage.TunnelMin(), stage.TunnelMax, BlockType.WeakStone);
+            inv.Clear();
+
             // 보호를 풀면(철거한 뒤) 같은 조준이 깎인다
             miner.pickaxe = PickaxeTier.Wood;
             miner.Protection = null;
