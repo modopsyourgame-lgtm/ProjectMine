@@ -1831,7 +1831,8 @@ namespace ProjectMine.Player
 
         /// <summary>
         /// 조준한 광맥의 원점·종류. 광맥을 안 보고 있으면 false. 고스트·안내·Q 가 전부 이 하나를 쓴다 —
-        /// 조준점에서 가장 가까운 고체 표본의 칸으로 찾으므로(<see cref="Extractor.TryFindAimedVein"/>) <see cref="AimingAtVein"/> 이 참이면 늘 원점이 나온다.
+        /// 조준점에서 가장 가까운 고체 표본의 칸으로 찾으므로(<see cref="Extractor.TryFindAimedVein"/>) 가장자리 껍질에서도 조준 재질과 같은 광맥을 가리킨다.
+        /// 단 원점은 월드가 아는 광맥(자연 해시 · 세이브가 되살린 치트 원점 표)만 나온다 — 표에 없는 재질만의 광맥은 <see cref="AimingAtVein"/> 이 참이어도 false 다.
         /// </summary>
         public bool TryGetAimedVein(out Vector3Int origin, out Voxel.BlockType type)
         {

@@ -343,7 +343,7 @@ namespace ProjectMine.World
         ///
         /// **조준점에서 가장 가까운 고체 표본**(<see cref="DensityField.MaterialNear"/> 가 재질을 고르는 것과 같은 표본)의 재질이 광맥이면, 그 표본이 든 1m 칸으로
         /// <see cref="VoxelWorld.TryGetVeinOriginAt"/> 에 묻는다. 광맥 재질 영역은 칸에 정렬된 6x6x6 표본이라 광맥 재질 표본이 든 칸은 늘 그 광맥의 27칸 중 하나다 —
-        /// 그래서 조준 재질이 광맥이면 원점은 반드시 나온다.
+        /// 그래서 월드가 아는 광맥(자연 해시 · 치트 원점 표)이면 조준 재질이 광맥일 때 원점이 나온다(표에 없는 재질만의 광맥은 false).
         /// 옛 방식(레거시 칸 <c>floor(점 - 우세축 x 0.25)</c>)은 광맥 가장자리·구가 남긴 껍질 위의 조준점에서 칸이 광맥 밖으로 빠져 "재질은 광맥인데 원점이 없는" 어긋남이 났다.
         /// </summary>
         public static bool TryFindAimedVein(VoxelWorld world, Vector3 point, Vector3 normal, out Vector3Int origin, out BlockType type)

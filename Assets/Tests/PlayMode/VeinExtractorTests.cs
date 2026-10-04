@@ -115,14 +115,67 @@ namespace ProjectMine.Tests
 
         // ── 1. 광맥 위 껍질 흐름 (진짜 미너) ─────────────────────────────────
 
-        /// <summary>파는 갱의 중심이 추출기 칸 중심에서 x 로 얼마나 비껴 있는가 (m). 0 이면 갱 한가운데, 0.9 면 칸이 갱 가장자리에 걸친다.</summary>
-        static readonly float[] DigOffsets = { 0f, 0.5f, 0.9f };
+        /// <summary>
+        /// 진짜 곡괭이 파기 한 번의 조건. MinDepth: 추출기 칸이 이 깊이 이상인 가장 얕은 자연 광맥(깊이별로 다른 광맥을 쓴다),
+        /// Offset: 파는 갱의 중심이 추출기 칸 중심에서 x 로 얼마나 비껴 있는가 (m) — 0 이면 갱 한가운데, 0.9 면 칸이 갱 가장자리에 걸친다.
+        /// </summary>
+        public sealed class DigCase
+        {
+            public int MinDepth;
+            public float Offset;
+            public override string ToString() => $"깊이 {MinDepth}+ / 갱 비껴남 {Offset:0.0}m";
+        }
+
+        static readonly DigCase[] DigCases =
+        {
+            new DigCase { MinDepth = 5, Offset = 0f },
+            new DigCase { MinDepth = 5, Offset = 0.5f },
+            new DigCase { MinDepth = 5, Offset = 0.9f },
+            new DigCase { MinDepth = 15, Offset = 0f },
+            new DigCase { MinDepth = 30, Offset = 0f },
+            new DigCase { MinDepth = 45, Offset = 0f },
+        };
+
+        static bool IsBedrockLayer(BlockType layer) =>
+            layer == BlockType.BedrockA || layer == BlockType.BedrockB || layer == BlockType.BedrockC || layer == BlockType.BedrockBottom;
+
+        /// <summary>
+        /// 추출기 칸이 minDepth 이상인 가장 얕은 자연 광맥 중 진짜 곡괭이(강철)로 칸 위 2m 를 팔 수 있는 것 — 칸과 그 위 칸이 암반층이 아니고 다른 광맥도 아니며,
+        /// 갱을 낼 둘레 5x5 칸이 맵 안이고 입구 트렌치 밖이다.
+        /// </summary>
+        bool PickDiggableVein(int minDepth, out Vector3Int origin, out BlockType type)
+        {
+            var found = new List<Vector3Int>();
+            var types = new Dictionary<Vector3Int, BlockType>();
+            for (int y = WorldSettings.MinY; y < WorldSettings.MaxYExclusive; y++)
+            for (int z = 0; z < WorldSettings.SizeZ; z++)
+            for (int x = 0; x < WorldSettings.SizeX; x++)
+                if (VeinDistribution.TryGetVeinOrigin(x, y, z, World.seed, out var o, out var t) && !types.ContainsKey(o)) { found.Add(o); types[o] = t; }
+
+            found.Sort((a, b) => a.y != b.y ? b.y.CompareTo(a.y) : a.z != b.z ? a.z.CompareTo(b.z) : a.x.CompareTo(b.x));   // 얕은(높은) 것부터
+            foreach (var o in found)
+            {
+                var cell = Extractor.CellOf(o);
+                int depth = WorldSettings.DepthOf(cell.y);
+                if (cell.y >= 0 || depth < minDepth) continue;
+                if (cell.x < 3 || cell.x > WorldSettings.SizeX - 4 || cell.z < 3 || cell.z > WorldSettings.SizeZ - 4) continue;
+                if (cell.x < 20 && cell.z > 24 && cell.z < 40) continue;   // 입구 트렌치 둘레
+                if (IsBedrockLayer(WorldSettings.BlockAtDepth(depth)) || IsBedrockLayer(WorldSettings.BlockAtDepth(depth - 1))) continue;
+                if (CellHasSolidVeinSample(World.Field, cell) || CellHasSolidVeinSample(World.Field, cell + Vector3Int.up)) continue;
+                origin = o;
+                type = types[o];
+                return true;
+            }
+            origin = default;
+            type = BlockType.Air;
+            return false;
+        }
 
         [UnityTest]
-        public IEnumerator 곡괭이로_광맥_위까지_파면_껍질이_남거나_칸이_아직_막혀_거부되고_평탄화하면_놓이고_두_번째는_거부된다([ValueSource(nameof(DigOffsets))] float offset)
+        public IEnumerator 곡괭이로_광맥_위까지_파면_껍질이_남거나_칸이_아직_막혀_거부되고_평탄화하면_놓이고_두_번째는_거부된다([ValueSource(nameof(DigCases))] DigCase digCase)
         {
-            Assert.IsTrue(VeinStage.Find(World, out var origin, out var type, VeinStage.Order.ShallowFirst, naturalOnly: true, minDepth: 5, margin: 3, prepare: false),
-                          "월드에 쓸 만한 광맥이 없다");
+            float offset = digCase.Offset;
+            Assert.IsTrue(PickDiggableVein(digCase.MinDepth, out var origin, out var type), $"깊이 {digCase.MinDepth}+ 에 곡괭이로 팔 만한 광맥이 없다");
             var cell = Extractor.CellOf(origin);
             var miner = bootstrap.Miner;
             MiningRig.Equip(bootstrap, PickaxeTier.Steel);
@@ -133,7 +186,7 @@ namespace ProjectMine.Tests
             World.FlushDirtyChunks();
             var veinBefore = SnapshotVein(origin);
 
-            var eye = new Vector3(cell.x + 0.5f + offset, Mathf.Max(0, top) + 1.5f, cell.z + 0.5f);
+            var eye = new Vector3(cell.x + 0.5f + offset, top + 1.5f, cell.z + 0.5f);   // 비워 둔 갱 안, 남은 지층 위 1.5m 에서 내려다본다 (사거리 5m)
             var ledger = new MiningRig.Ledger(miner);
             string stopped = MiningRig.DigLine(bootstrap, ledger, eye, Vector3.down, null, 600);
             World.FlushDirtyChunks();
@@ -146,7 +199,7 @@ namespace ProjectMine.Tests
 
             var verdict = PlacementGround.Evaluate(World.Field, cell, out float deviation);
             bool canBefore = Yard.CanInstallExtractor(origin, type, out string whyBefore);
-            var sb = new StringBuilder($"[검증] 광맥 위까지 파고 추출기 (광맥 {type} @ {origin}, 추출기 칸 {cell}, 갱 중심 x 비껴남 {offset:0.0}m)\n");
+            var sb = new StringBuilder($"[검증] 광맥 위까지 파고 추출기 ({digCase}) — 광맥 {type} @ {origin}, 추출기 칸 {cell} (깊이 {WorldSettings.DepthOf(cell.y)}, 칸 지층 {WorldSettings.BlockAtDepth(WorldSettings.DepthOf(cell.y))})\n");
             sb.AppendLine($"        판 틱 {ledger.Ticks}개, 부피 {ledger.Removed:0.00}m³, 멈춘 이유 \"{stopped}\" — 조준 재질 {miner.TargetType}, 사유 {miner.Blocker}");
             sb.AppendLine($"        판 직후: 지지 판정 {verdict}(바닥 어긋남 {deviation:0.000}m), 설치 가능={canBefore} \"{whyBefore}\"");
 
@@ -504,7 +557,7 @@ namespace ProjectMine.Tests
                       $"                                      강철: {Fmt(refusals[PickaxeTier.Steel])}\n" +
                       $"                                      드릴: {Fmt(refusals[PickaxeTier.Drill])}\n" +
                       $"        드릴로 전부 평탄화 적용: 허용 {appliedOk}개 → 그중 추출기 설치 가능 {installableAfter}개 (허용인데 설치 불가 {okButNotInstallable}개)\n" +
-                      $"        칸은 막히지 않았는데 평탄화가 거부한 광맥 {refusedWhileCellFree}개 ({Fmt(freeButRefused)}) — 손으로 파야만 놓을 수 있다\n" +
+                      $"        칸은 막히지 않았는데 평탄화 도구가 거부한 광맥 {refusedWhileCellFree}개 ({Fmt(freeButRefused)} — 칸 바로 위가 광맥이라 위 칸을 못 비운다) — 곡괭이만으로 껍질까지 걷어 낼 수 있는지는 측정하지 않았다\n" +
                       (notInstallable.Length > 0 ? notInstallable.ToString() : "") +
                       $"        광맥 표본 {veinSamples}개 중 평탄화 뒤 바뀐 것 {veinChanged}개");
 
