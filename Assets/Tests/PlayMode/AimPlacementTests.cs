@@ -1056,6 +1056,41 @@ namespace ProjectMine.Tests
             yield return null;
         }
 
+        [UnityTest]
+        public IEnumerator TryGetAim은_출처와_맞은_점_법선을_주고_TryGetAimCell은_그_칸의_래퍼다()
+        {
+            // 지형: 칸은 AimCell.FromHit(맞은 점, 법선) 이고 Terrain 출처다
+            var cell = Cell(30, TestDepth, 30);
+            AimRig.AimAtFloor(bootstrap, cell, Facing.North);
+            Assert.IsTrue(Interactor.TryGetAim(out var terrain));
+            Assert.AreEqual(ProjectMine.Player.SurfaceInteractor.AimSource.Terrain, terrain.Source);
+            Assert.AreEqual(cell, terrain.Cell);
+            Assert.AreEqual(AimCell.FromHit(terrain.Point, terrain.Normal), terrain.Cell, "TryGetAim 의 칸이 점·법선에서 AimCell 이 구한 칸이 아니다");
+            Assert.AreEqual(bootstrap.Miner.TargetPoint, terrain.Point);
+            Assert.IsTrue(Interactor.TryGetAimCell(out var wrapped));
+            Assert.AreEqual(terrain.Cell, wrapped);
+
+            // 지상 평면: 칸은 y=0 평면 교차, 법선은 위
+            bootstrap.PlayerCamera.transform.SetPositionAndRotation(new Vector3(-6f, 1.6f, SurfaceWorld.LaneZ + 0.5f),
+                                                                    Quaternion.LookRotation(new Vector3(-1f, -0.5f, 0f), Vector3.up));
+            bootstrap.Miner.Tick(false, 0f);
+            Assert.IsTrue(Interactor.TryGetAim(out var ground));
+            Assert.AreEqual(ProjectMine.Player.SurfaceInteractor.AimSource.GroundPlane, ground.Source);
+            Assert.AreEqual(0, ground.Cell.y);
+            Assert.AreEqual(Vector3.up, ground.Normal);
+            Assert.AreEqual(Mathf.FloorToInt(ground.Point.x), ground.Cell.x);
+            Assert.IsTrue(Interactor.TryGetAimCell(out var groundWrapped));
+            Assert.AreEqual(ground.Cell, groundWrapped);
+
+            // 하늘 — 둘 다 조준이 없다
+            bootstrap.PlayerCamera.transform.SetPositionAndRotation(new Vector3(-6f, 1.6f, SurfaceWorld.LaneZ + 0.5f), Quaternion.LookRotation(Vector3.up, Vector3.forward));
+            bootstrap.Miner.Tick(false, 0f);
+            Assert.IsFalse(Interactor.TryGetAim(out _));
+            Assert.IsFalse(Interactor.TryGetAimCell(out _));
+            Debug.Log($"[검증] TryGetAim: 지형 {terrain.Cell} ({terrain.Source}, 점 {terrain.Point}) / 지상 {ground.Cell} ({ground.Source}) / 하늘 조준 없음 — TryGetAimCell 은 같은 칸을 돌려주는 래퍼");
+            yield return null;
+        }
+
         /// <summary>광맥 하나를 고르고 추출기 칸을 파낸다 — 플레이어가 파낸 뒤 놓는 것과 같은 무대 (VeinStage, 깊은 쪽부터).</summary>
         bool FindVein(out Vector3Int origin, out BlockType type) => VeinStage.Find(World, out origin, out type);
     }

@@ -316,5 +316,27 @@ namespace ProjectMine.Tests
             Assert.AreEqual(Key.F6, bootstrap.Cheats.fillInventoryKey);
             Assert.AreEqual(Key.F7, bootstrap.Cheats.grantPickaxesKey);
         }
+
+        // --- H. F8 = 설치물 + 평탄화 도구 (B-2) ---
+
+        [UnityTest]
+        public IEnumerator F8_치트는_평탄화_도구를_한_개만_주고_두_번_눌러도_더_주지_않는다()
+        {
+            var cheats = bootstrap.Cheats;
+            var inv = bootstrap.Inventory;
+            Assert.AreEqual(0, inv.TotalCount(ItemType.Flattener), "시작 인벤에 도구가 있다");
+            yield return null;
+
+            Assert.IsTrue(cheats.HandleKey(Key.F8));
+            int afterFirst = inv.TotalCount(ItemType.Flattener);
+            Assert.IsTrue(cheats.HandleKey(Key.F8));
+            int afterSecond = inv.TotalCount(ItemType.Flattener);
+            int boxes = inv.TotalCount(ItemType.StorageBox);
+
+            Debug.Log($"[검증] F8 평탄화 도구 지급: 1회 {afterFirst}개 / 2회 {afterSecond}개 (소모하지 않는 단품이라 더 안 준다), 상자 {boxes}개(5개씩 두 번)");
+            Assert.AreEqual(1, afterFirst, "F8 이 평탄화 도구를 안 줬다");
+            Assert.AreEqual(1, afterSecond, "도구는 단품인데 F8 을 두 번 누르니 더 들어왔다");
+            Assert.AreEqual(cheats.machinesPerPress * 2, boxes, "상자 같은 설치물은 누를 때마다 는다");
+        }
     }
 }

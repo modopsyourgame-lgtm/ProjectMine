@@ -1053,6 +1053,38 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
+        public IEnumerator 광맥_윗면을_겨누면_평탄화_대상은_겨눈_1m_칸_그대로다_추출기_칸으로_붙지_않는다()
+        {
+            // SPEC 에 없는 동작(추출기 칸으로 스냅)은 안 만들었다 — 그 사실을 고정한다. 추출기를 든 같은 조준은 추출기 칸이 된다.
+            BuildRoom();
+            Vector3Int origin = default;
+            bool planted = false;
+            foreach (var candidate in new[] { new Vector3Int(21, Floor, 13), new Vector3Int(23, Floor, 13), new Vector3Int(19, Floor, 13), new Vector3Int(21, Floor, 16) })
+                if (VeinStage.Plant(World, candidate, BlockType.CopperVein)) { origin = candidate; planted = true; break; }
+            Assert.IsTrue(planted, "무대: 광맥을 심지 못했다");
+            World.FlushDirtyChunks();
+
+            Vector3 topEdge = new Vector3(origin.x + 0.3f, origin.y + 3f, origin.z + 0.3f);     // 윗면 모서리 쪽 (정중앙이 아니다)
+            var extractorCell = Extractor.CellOf(origin);
+            var aimedColumn = new Vector3Int(origin.x, origin.y + 3, origin.z);
+            // 윗면을 내려다보려면 눈이 윗면보다 높아야 한다 — 방 안 공중에 띄워 서 있는다 (물리 없음)
+            bootstrap.PlayerController.transform.position = new Vector3(origin.x - 1.5f, origin.y + 2.6f, origin.z - 0.5f);
+            AimRig.LookAt(bootstrap, topEdge);
+            Assert.IsTrue(Miner.HasTarget && VeinDistribution.IsVein(Miner.TargetType), "무대: 광맥 윗면을 못 맞혔다");
+
+            HoldTool();
+            Interactor.TryGetPlan(out var toolPlan);
+            Assert.AreEqual(aimedColumn, toolPlan.Cell, "평탄화 도구는 겨눈 칸 그대로여야 한다");
+            Assert.AreNotEqual(extractorCell, toolPlan.Cell);
+
+            Hold(ItemType.ExtractorPortable, 1);
+            Interactor.TryGetPlan(out var extractorPlan);
+            Assert.AreEqual(extractorCell, extractorPlan.Cell, "추출기는 광맥 윗면 정중앙 위 칸에 붙는다");
+            Debug.Log($"[검증] 광맥 윗면 모서리 조준: 평탄화 대상 {CellText(toolPlan.Cell)} (겨눈 칸 그대로) / 같은 조준에서 추출기 칸 {CellText(extractorPlan.Cell)} — 평탄화는 추출기 칸으로 스냅하지 않는다");
+            yield return null;
+        }
+
+        [UnityTest]
         public IEnumerator 평탄화한_바닥과_재질과_도구_선택이_저장하고_불러와도_남는다()
         {
             BuildRoom();

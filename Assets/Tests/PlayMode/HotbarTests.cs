@@ -880,6 +880,46 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
+        public IEnumerator 평탄화_도구_칸은_약자_평탄과_보유로_그려지고_고르면_평탄화_고스트와_안내가_뜬다()
+        {
+            var view = bootstrap.HotbarView;
+            bootstrap.Miner.pickaxe = PickaxeTier.Steel;
+            Hold(0, ItemType.Flattener, 1);
+            Inv.SetSlot(1, ItemType.ConveyorStraight, 5);
+            yield return null;
+
+            Assert.AreEqual("평탄", view.NameText(0));
+            Assert.AreEqual("보유", view.CountText(0), "소모하지 않는 도구는 개수 대신 '보유'");
+            Assert.AreEqual("5", view.CountText(1), "설치물은 개수");
+            Assert.IsTrue(view.IsHighlighted(0));
+
+            // 깊이 6 평평한 칸을 내려다본다 → 평탄화 고스트(초록)와 안내
+            var here = Cell(30, TestDepth, 30);
+            StandAt(here, Facing.North);
+            Interactor.UpdateGhost(); Interactor.UpdateBlockerNotice();
+            var ghost = Yard.Ghost;
+            Assert.IsTrue(ghost.Visible && ghost.Allowed, $"평탄화 고스트: {ghost}");
+            Assert.AreEqual(here, ghost.Cell);
+            Assert.AreEqual(TerrainFlattener.FlattenClearHeight, ghost.FlattenClearCells);
+            string hint = bootstrap.Hud.BlockerText;
+            StringAssert.Contains("평탄화 도구", hint);
+
+            // 컨베이어로 바꿔 들면 고스트는 컨베이어 고스트다 (평탄화 표시가 남지 않는다)
+            Bar.Select(1);
+            Interactor.UpdateGhost();
+            Assert.IsTrue(ghost.Visible && ghost.Allowed);
+            Assert.AreEqual(ConveyorKind.Straight, ghost.Kind);
+
+            // 도구를 팔아 0개가 되면 회색 0 이 남고 안내는 "재고 없음", 고스트는 빨강
+            Bar.Select(0);
+            Inv.SetSlot(0, ItemType.Flattener, 0);
+            Interactor.UpdateGhost();
+            Assert.IsTrue(ghost.Visible && !ghost.Allowed, "재고 0 인데 평탄화 고스트가 초록이다");
+            StringAssert.Contains("재고 없음", Interactor.PlacementHint());
+            Debug.Log($"[검증] 평탄화 도구 핫바: 약자 `평탄` / 개수 대신 `보유` / 고르면 고스트(칸 {ghost.Cell}, 비움 {ghost.FlattenClearCells}칸) + 안내 \"{hint}\" / 컨베이어로 바꾸면 컨베이어 고스트 / 0개면 재고 없음");
+        }
+
+        [UnityTest]
         public IEnumerator 고스트가_프레임타임에_영향을_주지_않는다()
         {
             Hold(0, ItemType.ConveyorStraight, 100);
