@@ -905,7 +905,8 @@ namespace ProjectMine.World
         /// 자리 판정 사슬 본체 — **웅덩이 → 경계 → 상점 건물 → 칸이 막힘(벨트·지형) → 다른 설치물 → 지지** 순서다.
         /// 점유 검사가 지지(지형) 검사보다 **먼저**라 "추출기 자리에 X 가 있다" 같은 문구가 지형 사유에 가려지지 않는다.
         /// 막힘·지지의 지형 질의는 <see cref="ConveyorNetwork.IsCellFree"/> / <see cref="ConveyorNetwork.CheckSupport"/> 한 곳이 하고 거기서
-        /// <see cref="PlacementGround"/> 를 부른다 — 설치물 12종이 같은 판정을 쓴다. 벨트가 이미 있는 칸은 "블록 안에는 놓을 수 없다" 로 나온다(예전 그대로).
+        /// <see cref="PlacementGround"/> 를 부른다 — 설치물 12종이 같은 판정을 쓴다. 입구 경사로 구역 거부(<see cref="ConveyorNetwork.EntranceRampReason"/>)도
+        /// 그 <c>CheckSupport</c> 첫 줄이라 점유 검사 뒤·지형 질의 앞에서 모든 비레일 설치물이 같은 사유를 받는다. 벨트가 이미 있는 칸은 "블록 안에는 놓을 수 없다" 로 나온다(예전 그대로).
         /// 레버·하역장(<see cref="CanInstallStation"/>)은 <c>Conveyors == null</c> 이어도 이 사슬을 타되 지형 두 줄(막힘·지지)만 건너뛴다.
         /// </summary>
         bool CheckFloorChain(Vector3Int cell, out string reason)
@@ -1609,7 +1610,6 @@ namespace ProjectMine.World
         public const string RailEndOnlyReason = "레일 끝 옆에만 놓을 수 있다";
         public const string RailSideOnlyReason = "레일 옆에만 놓을 수 있다";
         public const string RailEndTakenReason = "하역장이 붙은 끝이다";
-        public const string StationOnRampReason = "입구 경사로 위에는 놓을 수 없다";
         public const string CartOnRailReason = "수레가 위에 있다";
         public const string CartTravelingReason = "수레가 달리는 중이다";
 
@@ -1756,10 +1756,9 @@ namespace ProjectMine.World
         {
             railCell = default; toRail = facing;
             string notFound = endOnly ? RailEndOnlyReason : RailSideOnlyReason;
-            // 입구 경사로 위(박스 위 공기 칸)에는 못 놓는다 — 표면 추종 레일만 박스가 받친다. 지형 판정에 맡기면 "평탄화 도구로 다듬을 수 있다" 는 거짓 안내가 나온다(평탄화는 경사로 컬럼을 거부한다).
+            // 입구 경사로 위(박스 위 공기 칸)에는 못 놓는다 — 공통 사슬이 한다(ConveyorNetwork.CheckSupport 의 EntranceRampReason): 점유 검사 뒤, 지형 지지 질의 앞.
             // 경사로 가장자리 지상(x=1)·착지(x≥11)는 보통 칸이라 레일 옆에 놓인다 — 레일 이웃 찾기가 경사로 컬럼을 표면 칸 키로 바꿔 읽는다(아래).
-            if (RailNetwork.IsSurfaceRampZone(cell)) { reason = StationOnRampReason; return false; }
-            if (!CheckFloorChain(cell, out reason)) return false;   // 리그(Conveyors == null)면 지형 두 줄만 건너뛴다
+            if (!CheckFloorChain(cell, out reason)) return false;   // 리그(Conveyors == null)면 지형 두 줄(막힘·지지)만 건너뛴다
             if (Rails == null) { reason = notFound; return false; }
 
             bool found = false;

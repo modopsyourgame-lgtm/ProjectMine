@@ -169,9 +169,20 @@ namespace ProjectMine.World
         }
 
         /// <summary>
+        /// 입구 경사로 위(박스 위 공기 칸)에 비레일 설치물을 놓으려 할 때의 거부 사유. 컨베이어·상자·판매기·용광로·주조기·조합기·언로더·레버·하역장이
+        /// 전부 <see cref="CheckSupport"/> 한 곳에서 이 사유를 받는다. 경사로 구역의 지형 바닥은 박스 0.9m 아래라 <see cref="PlacementGround"/> 에 맡기면
+        /// "평탄화 도구로 다듬을 수 있다" 는 거짓 안내가 나온다 — 평탄화가 경사로 컬럼을 거부하기 때문이다(<see cref="TerrainFlattener.RampColumnReason"/>).
+        /// </summary>
+        public const string EntranceRampReason = "입구 경사로 위에는 놓을 수 없다";
+
+        /// <summary>
         /// 이 칸을 무언가가 받쳐 주는가 — **설치 판정(엄격)**. 안 되면 <paramref name="reason"/> 을 준다(HUD·고스트에 그대로 뜬다).
         ///
-        /// 셋 중 하나면 된다.
+        /// 0. 입구 경사로 구역(<see cref="RailNetwork.IsSurfaceRampZone"/>: 표면 칸과 그 위 공기)은 무조건 거부한다 — <see cref="EntranceRampReason"/>.
+        ///    표면 추종 레일만 박스가 받친다(레일은 이 판정을 안 탄다). 점유 검사(<see cref="CanPlace"/>·MachineYard 의 공통 사슬)보다 **뒤**에 오므로
+        ///    레일이 있는 칸은 "레일이 있는 칸이다" 가 먼저 나오고, 지형 지지 질의보다 **앞**이라 Uneven/NoFloor 의 거짓 안내가 없다.
+        ///
+        /// 아래 셋 중 하나면 된다.
         ///  1. 바로 아래가 컨베이어 — 수직 벨트·벨트 위 상자/판매기/용광로를 쌓으려면 반드시 필요하다. 공중 지지대가 아니다:
         ///     사슬을 따라 내려가면 결국 3번(또는 지형)에서 끝난다. **지형 지지를 안 본다**(칸이 비었는지는 <see cref="IsCellFree"/> 의 몫).
         ///  2. 지상 평지 위 — 지상은 복셀이 아니라 프리미티브 박스다 (SurfaceWorld.IsGroundCell)
@@ -184,6 +195,7 @@ namespace ProjectMine.World
         public bool CheckSupport(Vector3Int c, out string reason)
         {
             reason = null;
+            if (RailNetwork.IsSurfaceRampZone(c)) { reason = EntranceRampReason; return false; }
             if (cellToIndex.ContainsKey(c + Vector3Int.down)) return true;
             if (SurfaceWorld.IsGroundCell(c)) return true;
             if (World == null || !PlacementGround.InMine(c)) { reason = PlacementGround.NoFloorReason; return false; }

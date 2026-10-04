@@ -347,14 +347,96 @@ namespace ProjectMine.Tests
             sb.AppendLine($"        경사로 첫 레일 {rampRail} 의 서쪽 광산 윗면 {topLever}: 레버 {leverTop} \"{leverTopWhy ?? "-"}\" / 착지 {landing} 옆 {landingSide}: 레버 {leverLanding} \"{leverLandingWhy ?? "-"}\" 하역장 {dockLanding} \"{dockLandingWhy ?? "-"}\"");
             Debug.Log(sb.ToString());
 
-            Assert.IsFalse(leverIn); Assert.AreEqual(MachineYard.StationOnRampReason, leverInWhy);
-            Assert.IsFalse(dockIn); Assert.AreEqual(MachineYard.StationOnRampReason, dockInWhy);
+            Assert.IsFalse(leverIn); Assert.AreEqual(ConveyorNetwork.EntranceRampReason, leverInWhy);
+            Assert.IsFalse(dockIn); Assert.AreEqual(ConveyorNetwork.EntranceRampReason, dockInWhy);
             Assert.IsTrue(leverTop, leverTopWhy);
             Assert.IsTrue(leverLanding, leverLandingWhy);
             Assert.IsTrue(dockLanding, dockLandingWhy);
             Inv.Add(ItemType.Lever, 1);
             var lever = Yard.InstallLever(topLever, Facing.East);
             Assert.IsNotNull(lever); Assert.AreEqual(rampRail, lever.RailCell, "레버는 경사로 첫 컬럼의 표면 칸 키 레일에 붙는다");
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 입구_경사로_구역의_모든_비레일_설치물은_같은_가드_문구로_거부되고_가장자리_지상과_착지에는_놓인다()
+        {
+            // 경사로 구역(x 2~10, z 30~32, 표면 칸과 그 위 공기)의 지형 바닥은 박스 0.9m 아래다 — 지형 판정(PlacementGround)에 맡기면 Uneven/NoFloor 가 나오고
+            // Uneven 문구는 "평탄화 도구로 다듬을 수 있다" 인데 평탄화는 경사로 컬럼을 거부한다(거짓 안내). 그래서 컨베이어·상자·용광로·주조기·조합기·언로더·판매기·
+            // 레버·하역장이 전부 한 가드(ConveyorNetwork.CheckSupport 첫 줄)에서 같은 문구를 받는다.
+            var conveyors = Yard.Conveyors;
+            var guard = ConveyorNetwork.EntranceRampReason;
+            var sb = new StringBuilder("[검증] 입구 경사로 구역의 비레일 설치물 (모든 구역 칸)" + System.Environment.NewLine);
+
+            string Ask(string what, Vector3Int c, bool expectGuard)
+            {
+                string why;
+                bool ok;
+                switch (what)
+                {
+                    case "컨베이어": ok = conveyors.CanPlace(c, out why); break;
+                    case "상자": ok = Yard.CanInstallBox(c, out why); break;
+                    case "용광로": ok = Yard.CanInstallFurnace(c, out why); break;
+                    case "주조기": ok = Yard.CanInstallCaster(c, out why); break;
+                    case "조합기": ok = Yard.CanInstallCombiner(c, out why); break;
+                    case "언로더": ok = Yard.CanInstallUnloader(c, out why); break;
+                    case "판매기": ok = Yard.CanInstallVendor(c, out why); break;
+                    case "레버": ok = Yard.CanInstallLever(c, Facing.East, out why); break;
+                    default: ok = Yard.CanInstallDock(c, Facing.East, out why); break;
+                }
+                if (expectGuard) { Assert.IsFalse(ok, $"{what} {c}: 경사로 구역인데 놓인다"); Assert.AreEqual(guard, why, $"{what} {c}"); }
+                return ok ? "OK" : why;
+            }
+
+            string[] kinds = { "컨베이어", "상자", "용광로", "주조기", "조합기", "언로더", "판매기", "레버", "하역장" };
+            int z0 = SurfaceWorld.TrenchMinZ, z1 = SurfaceWorld.TrenchMaxZ;
+            int checkedCells = 0, wouldBeUneven = 0, wouldBeNoFloor = 0, wouldBeOther = 0;
+            for (int x = SurfaceWorld.TrenchStartX; x < SurfaceWorld.TrenchEndX; x++)
+            for (int z = z0; z <= z1; z++)
+            for (int y = RailNetwork.SurfaceRampCell(x, z).y; y <= 0; y++)
+            {
+                var c = new Vector3Int(x, y, z);
+                Assert.IsTrue(RailNetwork.IsSurfaceRampZone(c), $"{c} 는 경사로 구역이어야 한다");
+
+                // 대조군: 가드가 없었다면 이 칸이 지형 판정(PlacementGround)에서 받았을 사유 — Uneven 이면 "평탄화 도구로 다듬을 수 있다" 는 거짓 안내가 됐다.
+                var terrain = PlacementGround.Evaluate(World.Field, c);
+                if (terrain == PlacementGround.Verdict.Uneven) wouldBeUneven++;
+                else if (terrain == PlacementGround.Verdict.NoFloor) wouldBeNoFloor++;
+                else wouldBeOther++;
+                foreach (var kind in kinds)
+                {
+                    // 판매기는 지상 전용(y ≥ 0)이라 땅속 칸(y < 0)은 그 사유가 먼저 나온다 — 가드 앞에 있는 기존 순서.
+                    if (kind == "판매기" && y < 0) { Assert.AreEqual(MachineYard.VendorGroundOnlyReason, Ask(kind, c, false), $"판매기 {c}"); continue; }
+                    Ask(kind, c, true);
+                    checkedCells++;
+                }
+            }
+
+            // 점유가 가드보다 먼저다: 표면 칸에 레일이 있으면 그 칸은 "레일이 있는 칸이다", 레일 바로 위 칸은 가드.
+            var key = RailNetwork.SurfaceRampCell(5, (int)SurfaceWorld.LaneZ);
+            Assert.IsTrue(Rails.Place(key, RailKind.Flat, Facing.East));
+            string onRail = Ask("상자", key, false);
+            string aboveRail = Ask("상자", key + Vector3Int.up, true);
+            StringAssert.EndsWith("있는 칸이다", onRail, "레일이 놓인 표면 칸은 점유 사유가 먼저");
+            Assert.AreNotEqual(guard, onRail);
+
+            // 경사로 가장자리 지상(x=1)과 착지(x=11)는 보통 칸이다 — 같은 설치물이 놓인다.
+            var top = new Vector3Int(SurfaceWorld.TrenchStartX - 1, 0, (int)SurfaceWorld.LaneZ);
+            var landing = new Vector3Int(SurfaceWorld.TrenchEndX, -SurfaceWorld.TrenchDepth, (int)SurfaceWorld.LaneZ);
+            foreach (var kind in new[] { "컨베이어", "상자", "용광로", "주조기", "조합기", "언로더" })
+            {
+                string atTop = Ask(kind, top, false), atLanding = Ask(kind, landing, false);
+                sb.AppendLine($"        {kind}: 경사로 서쪽 가장자리 {top} {atTop} / 착지 {landing} {atLanding}");
+                Assert.AreEqual("OK", atTop, $"{kind} {top}");
+                Assert.AreEqual("OK", atLanding, $"{kind} {landing}");
+            }
+            string vendorTop = Ask("판매기", top, false);   // 지상 전용 — 광산 윗면(y=0)은 놓인다
+            Assert.AreEqual("OK", vendorTop, $"판매기 {top}");
+
+            sb.AppendLine($"        경사로 구역 칸 {checkedCells}개 × 설치물 질의 — 전부 가드 문구 \"{guard}\"; 레일이 있는 표면 칸 \"{onRail}\", 그 위 칸 \"{aboveRail}\"");
+            sb.AppendLine($"        대조군(가드가 없었다면 지형 판정이 줬을 사유, 구역 칸 {wouldBeUneven + wouldBeNoFloor + wouldBeOther}개): Uneven(\"평탄화로 다듬을 수 있다\" 거짓 안내) {wouldBeUneven} / NoFloor {wouldBeNoFloor} / 그 밖 {wouldBeOther}");
+            Assert.Greater(wouldBeUneven, 0, "경사로 구역에 Uneven 칸이 하나도 없으면 이 가드가 필요한 이유(거짓 안내)를 증명할 수 없다");
+            Debug.Log(sb.ToString());
             yield return null;
         }
 
