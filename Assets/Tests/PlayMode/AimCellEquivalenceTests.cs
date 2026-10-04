@@ -17,8 +17,9 @@ namespace ProjectMine.Tests
     ///
     /// 왜 필요한가: 옛 칸 필드(<c>VoxelHit.Block/BlockNormal</c>, <c>PlayerMiner.TargetBlock/TargetNormal/PlacementCell</c>)는 호환 층이라 B-2 끝에 지운다.
     /// 지우고 나면 y 정수 경계에서 한 칸 어긋나는 off-by-one 을 판정할 오라클이 없다 — 지우기 전에 여기서 못 박는다.
-    /// 이 클래스는 옛 필드를 읽는 마지막 장소이므로, 호환 층을 지우는 슬라이스(cleanup)는 아래 <see cref="Probe"/> 의 옛 값 비교만 걷어내고
-    /// "겨눈 칸" 단언(<c>intended</c>)·경계 단언은 남겨 두면 된다.
+    /// 이 클래스는 옛 필드를 읽는 마지막 장소다. 호환 층을 지우는 슬라이스(cleanup)는 아래 <see cref="Probe"/> 에서 <c>m.PlacementCell</c> 비교를 걷어내고,
+    /// 분류·동률 집계의 기준으로 쓰는 <c>m.TargetNormal</c> 을 <c>AimCell.AxisOf(n)</c> 으로 바꾸면 된다 — "겨눈 칸" 단언(<c>intended</c>)·
+    /// 바닥 높이 스윕의 해석적 기대값·집계는 옛 필드 없이 그대로 돈다.
     ///
     /// 조준은 AimRig 가 하는 모양 그대로(AimAtFloor·LookAtFloor·AimAtWall·Corridor·Stand)와, 그 모양이 닿지 않는 곳(방 전방위·둥근 바닥·비탈·
     /// 광맥 면·입구 착지면·광산 윗면)을 카메라를 직접 놓아 훑는다. 칸 비우기는 밀도 표본을 직접 쓴다(호환 층 SetBlock 을 안 쓴다) —
@@ -606,17 +607,41 @@ namespace ProjectMine.Tests
             const float cx = 8.5f, cz = 8.5f;
             Vector3 center = new Vector3(cx, y0, cz);
 
-            var shapes = new List<(string name, System.Func<Vector3, float> sd)>
+            // 세 번째 항목은 SDF 를 쓴 뒤 추가로 실행할 무대 작업(null 이면 없음) — 진짜 곡괭이·드릴 구 깎기(TerrainCarver)로 바닥에 구멍을 파는 데 쓴다.
+            // SDF 구덩이는 이상적인 구라서, 플레이어가 실제로 만드는 울퉁불퉁한 구 모양(겹친 구, 밀도가 구 모양 바닥까지만 깎인 표면)은 이쪽으로 따로 본다.
+            Vector3[] carveCenters =
             {
-                ("평면(정수 높이)", p => p.y - y0),
-                ("구덩이 R=1.6 (반구)", p => Mathf.Max(p.y - y0, 1.6f - (p - center).magnitude)),
-                ("구덩이 R=0.9 (좁은 구멍)", p => Mathf.Max(p.y - y0, 0.9f - (p - center).magnitude)),
-                ("둔덕 R=1.2", p => Mathf.Min(p.y - y0, (p - (center + Vector3.down * 0.2f)).magnitude - 1.2f)),
-                ("비탈 15°", Slope(0.2679f, y0, cx)),
-                ("비탈 30°", Slope(0.5774f, y0, cx)),
-                ("비탈 45° (동률 경계)", Slope(1.0f, y0, cx)),
-                ("비탈 60°", Slope(1.7321f, y0, cx)),
-                ("비탈 75°", Slope(3.7321f, y0, cx)),
+                new Vector3(cx - 1.0f, y0 + 0.1f, cz), new Vector3(cx + 0.3f, y0, cz + 0.6f),
+                new Vector3(cx + 1.1f, y0 - 0.1f, cz - 0.7f), new Vector3(cx - 0.4f, y0 + 0.2f, cz - 1.5f),
+            };
+            float[] carveRadii = { Miner.CarveRadius, Miner.CarveRadius, Miner.CarveRadius, 1.6f };   // 곡괭이 구 셋 + 드릴 구 하나(겹친다)
+            Vector3[] cornerCenters = { new Vector3(5.0f, y0 + 0.1f, 6.5f), new Vector3(6.5f, y0 + 0.1f, 5.0f) };   // 방 벽(x=4, z=4) 바닥 모서리를 물어뜯는 구
+            float[] cornerRadii = { 1.6f, Miner.CarveRadius };
+
+            System.Action CarveAll(Vector3[] centers, float[] radii) => () =>
+            {
+                var carver = new TerrainCarver();
+                var result = new CarveResult();
+                for (int c = 0; c < centers.Length; c++)
+                {
+                    carver.Carve(World, centers[c], radii[c], 1000f, PickaxeTier.Drill, null, null, result);
+                    Assert.Greater(result.ChangedSamples, 0, $"구 깎기 {c} 가 아무것도 못 깎았다 — 무대 문제");
+                }
+            };
+
+            var shapes = new List<(string name, System.Func<Vector3, float> sd, System.Action post)>
+            {
+                ("평면(정수 높이)", p => p.y - y0, null),
+                ("구덩이 R=1.6 (반구)", p => Mathf.Max(p.y - y0, 1.6f - (p - center).magnitude), null),
+                ("구덩이 R=0.9 (좁은 구멍)", p => Mathf.Max(p.y - y0, 0.9f - (p - center).magnitude), null),
+                ("둔덕 R=1.2", p => Mathf.Min(p.y - y0, (p - (center + Vector3.down * 0.2f)).magnitude - 1.2f), null),
+                ("비탈 15°", Slope(0.2679f, y0, cx), null),
+                ("비탈 30°", Slope(0.5774f, y0, cx), null),
+                ("비탈 45° (동률 경계)", Slope(1.0f, y0, cx), null),
+                ("비탈 60°", Slope(1.7321f, y0, cx), null),
+                ("비탈 75°", Slope(3.7321f, y0, cx), null),
+                ("깎은 구멍 4개 (Carver, 겹침)", p => p.y - y0, CarveAll(carveCenters, carveRadii)),
+                ("깎은 구멍 2개 (Carver, 벽 모서리)", p => p.y - y0, CarveAll(cornerCenters, cornerRadii)),
             };
 
             // 옆 칸 선택을 셀 때는 모양 위에 맞은 점만 본다 — 방 벽(x,z = 4, 13)·천장에 맞은 조준은 진짜 벽이다.
@@ -628,6 +653,7 @@ namespace ProjectMine.Tests
             foreach (var shape in shapes)
             {
                 StageSdf(min, size, shape.sd);
+                shape.post?.Invoke();
                 var tDown = NewTally(shape.name + " ↓");
                 var tFree = NewTally(shape.name + " 전방위");
                 var tIn = NewTally(shape.name + " 고체 안");
@@ -670,21 +696,23 @@ namespace ProjectMine.Tests
             // 지지 판정이 "칸이 비었나 + 바닥이 있나" 를 말해 주므로, 어느 칸이 그 조준이 가리키려던 자리에 가까운지 가를 근거가 된다.
             var sb = new StringBuilder("[검증] 모양 위를 내려다본 조준이 옆 칸(벽 앞 칸)을 고른 경우 — 판단 자료 (방 벽·천장에 맞은 조준은 뺐다)" + System.Environment.NewLine);
             sb.AppendLine("        모양                      내려다봄  옆칸선택  45~60°띠 │ 옛(옆 칸)  Ok/Buried/NoFloor/Uneven │ 바닥으로 읽은 칸  Ok/Buried/NoFloor/Uneven");
-            var roundSum = new Tally("둥근 모양 합계");
+            var roundSum = new Tally("둥근 모양 합계 (SDF)");
+            var carvedSum = new Tally("깎은 구멍 합계 (Carver)");
             var slopeSum = new Tally("비탈 합계");
             foreach (var t in downs)
             {
-                sb.AppendLine($"        {t.Name,-26} {t.LookingDown,6} {t.SideWhileLookingDown,8} {t.SideWhileSteepBand,8} │ {VerdictRow(t.SideVerdict),-28} │ {VerdictRow(t.UpVerdict)}");
-                (t.Name.StartsWith("비탈") ? slopeSum : t.Name.StartsWith("평면") ? new Tally("-") : roundSum).Add(t);
+                sb.AppendLine($"        {t.Name,-34} {t.LookingDown,6} {t.SideWhileLookingDown,8} {t.SideWhileSteepBand,8} │ {VerdictRow(t.SideVerdict),-28} │ {VerdictRow(t.UpVerdict)}");
+                (t.Name.StartsWith("비탈") ? slopeSum : t.Name.StartsWith("깎은") ? carvedSum : t.Name.StartsWith("평면") ? new Tally("-") : roundSum).Add(t);
             }
-            sb.AppendLine($"        {roundSum.Name,-26} {roundSum.LookingDown,6} {roundSum.SideWhileLookingDown,8} {roundSum.SideWhileSteepBand,8} │ {VerdictRow(roundSum.SideVerdict),-28} │ {VerdictRow(roundSum.UpVerdict)}");
-            sb.AppendLine($"        {slopeSum.Name,-26} {slopeSum.LookingDown,6} {slopeSum.SideWhileLookingDown,8} {slopeSum.SideWhileSteepBand,8} │ {VerdictRow(slopeSum.SideVerdict),-28} │ {VerdictRow(slopeSum.UpVerdict)}");
+            foreach (var sum in new[] { roundSum, carvedSum, slopeSum })
+                sb.AppendLine($"        {sum.Name,-34} {sum.LookingDown,6} {sum.SideWhileLookingDown,8} {sum.SideWhileSteepBand,8} │ {VerdictRow(sum.SideVerdict),-28} │ {VerdictRow(sum.UpVerdict)}");
             Debug.Log(sb.ToString());
 
             var totalCompared = 0;
             foreach (var t in all) totalCompared += t.Compared;
             Assert.GreaterOrEqual(totalCompared, 4000, "둥근 바닥·비탈 훑기가 표적을 충분히 못 맞혔다");
             Assert.Greater(roundSum.SideWhileLookingDown, 0, "둥근 모양 위에서 옆 칸을 고르는 경우가 한 번도 없다 — 무대가 너무 평평하다");
+            Assert.Greater(carvedSum.LookingDown, 300, "깎은 구멍 위를 내려다본 조준이 너무 적다");
             yield return null;
         }
 
