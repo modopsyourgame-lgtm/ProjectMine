@@ -367,7 +367,8 @@ namespace ProjectMine.Tests
                         hole = v.Probe(v);
                         if (v.JudgesFloor) Assert.AreEqual(PlacementGround.NoFloorReason, hole, Where(row, v) + ": 바닥이 빈 칸의 거부 사유");
 
-                        // 4) 다듬어서 → 설치 가능 (윗면 행은 평탄화가 맵 위쪽 표본을 못 써서 구멍만 되메운다 — 자연 윗면은 이미 평평하다)
+                        // 4) 다듬어서 → 설치 가능. 윗면 행은 구멍을 직접 되메운다 — 측정(아래 "평탄화 계획을 잰다" 테스트): y=0 칸의 비어 있는 바닥은 평탄화가 허용하지만
+                        //    솟거나 움푹한 바닥은 L0·L1 이 맵 밖이라 OutOfMap 으로 거부한다. 그래서 윗면 행의 "울퉁불퉁 → 다듬기" 는 윗면 복원(SurfaceFill)으로 만든다.
                         if (row == Row.Top) RestoreHole(v.Site, old);
                         else
                         {
@@ -404,6 +405,48 @@ namespace ProjectMine.Tests
         public IEnumerator 깊이_35에서_설치물_12종이_평평하면_놓이고_울퉁불퉁하거나_비면_사유와_함께_거부되고_평탄화하면_놓인다()
         {
             RunMatrix(Row.Depth35);
+            yield return null;
+        }
+
+        /// <summary>
+        /// **측정만 한다(단언 없음).** 광산 윗면(y=0) 칸은 칸 안 표본(L0·L1)이 맵 밖이라 평탄화가 쓸 수 있는지 불확실했다 — 윗면 행은 그래서 평탄화 대신 윗면 복원(SurfaceFill)으로
+        /// "다듬은 뒤" 를 만든다. 윗면 칸과 그 아래(y=-1) 칸에 TerrainFlattener.Plan 을 걸어 거부 사유를 로그로 남긴다 — 윗면에서 Uneven 이 "평탄화 도구로 다듬을 수 있다" 를 말하는데
+        /// 그게 거짓이 아닌지 이 로그로 본다(결과는 보고서·DEVLOG 몫이고, 도구 쪽 동작은 flatten-tool-ux 슬라이스의 결정이다).
+        /// </summary>
+        [UnityTest]
+        public IEnumerator 광산_윗면_칸과_그_아래_칸의_평탄화_계획을_잰다_로그만()
+        {
+            var ctx = FlattenContext.Of(bootstrap.Miner, null);   // Setup 이 강철 곡괭이를 들렸다
+            var sb = new StringBuilder("[측정] 광산 윗면(y=0) 칸과 그 아래(y=-1) 칸의 평탄화 계획 (TerrainFlattener.Plan)" + System.Environment.NewLine);
+
+            void Report(string label, Vector3Int cell)
+            {
+                var verdict = PlacementGround.Evaluate(World.Field, cell, out float dev);
+                var plan = TerrainFlattener.Plan(World, cell, ctx);
+                sb.AppendLine($"        {label,-30} 칸 {cell}: 설치 판정 {verdict}(어긋남 {dev:0.000}m) → 평탄화 " +
+                              (plan.Ok ? $"허용 (변경 {plan.ChangeCount}개{(plan.AlreadyFlat ? ", 이미 평평" : "")})" : $"거부 {plan.Refusal} \"{plan.Reason}\""));
+            }
+
+            // 윗면 칸 (x, 0, z)
+            var top = MineTop(46, 40);
+            Report("자연 윗면", top);
+            for (int column = 0; column < WorldSettings.SamplesPerMeter * WorldSettings.SamplesPerMeter; column++)
+                CellStage.Bump(World, top + Vector3Int.down, column, 1.15f);
+            Report("윗면 바닥이 15cm 솟음", top);
+            CellStage.SurfaceFill(World, top + Vector3Int.down, BlockType.WeakStone);
+            ushort natural = PunchHole(top);
+            Report("윗면 바닥 한 표본이 비었음", top);
+            RestoreHole(top, DensityScale.FromFloat(0.6f));   // 움푹 파인 바닥: 표본은 고체지만 0.75 가 아니라 0.6 (곡괭이가 윗면을 살짝 긁은 모양)
+            Report("윗면 바닥이 움푹함(0.6)", top);
+            RestoreHole(top, natural);
+
+            // 윗면 아래 첫 칸 (x, -1, z) — 비울 칸 위쪽(y=0 칸)이 맵 밖이다
+            var under = MineTop(50, 40) + Vector3Int.down;
+            Report("y=-1 칸, 자연 지표층", under);
+            for (int column = 0; column < WorldSettings.SamplesPerMeter * WorldSettings.SamplesPerMeter; column++)
+                CellStage.Bump(World, under + Vector3Int.down, column, 1.15f);
+            Report("y=-1 칸, 바닥(y=-2)이 15cm 솟음", under);
+            Debug.Log(sb.ToString());
             yield return null;
         }
 
