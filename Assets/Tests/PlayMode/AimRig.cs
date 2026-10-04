@@ -60,7 +60,7 @@ namespace ProjectMine.Tests
         {
             Vector3Int back = facing.Opposite().Delta();
             var wall = cell + facing.Delta();
-            b.World.SetBlock(wall.x, wall.y, wall.z, BlockType.WeakStone);
+            CellStage.FillCell(b.World, wall, BlockType.WeakStone);   // 옛 SetBlock(wall, WeakStone) — y=-1 칸이면 표면이 솟는다(CellStage 지표층 함정)
             Clear(b.World, cell + back, cell);
             Stand(b, cell + back, facing);
             LookAt(b, new Vector3(wall.x + 0.5f, wall.y + 0.5f, wall.z + 0.5f) - (Vector3)facing.Delta() * 0.5f);
@@ -70,10 +70,7 @@ namespace ProjectMine.Tests
         public static void Clear(VoxelWorld world, params Vector3Int[] cells)
         {
             foreach (var c in cells)
-            {
-                world.SetBlock(c.x, c.y, c.z, BlockType.Air);
-                world.SetBlock(c.x, c.y + 1, c.z, BlockType.Air);
-            }
+                CellStage.ClearColumn(world, c, CellStage.DefaultClearance);
         }
 
         /// <summary>from 에서 facing 으로 length 칸을 2단 높이로 비운다. 시선이 쓸고 갈 복도.</summary>

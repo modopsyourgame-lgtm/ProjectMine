@@ -523,10 +523,10 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 버전을_14로_올렸고_구버전_파일을_거부한다()
+        public IEnumerator 구버전_파일은_전부_거부한다()
         {
-            Assert.AreEqual(14, SaveFormat.CurrentVersion,
-                            "B-1 밀도 지형(terrainDelta)이 들어왔으면 버전이 14여야 한다 (13: 언로더, 12: 저장고 상위 티어)");
+            Assert.GreaterOrEqual(SaveVersion.Expected, SaveVersion.DensityTerrain,
+                                  "B-1 밀도 지형(terrainDelta)이 들어온 버전(14) 이후여야 한다");
 
             var save = SaveSystem.Save(bootstrap.World, bootstrap.PlayerController.transform,
                                        bootstrap.PlayerController, bootstrap.Inventory,
@@ -540,7 +540,7 @@ namespace ProjectMine.Tests
             string original = File.ReadAllText(savePath);
             StringAssert.Contains(current, original, "저장 파일에서 버전 줄을 못 찾았다");
 
-            for (int old = 1; old < SaveFormat.CurrentVersion; old++)
+            for (int old = 1; old < SaveVersion.Expected; old++)
             {
                 File.WriteAllText(savePath, original.Replace(current, $"\"version\": {old}"));
 

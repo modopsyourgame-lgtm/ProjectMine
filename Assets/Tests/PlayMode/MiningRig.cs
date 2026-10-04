@@ -9,8 +9,9 @@ namespace ProjectMine.Tests
     /// <summary>
     /// B-1 구 깎기 PlayMode 테스트가 같이 쓰는 무대·조종 도우미.
     ///
-    /// EditMode 의 TerrainTestHelpers 는 어셈블리가 달라 못 쓴다 — 필요한 만큼만 여기 옮겼다(표본 중심이 [min,max) 안인 표본을 고른다는
-    /// 규약이 다르다: 경계가 표본 중심과 겹쳐도 개수가 안 흔들린다).
+    /// EditMode 의 TerrainTestHelpers 와는 어셈블리가 달라 서로 못 쓴다 — 표본 범위 계산은 둘 다 TestSupport 의 <see cref="SampleStage"/> 에 위임한다.
+    /// 이쪽은 표본 중심이 [min,max) 안인 표본을 고르는 **반열림** 규약이다(경계가 표본 중심과 겹쳐도 개수가 안 흔들린다 — TerrainTestHelpers 는 양끝 포함).
+    /// 정수 칸 단위 무대(설치물·평탄화)는 float 상자가 아니라 <see cref="CellStage"/> 를 쓴다.
     ///
     /// 무대(<see cref="Stage"/>)는 "균질한 고체 덩어리 + 그 안의 공기 방" 이다. 방 안에서 +x 벽을 바라보면 지형 생성의 광석 덩어리·광맥·암반이
     /// 측정에 섞이지 않는다. 카메라는 직접 놓는다(이동 컨트롤러는 꺼 두고 PlayerMiner.Tick 을 손으로 부른다).
@@ -23,31 +24,11 @@ namespace ProjectMine.Tests
         // ── 표본 편집 ──
 
         /// <summary>표본 중심이 [min, max) 안인 표본의 인덱스 범위. 범위가 비면 false.</summary>
-        public static bool SampleRange(Vector3 min, Vector3 max, out int i0, out int j0, out int k0, out int i1, out int j1, out int k1)
-        {
-            const float h = WorldSettings.SampleSize;
-            i0 = Mathf.Max(0, Mathf.CeilToInt(min.x / h - 0.5f));
-            i1 = Mathf.Min(DensityField.SX - 1, Mathf.CeilToInt(max.x / h - 0.5f) - 1);
-            j0 = Mathf.Max(0, Mathf.CeilToInt((min.y - WorldSettings.MinY) / h - 0.5f));
-            j1 = Mathf.Min(DensityField.SY - 1, Mathf.CeilToInt((max.y - WorldSettings.MinY) / h - 0.5f) - 1);
-            k0 = Mathf.Max(0, Mathf.CeilToInt(min.z / h - 0.5f));
-            k1 = Mathf.Min(DensityField.SZ - 1, Mathf.CeilToInt(max.z / h - 0.5f) - 1);
-            return i0 <= i1 && j0 <= j1 && k0 <= k1;
-        }
+        public static bool SampleRange(Vector3 min, Vector3 max, out int i0, out int j0, out int k0, out int i1, out int j1, out int k1) =>
+            SampleStage.HalfOpenRange(min, max, out i0, out j0, out k0, out i1, out j1, out k1);
 
-        public static int ForEachSample(Vector3 min, Vector3 max, Action<int, int, int, int> action)
-        {
-            if (!SampleRange(min, max, out int i0, out int j0, out int k0, out int i1, out int j1, out int k1)) return 0;
-            int count = 0;
-            for (int j = j0; j <= j1; j++)
-            for (int k = k0; k <= k1; k++)
-            for (int i = i0; i <= i1; i++)
-            {
-                action(DensityField.Index(i, j, k), i, j, k);
-                count++;
-            }
-            return count;
-        }
+        public static int ForEachSample(Vector3 min, Vector3 max, Action<int, int, int, int> action) =>
+            SampleStage.ForEachHalfOpen(min, max, action);
 
         static void Dirty(VoxelWorld world, Vector3 min, Vector3 max)
         {

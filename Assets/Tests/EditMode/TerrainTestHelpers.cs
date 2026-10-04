@@ -38,16 +38,12 @@ namespace ProjectMine.Tests
             world.MarkAllDirty();
         }
 
-        public static void ForEachSample(Vector3 min, Vector3 max, System.Action<int, int, int, int> action)
-        {
-            int i0 = Mathf.Max(0, WorldSettings.SampleIndexOf(min.x)), i1 = Mathf.Min(DensityField.SX - 1, WorldSettings.SampleIndexOf(max.x));
-            int j0 = Mathf.Max(0, WorldSettings.SampleIndexOfY(min.y)), j1 = Mathf.Min(DensityField.SY - 1, WorldSettings.SampleIndexOfY(max.y));
-            int k0 = Mathf.Max(0, WorldSettings.SampleIndexOf(min.z)), k1 = Mathf.Min(DensityField.SZ - 1, WorldSettings.SampleIndexOf(max.z));
-            for (int j = j0; j <= j1; j++)
-            for (int k = k0; k <= k1; k++)
-            for (int i = i0; i <= i1; i++)
-                action(DensityField.Index(i, j, k), i, j, k);
-        }
+        /// <summary>
+        /// 상자 안 표본마다 action. **양끝 포함**(SampleIndexOf(min)..SampleIndexOf(max)) 규약이라 정수 max 면 표본 층이 하나 더 포함된다 —
+        /// 깎기 측정엔 무해하지만 칸 정렬 무대엔 틀리다(그건 <see cref="CellStage"/>). 구현은 TestSupport 의 <see cref="SampleStage"/> 와 공유한다.
+        /// </summary>
+        public static void ForEachSample(Vector3 min, Vector3 max, System.Action<int, int, int, int> action) =>
+            SampleStage.ForEachInclusive(min, max, action);
 
         /// <summary>(x,z) 위에서 아래로 밀도 장을 마칭해 첫 표면 높이. 못 맞히면 NaN.</summary>
         public static float SurfaceY(VoxelWorld world, float x, float z, float fromY = 5f)
@@ -65,6 +61,22 @@ namespace ProjectMine.Tests
                 int k = n / DensityField.SX % DensityField.SZ;
                 int i = n % DensityField.SX;
                 firstMismatch = $"표본 ({i},{j},{k}): {a.Field.Density[n]} != {b.Field.Density[n]}";
+                return false;
+            }
+            firstMismatch = "";
+            return true;
+        }
+
+        /// <summary>재질이 두 월드에서 전부 같은가 (밀도가 0 인 표본의 재질도 비교한다). 다르면 첫 불일치 표본을 알려 준다.</summary>
+        public static bool SameMaterial(VoxelWorld a, VoxelWorld b, out string firstMismatch)
+        {
+            for (int n = 0; n < a.Field.Material.Length; n++)
+            {
+                if (a.Field.Material[n] == b.Field.Material[n]) continue;
+                int j = n / (DensityField.SX * DensityField.SZ);
+                int k = n / DensityField.SX % DensityField.SZ;
+                int i = n % DensityField.SX;
+                firstMismatch = $"표본 ({i},{j},{k}): {(BlockType)a.Field.Material[n]} != {(BlockType)b.Field.Material[n]}";
                 return false;
             }
             firstMismatch = "";

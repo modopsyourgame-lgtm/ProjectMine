@@ -170,7 +170,7 @@ namespace ProjectMine.Tests
         public void B1_이전_버전_13_파일은_명시적으로_거부한다()
         {
             // B-1(밀도 지형)은 세이브 버전을 13 → 14 로 올렸다. 블록 지형 델타는 밀도 지형 위에 얹을 수 없다.
-            Assert.AreEqual(14, SaveFormat.CurrentVersion);
+            Assert.GreaterOrEqual(SaveVersion.Expected, SaveVersion.DensityTerrain, "13 은 현재 버전보다 낮아야 한다");
 
             var file = SaveSystem.Capture(world, null, null, null, null, null, null, out _);
             file.version = 13;

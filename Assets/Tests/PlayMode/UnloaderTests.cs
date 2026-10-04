@@ -1206,18 +1206,18 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 옛_버전_파일은_거부한다_버전_13_포함()
+        public IEnumerator 옛_버전_파일은_전부_거부한다()
         {
-            // 거부는 설치물 없이 version 줄만 바꾼 파일로 증명한다 — 지형·설치 상태와 무관해야 한다(B-1: 13 → 14).
+            // 거부는 설치물 없이 version 줄만 바꾼 파일로 증명한다 — 지형·설치 상태와 무관해야 한다. 1..현재-1 전부(13 은 B-1 직전 버전).
             var bare = SaveNow();
             Assert.IsTrue(bare.Ok);
 
             string current = $"\"version\": {SaveFormat.CurrentVersion}";
             string bareText = File.ReadAllText(savePath);
             StringAssert.Contains(current, bareText);
-            Assert.AreEqual(14, SaveFormat.CurrentVersion);
+            Assert.GreaterOrEqual(SaveVersion.Expected, SaveVersion.DensityTerrain);
 
-            foreach (int old in new[] { 13, 12, 11, 9, 1 })
+            for (int old = 1; old < SaveVersion.Expected; old++)
             {
                 File.WriteAllText(savePath, bareText.Replace(current, $"\"version\": {old}"));
                 var report = SaveSystem.Read(out var file, savePath);
