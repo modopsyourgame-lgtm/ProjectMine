@@ -314,6 +314,40 @@ namespace ProjectMine.World
                  Quaternion.identity, size);
         }
 
+        /// <summary>평탄화 미리보기일 때 비우는 칸 수(칸 + 위 칸 = 2) / 채울 바닥 판의 두께(m, 0 이면 판을 안 그린다) / 머리 위 칸 일부를 못 비우는가. 테스트가 본다.</summary>
+        public int FlattenClearCells { get; private set; }
+        public float FlattenFillDepth { get; private set; }
+        public bool FlattenHeadroomLimited { get; private set; }
+
+        /// <summary>
+        /// 평탄화 도구 미리보기 (B-2). 같은 계획(<c>TerrainFlattener.Plan</c>)을 그린다 — 비울 공간은 칸 바닥에서 <paramref name="clearCells"/> 칸 높이의 상자,
+        /// 채울 바닥은 칸 바닥 평면 아래 <paramref name="fillDepth"/> 두께의 얇은 판(0 이면 안 그린다). 색은 다른 고스트와 같은 초록(다듬을 수 있다) / 빨강(거부)이고,
+        /// 판은 줄무늬 색이라 상자와 갈린다 — 새 색을 만들면 SPEC 13장의 "초록/빨강" 표에 없는 뜻이 생긴다.
+        /// 거부 사유와 머리 위 일부를 못 비운다는 사실은 <paramref name="reason"/> 이 말한다 (초록이어도 사실을 보인다).
+        /// </summary>
+        public void ShowFlatten(Vector3Int cell, bool allowed, string reason, int clearCells, float fillDepth,
+                                bool headroomLimited, Vector3 shake = default)
+        {
+            Visible = true;
+            Cell = cell;
+            Allowed = allowed;
+            Reason = reason;
+            FlattenClearCells = clearCells;
+            FlattenFillDepth = fillDepth;
+            FlattenHeadroomLimited = headroomLimited;
+
+            if (!Begin()) return;
+
+            Vector3 floor = ConveyorShape.FloorCenter(cell);
+            Draw(cube, allowed ? okPlate : blockedPlate,
+                 floor + new Vector3(0f, clearCells * 0.5f, 0f) + shake,
+                 Quaternion.identity, new Vector3(1f, clearCells, 1f));
+            if (fillDepth > 0f)
+                Draw(cube, allowed ? okStripe : blockedStripe,
+                     floor - new Vector3(0f, fillDepth * 0.5f, 0f) + shake,
+                     Quaternion.identity, new Vector3(1f, fillDepth, 1f));
+        }
+
         bool Begin()
         {
             DrawCalls = 0;

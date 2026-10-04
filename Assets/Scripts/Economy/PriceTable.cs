@@ -197,6 +197,14 @@ namespace ProjectMine.Economy
         /// </summary>
         public const int CombinerPrice = 500;
 
+        /// <summary>
+        /// B-2 평탄화 도구 500 (임시값 — "가격·밸런스 재조정은 나중에" 지시에 따라 새 상품이라 값이 필요해 잡았다). 소모하지 않는 도구라
+        /// 한 번 사면 끝이고, 채우는 재료는 무료다. 곡괭이 가격표 사이에서 자리를 잡았다: 철 곡괭이(800) 아래, 나무 곡괭이(100)·수레(400)
+        /// 위 — 광산 안에 설치물을 놓으려면 바닥을 고르게 해야 하므로 수레·상자(200)와 같은 "자동화의 첫 구매" 대열에 든다.
+        /// 판매는 다른 장비와 같은 70%(350). 밸런스는 B-2 전체가 끝난 뒤 사용자가 본다.
+        /// </summary>
+        public const int FlattenerPrice = 500;
+
         /// <summary>SPEC 7장 장비 판매가 = 구매가의 70%.</summary>
         public static int PickaxeResale(PickaxeTier tier) =>
             Mathf.FloorToInt(PickaxePrice(tier) * EquipmentResaleRate);

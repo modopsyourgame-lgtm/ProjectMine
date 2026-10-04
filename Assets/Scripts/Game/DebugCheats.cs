@@ -14,7 +14,7 @@ namespace ProjectMine.Game
     ///   F5 → 소지금 +10,000
     ///   F6 → 인벤을 광석으로 가득 채우기
     ///   F7 → 곡괭이 3티어 + 드릴 전부 지급
-    ///   F8 → 추출기 3티어·상자·금고·컨테이너·언로더(2e-2 후속) 각 5개 지급
+    ///   F8 → 추출기 3티어·상자·금고·컨테이너·언로더(2e-2 후속) 각 5개 + 평탄화 도구(B-2) 1개 지급
     ///   F9 → 광산 입구 근처 지표면에 테스트용 광맥 6개 배치
     ///   1/2/3/4 → 곡괭이 티어 전환(4 = 드릴, 2e-1)
     ///
@@ -142,7 +142,7 @@ namespace ProjectMine.Game
         }
 
         /// <summary>
-        /// 2a 설치물 지급. 추출기 3티어 + 상자·금고·컨테이너(2e-2) 각 5개를 인벤에 넣는다.
+        /// 2a 설치물 지급. 추출기 3티어 + 상자·금고·컨테이너(2e-2) 각 5개와 평탄화 도구(B-2) 1개를 인벤에 넣는다.
         /// 상점을 다녀오지 않고 광맥 앞에서 바로 시험할 수 있어야 한다. 인벤이 차면 들어간 만큼만.
         /// </summary>
         public void GrantMachines()
@@ -157,7 +157,17 @@ namespace ProjectMine.Game
             put += Inventory.Add(ItemType.Container, machinesPerPress);   // 2e-2
             put += Inventory.Add(ItemType.Unloader, machinesPerPress);    // 2e-2 후속
 
-            Debug.Log($"[치트] 설치물 지급 — 추출기 3티어·상자·금고·컨테이너·언로더 각 {machinesPerPress}개 (인벤에 {put}개 들어감)\n" +
+            // 평탄화 도구(B-2)는 소모하지 않는 단품이다 — 이미 갖고 있으면 더 주지 않는다 (상점도 "보유 중" 이면 못 산다).
+            bool flattenerGiven = false;
+            if (Inventory.TotalCount(ItemType.Flattener) == 0)
+            {
+                int gave = Inventory.Add(ItemType.Flattener, 1);
+                put += gave;
+                flattenerGiven = gave > 0;
+            }
+
+            Debug.Log($"[치트] 설치물 지급 — 추출기 3티어·상자·금고·컨테이너·언로더 각 {machinesPerPress}개" +
+                      $"{(flattenerGiven ? " + 평탄화 도구 1개" : "")} (인벤에 {put}개 들어감)\n" +
                       $"        {Inventory}");
         }
 

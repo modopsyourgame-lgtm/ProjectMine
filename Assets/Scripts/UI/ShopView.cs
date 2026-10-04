@@ -23,7 +23,10 @@ namespace ProjectMine.UI
         // 2d-1 에서 34 -> 30 으로 줄였다 — 정밀좌·정밀우 2행 + 판매기 1행이 늘면서 패널이 화면
         // 해상도(1080, ShopView.PanelHeight 위 주석 참고)를 넘기 시작해 행 자체를 줄여야 했다.
         // 2e-2 에서 30 -> 28: 금고·컨테이너 2행이 더 늘어 다시 1080 을 넘겼다(구간 제목 32→28, 구간 간격 6→4 도 같이).
-        const float RowHeight = 28f;
+        // B-2 에서 28 -> 27: 평탄화 도구 1행이 "곡괭이" 구획에 늘어 1048 + 28 = 1076 이 될 판이었다(패널 1060 초과). 패널을 1080 까지 올리면
+        // 화면 위·아래 여백이 0 이 되고 이 자리가 마지막이다(아래 주석) — 행 30개가 1px 씩 줄어 ContentHeight 가 1046 (패널 1060 안, 여유 14px)이다.
+        // Text 가 세로 Overflow 라 글자는 안 잘리고 버튼(RowHeight-4)만 24→23px 가 된다.
+        const float RowHeight = 27f;
         const float SectionTitleHeight = 28f;
         const float SectionGap = 4f;
         const float ColumnWidth = 560f;
@@ -69,6 +72,7 @@ namespace ProjectMine.UI
         // 오른쪽 열이 또 늘면 이 값을 올리지 말고 행·간격을 더 줄이거나 열을 나눠라 — 올리는 쪽은 1080 에서 끝난다.
         // 2e-2 후속에서 언로더 1행(28px)이 늘어 ContentHeight 가 1080 이 될 판이었다 — 행·간격을 더 줄이는 대신 "광산수레" 구획(상품 1개가
         // 제목 28 + 간격 4 를 통째로 먹었다)을 "레일" 구획으로 합쳤다(ShopCatalog.SectionTitle): 1052 + 28 - 32 = 1048.
+        // B-2: 평탄화 도구 1행(+28 = 1076)은 RowHeight 28 -> 27 로 받았다 (60 + 제목 5x28 + 행 30x27 + 간격 5x4 + 16 = 1046).
         const float PanelHeight = 1060f;
 
         /// <summary>상점이 사는 것 = 광석 전부(ItemDatabase.Ores) — Shop.SellEverything 이 도는 목록과 같은 것이다.</summary>
@@ -357,6 +361,7 @@ namespace ProjectMine.UI
                     ShopGoodKind.Caster => $"초당 {FurnaceSpec.CastRate:0.#}개 주조",
                     ShopGoodKind.Combiner => $"초당 {FurnaceSpec.CombineRate:0.#}개 조합",
                     ShopGoodKind.Unloader => $"초당 {Unloader.ItemsPerSecond:0.#}개 · 저장고 → 벨트",
+                    ShopGoodKind.Flattener => "칸 바닥 채움 · 위 비움",
                     _ => "",
                 };
 

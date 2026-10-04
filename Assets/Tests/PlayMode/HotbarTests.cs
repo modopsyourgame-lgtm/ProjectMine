@@ -136,7 +136,7 @@ namespace ProjectMine.Tests
             var here = Cell(30, TestDepth, 30);
             var front = here + Facing.North.Delta();
             StandAt(here, Facing.North);
-            World.SetBlock(front.x, front.y, front.z, BlockType.Air);   // 상자를 놓을 다음 칸
+            CellStage.ClearCell(World, front);   // 상자를 놓을 다음 칸
 
             var sb = new StringBuilder("[검증] 핫바에 든 것 == 설치되는 것" + System.Environment.NewLine);
             sb.AppendLine("        고른 것          Q 를 누른 결과");
@@ -805,7 +805,7 @@ namespace ProjectMine.Tests
 
             // (2) 아래가 공기 — 바닥이 없으니 바닥을 볼 수 없다. 앞 벽의 옆면을 봐서 그 칸을 조준한다
             var floating = Cell(41, TestDepth, 41);
-            World.SetBlock(floating.x, floating.y - 1, floating.z, BlockType.Air);
+            CellStage.ClearCell(World, floating + Vector3Int.down);
             AimRig.AimAtWall(bootstrap, floating, Facing.North);
             Interactor.UpdateGhost();
             Assert.AreEqual(floating, ghost.Cell, "벽 앞 칸이 조준되지 않았다");
@@ -854,7 +854,7 @@ namespace ProjectMine.Tests
                 // 절반은 아래를 파서 못 놓게 만든다. 바닥이 없는 칸은 벽 옆면을 봐서 조준한다
                 if (x % 2 == 0)
                 {
-                    World.SetBlock(cell.x, cell.y - 1, cell.z, BlockType.Air);
+                    CellStage.ClearCell(World, cell + Vector3Int.down);
                     AimRig.AimAtWall(bootstrap, cell, Facing.North);
                 }
                 else StandAt(cell, Facing.North);

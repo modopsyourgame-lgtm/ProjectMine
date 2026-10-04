@@ -8,7 +8,7 @@ namespace ProjectMine.Items
     /// + 14장 레일 2종·레버·하역장 + 4-1 광산수레(레일 전용 설치물 — 인벤 아이템이다) + 15장 판매기·정밀 컨베이어 2종
     /// (2d-1) + 16장 주괴 3종·합금 3종·용광로·주조기·조합기 (2d-2) + 17장 다이아몬드·에메랄드·드릴 (2e-1)
     /// + 18장 금고·컨테이너 (2e-2, 저장고 3티어 — 상자 20 뒤의 21·22) + 19장 언로더 (2e-2 후속, 하역장·적재장 옆 56)
-    /// — 컨베이어는 8종, 설치물은 3종 늘었다가(2d-2) 그대로다, 곡괭이류는 4종(드릴 포함).
+    /// — 컨베이어는 8종, 설치물은 3종 늘었다가(2d-2) 그대로다, 곡괭이류는 4종(드릴 포함). + B-2 평탄화 도구(14, 도구 묶음 — 곡괭이 뒤의 빈 값).
     ///
     /// **값을 바꾸지 마라.** 세이브가 (int) 로 그대로 쓴다. 광석 1~4 는 예전 파일과 같고, 다이아몬드·에메랄드(5·6)는
     /// 그 뒤를 채운 것(1~9 가 원래 "광석/원자재" 묶음이었다 — WoodPickaxe=10 앞의 남는 자리),
@@ -28,6 +28,7 @@ namespace ProjectMine.Items
         IronPickaxe = 11,
         SteelPickaxe = 12,
         Drill = 13,     // 2e-1. 곡괭이 다음 채굴 도구 — 더 빠르고, 바닥 암반을 뚫는 유일한 도구
+        Flattener = 14, // B-2. 평탄화 도구 — 곡괭이가 아니라 핫바에서 골라 Q 로 쓴다 (조준 칸의 바닥을 채우고 위를 비운다). 소모하지 않는다
 
         StorageBox = 20,
         Vault = 21,       // 금고 60칸 (2e-2)
@@ -77,7 +78,7 @@ namespace ProjectMine.Items
         {
             ItemType.CopperOre, ItemType.IronOre, ItemType.GoldOre, ItemType.GoldDust,
             ItemType.DiamondOre, ItemType.EmeraldOre,
-            ItemType.WoodPickaxe, ItemType.IronPickaxe, ItemType.SteelPickaxe, ItemType.Drill,
+            ItemType.WoodPickaxe, ItemType.IronPickaxe, ItemType.SteelPickaxe, ItemType.Drill, ItemType.Flattener,
             ItemType.StorageBox, ItemType.Vault, ItemType.Container,
             ItemType.ExtractorPortable, ItemType.ExtractorFixed, ItemType.ExtractorLarge,
             ItemType.ConveyorStraight, ItemType.ConveyorTurnLeft, ItemType.ConveyorTurnRight,
@@ -149,10 +150,16 @@ namespace ProjectMine.Items
         public static bool IsStorage(ItemType type) =>
             type == ItemType.StorageBox || type == ItemType.Vault || type == ItemType.Container;
 
+        /// <summary>
+        /// 평탄화 도구 (B-2). 곡괭이처럼 소모하지 않고 핫바에 들고 쓰는 도구지만 장착 개념은 없다 — 고른 칸이 곧 Q 가 쓰는 것이라
+        /// 설치물과 같은 길(<see cref="IsPlaceable"/> · <see cref="TryGetPlaceable"/>)로 다룬다. 그래서 굴착을 시작하면 선택이 풀리는 규칙(SPEC 13장)도 그대로 받는다.
+        /// </summary>
+        public static bool IsFlattener(ItemType type) => type == ItemType.Flattener;
+
         public static bool IsPlaceable(ItemType type) =>
             IsStorage(type) || IsExtractor(type) || IsConveyor(type) || IsRail(type)
             || type == ItemType.Lever || IsDock(type) || type == ItemType.Minecart || type == ItemType.Vendor
-            || type == ItemType.Unloader || IsSmelter(type);
+            || type == ItemType.Unloader || IsSmelter(type) || IsFlattener(type);
 
         public static bool IsDock(ItemType type) => type == ItemType.Dock || type == ItemType.Loader;
 
@@ -204,6 +211,7 @@ namespace ProjectMine.Items
                 case PlaceableKind.Furnace: return ItemType.Furnace;
                 case PlaceableKind.Caster: return ItemType.Caster;
                 case PlaceableKind.Combiner: return ItemType.Combiner;
+                case PlaceableKind.Flattener: return ItemType.Flattener;
                 case PlaceableKind.Extractor:
                     switch ((ExtractorTier)p.Variant)
                     {
@@ -254,6 +262,7 @@ namespace ProjectMine.Items
             if (type == ItemType.Furnace) { placeable = new Placeable(PlaceableKind.Furnace); return true; }
             if (type == ItemType.Caster) { placeable = new Placeable(PlaceableKind.Caster); return true; }
             if (type == ItemType.Combiner) { placeable = new Placeable(PlaceableKind.Combiner); return true; }
+            if (type == ItemType.Flattener) { placeable = new Placeable(PlaceableKind.Flattener); return true; }
             if (IsExtractor(type))
             {
                 placeable = new Placeable(PlaceableKind.Extractor, (int)type - (int)ItemType.ExtractorPortable);
@@ -293,6 +302,7 @@ namespace ProjectMine.Items
                 case ItemType.IronPickaxe: return "철";
                 case ItemType.SteelPickaxe: return "강철";
                 case ItemType.Drill: return "드릴";
+                case ItemType.Flattener: return "평탄";
                 case ItemType.StorageBox: return "상자";
                 case ItemType.Vault: return "금고";
                 case ItemType.Container: return "컨테";
@@ -342,6 +352,7 @@ namespace ProjectMine.Items
                 case ItemType.IronPickaxe: return "철 곡괭이";
                 case ItemType.SteelPickaxe: return "강철 곡괭이";
                 case ItemType.Drill: return "드릴";
+                case ItemType.Flattener: return "평탄화 도구";
                 case ItemType.StorageBox: return "상자";
                 case ItemType.Vault: return "금고";
                 case ItemType.Container: return "컨테이너";

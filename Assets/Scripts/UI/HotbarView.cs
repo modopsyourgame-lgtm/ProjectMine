@@ -251,6 +251,7 @@ namespace ProjectMine.UI
             if (slot.IsEmpty) return "";
             if (ItemDatabase.TryGetPickaxe(slot.Type, out var tier) && slot.HasItem)
                 return rack != null && rack.Equipped == tier ? "장착" : "보유";
+            if (ItemDatabase.IsFlattener(slot.Type) && slot.HasItem) return "보유";   // 소모하지 않는 도구 — 개수(1)를 보일 이유가 없다
             return slot.Count.ToString("N0");
         }
 

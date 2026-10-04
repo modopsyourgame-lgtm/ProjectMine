@@ -450,6 +450,7 @@ namespace ProjectMine.Player
 
             if (plan.Stock <= 0) return $"{what} {OutOfStockHint(plan.Pick)}";
             if (!plan.Allowed) return $"{what} — {plan.Reason}";
+            if (plan.Pick.Kind == PlaceableKind.Flattener) return FlattenAllowedHint(plan.Flatten);
             return $"[Q] {what}";
         }
 
@@ -496,6 +497,12 @@ namespace ProjectMine.Player
             /// <summary>추출기가 붙을 광맥 원점.</summary>
             public Vector3Int VeinOrigin;
             public Voxel.BlockType VeinType;
+
+            /// <summary>
+            /// 평탄화 도구일 때 조준 칸의 계획. **재사용 객체**(<see cref="aimFlattenPlan"/>)라 프레임마다 새로 안 만든다 — 다음 <see cref="TryGetPlan"/> 이 덮어쓰니
+            /// 이 계획은 계산한 직후에만 읽는다. 지형이 아닌 곳(지상 평면 · 입구 경사로)을 겨누면 null.
+            /// </summary>
+            public FlattenPlan Flatten;
         }
 
         /// <summary>
@@ -654,6 +661,10 @@ namespace ProjectMine.Player
                     return true;
                 }
 
+                case PlaceableKind.Flattener:
+                    PlanFlatten(ref plan);
+                    return true;
+
                 default:   // 상자
                 {
                     if (!TryGetAimCell(out plan.Cell))
@@ -752,6 +763,11 @@ namespace ProjectMine.Player
                 case PlaceableKind.Combiner:
                     ghost.ShowCombiner(plan.Cell, plan.Allowed, reason);
                     break;
+                case PlaceableKind.Flattener:
+                    ghost.ShowFlatten(plan.Cell, plan.Allowed, reason, TerrainFlattener.FlattenClearHeight,
+                                      plan.Flatten != null ? FillDepthOf(plan.Flatten, plan.Cell) : 0f,
+                                      plan.Flatten != null && plan.Flatten.HeadroomLimited);
+                    break;
                 default:
                     ghost.ShowBox(plan.Cell, plan.Allowed, reason, tier: (StorageTier)plan.Pick.Variant);
                     break;
@@ -771,7 +787,40 @@ namespace ProjectMine.Player
         /// </summary>
         public bool TryGetAimCell(out Vector3Int cell)
         {
-            cell = default;
+            bool aimed = TryGetAim(out var aim);
+            cell = aim.Cell;
+            return aimed;
+        }
+
+        /// <summary>조준 칸이 어디서 왔는가 — 평탄화는 지형일 때만 쓸 수 있다.</summary>
+        public enum AimSource
+        {
+            /// <summary>복셀(밀도) 지형을 맞혔다 — 맞은 점·법선에서 <see cref="AimCell.FromHit"/> 로 구한 칸.</summary>
+            Terrain,
+            /// <summary>지상 평지(x&lt;0) — 복셀이 아니라 프리미티브 박스라 y=0 평면 교차로 메운 칸.</summary>
+            GroundPlane,
+            /// <summary>입구 경사로(프리미티브 박스) — 맞은 컬럼의 표면 추종 레일 칸.</summary>
+            EntranceRamp,
+        }
+
+        /// <summary>조준 결과 한 번. <see cref="Point"/>/<see cref="Normal"/> 은 칸을 정한 맞은 점과 법선이다.</summary>
+        public struct AimInfo
+        {
+            public Vector3Int Cell;
+            public AimSource Source;
+            public Vector3 Point;
+            public Vector3 Normal;
+        }
+
+        /// <summary>
+        /// 조준 칸과 그 출처. 후보 세 개(복셀 지형 · 지상 평면 · 입구 경사로) 중 가장 가까운 것을 고른다 — 순서는 예전 그대로다:
+        /// 경사로 ≤ 평면·복셀이면 경사로, 아니면 평면이 복셀보다 가까울 때만 평면, 나머지는 복셀.
+        /// 복셀 칸은 미너의 레이가 맞힌 점·법선에서 <see cref="AimCell.FromHit"/> 한 함수로 구한다 (옛 <c>PlayerMiner.PlacementCell</c> 과 같은 칸 —
+        /// 설치·고스트·평탄화가 전부 이 칸을 쓰므로 "평탄화 → 같은 곳 재조준 → 같은 칸" 이 성립한다).
+        /// </summary>
+        public bool TryGetAim(out AimInfo aim)
+        {
+            aim = default;
             if (miner == null || miner.cam == null) return false;
 
             var cam = miner.cam.transform;
@@ -783,6 +832,7 @@ namespace ProjectMine.Player
 
             float planeDist = float.PositiveInfinity;
             Vector3Int planeCell = default;
+            Vector3 planePoint = default;
             if (origin.y > 0f && dir.y < -1e-4f)
             {
                 float t = -origin.y / dir.y;
@@ -790,7 +840,7 @@ namespace ProjectMine.Player
                 {
                     Vector3 p = origin + dir * t;
                     var c = new Vector3Int(Mathf.FloorToInt(p.x), 0, Mathf.FloorToInt(p.z));
-                    if (SurfaceWorld.IsGroundCell(c)) { planeDist = t; planeCell = c; }
+                    if (SurfaceWorld.IsGroundCell(c)) { planeDist = t; planeCell = c; planePoint = p; }
                 }
             }
 
@@ -798,17 +848,36 @@ namespace ProjectMine.Player
             // 레이어 없이도 다른 콜라이더(지면·상점·수레)에 안 걸린다. 맞은 점의 컬럼이 표면 추종 레일 칸이 된다.
             float rampDist = float.PositiveInfinity;
             Vector3Int rampCell = default;
+            Vector3 rampPoint = default, rampNormal = Vector3.up;
             if (surface != null && surface.EntranceRamp != null
                 && surface.EntranceRamp.Raycast(new Ray(origin, dir), out var rampHit, reach)
                 && RailNetwork.TrySurfaceRampCellAt(rampHit.point, out var rc))
             {
                 rampDist = rampHit.distance;
                 rampCell = rc;
+                rampPoint = rampHit.point;
+                rampNormal = rampHit.normal;
             }
 
             if (float.IsPositiveInfinity(voxelDist) && float.IsPositiveInfinity(planeDist) && float.IsPositiveInfinity(rampDist)) return false;
-            if (rampDist <= planeDist && rampDist <= voxelDist) cell = rampCell;
-            else cell = planeDist < voxelDist ? planeCell : miner.PlacementCell;
+            if (rampDist <= planeDist && rampDist <= voxelDist)
+            {
+                aim = new AimInfo { Cell = rampCell, Source = AimSource.EntranceRamp, Point = rampPoint, Normal = rampNormal };
+            }
+            else if (planeDist < voxelDist)
+            {
+                aim = new AimInfo { Cell = planeCell, Source = AimSource.GroundPlane, Point = planePoint, Normal = Vector3.up };
+            }
+            else
+            {
+                aim = new AimInfo
+                {
+                    Cell = AimCell.FromHit(miner.TargetPoint, miner.TargetNormalF),
+                    Source = AimSource.Terrain,
+                    Point = miner.TargetPoint,
+                    Normal = miner.TargetNormalF,
+                };
+            }
             return true;
         }
 
@@ -1059,7 +1128,8 @@ namespace ProjectMine.Player
 
             // 누른 프레임의 칸을 홀드 사슬의 씨앗으로 심는다 — 거부된 칸(이미 벨트가 있는 라인 끝)이라도.
             // 다음 프레임에 시선이 몇 칸 뛰어 있으면 그 사이를 채워야 하기 때문이다.
-            if ((plan.Pick.Kind == PlaceableKind.Conveyor || plan.Pick.Kind == PlaceableKind.Rail) && plan.HasCell) SeedPlaceHold(plan.Cell);
+            // 평탄화 도구도 홀드로 칸을 쓸어 가므로(계단) 누른 칸이 씨앗이다. 거부된 칸(광맥 위 등)이라도 — 다음 프레임에 시선이 뛰어 있으면 사이를 채운다.
+            if ((plan.Pick.Kind == PlaceableKind.Conveyor || plan.Pick.Kind == PlaceableKind.Rail || plan.Pick.Kind == PlaceableKind.Flattener) && plan.HasCell) SeedPlaceHold(plan.Cell);
             else ReleasePlaceHold();
 
             if (plan.Stock <= 0)
@@ -1122,6 +1192,10 @@ namespace ProjectMine.Player
                     yard.InstallCombiner(plan.Cell, heldSlot);
                     break;
 
+                case PlaceableKind.Flattener:
+                    UseFlattener(plan);   // 소모하지 않는다 — heldSlot 을 안 쓴다
+                    break;
+
                 default:   // 저장고 (상자·금고·컨테이너 — 변종이 티어)
                     yard.InstallBox(plan.Cell, transform.eulerAngles.y, heldSlot, (StorageTier)plan.Pick.Variant);
                     break;
@@ -1157,7 +1231,10 @@ namespace ProjectMine.Player
         /// </summary>
         public void HandleContinuousPlace()
         {
-            if (yard == null || yard.Conveyors == null) return;
+            if (yard == null) return;
+            // 평탄화 도구는 컨베이어망이 없어도 쓴다 — 컨베이어 쪽 검사보다 먼저 가른다.
+            if (hotbar != null && hotbar.TryGetPlaceable(out var held) && held.Kind == PlaceableKind.Flattener) { HandleContinuousFlatten(); return; }
+            if (yard.Conveyors == null) return;
             if (!TryGetPlan(out var plan)) { ReleasePlaceHold(); return; }
             if (plan.Pick.Kind == PlaceableKind.Rail) { HandleContinuousRail(plan); return; }
             if (plan.Pick.Kind != PlaceableKind.Conveyor) { ReleasePlaceHold(); return; }   // 상자·추출기·레버·하역장은 단발로만
@@ -1792,8 +1869,18 @@ namespace ProjectMine.Player
 
         void SeedPlaceHold(Vector3Int cell) { placeSeed = cell; hasPlaceSeed = true; }
 
-        /// <summary>Q 를 놓았다(또는 사슬이 끊겼다). 다음 홀드는 새로 시작한다. 테스트가 홀드 사이에 부른다.</summary>
-        public void ReleasePlaceHold() => hasPlaceSeed = false;
+        /// <summary>
+        /// Q 를 놓았다(또는 사슬이 끊겼다). 다음 홀드는 새로 시작한다. 테스트가 홀드 사이에 부른다.
+        /// 평탄화 홀드의 대기열과 "마지막으로 칸을 끝낸 카메라 자세" 도 같이 잊는다 — 새 홀드는 첫 칸부터 다시 센다.
+        /// (45° 비탈 히스테리시스의 직전 칸은 안 잊는다: 이 함수는 Q 를 안 쥔 매 프레임 불리는데, 고스트도 그 기억으로 흔들림을 거른다.)
+        /// </summary>
+        public void ReleasePlaceHold()
+        {
+            hasPlaceSeed = false;
+            flattenQueueHead = 0;
+            flattenQueue.Clear();
+            flattenPoseValid = false;
+        }
 
         /// <summary>
         /// a 와 b 사이의 칸(둘 다 제외) — **씨앗 a 의 줄을 따라**, 벨트가 흐르는 축(<paramref name="axis"/>)으로.
@@ -1817,6 +1904,324 @@ namespace ProjectMine.Player
             for (int i = 1; i < n; i++)
                 into.Add(alongZ ? new Vector3Int(a.x, a.y, a.z + step * i) : new Vector3Int(a.x + step * i, a.y, a.z));
             return true;
+        }
+
+        // ── 평탄화 도구 (B-2) ─────────────────────────────────────────────────
+        //
+        // 핫바에서 고르고 Q 로 쓴다 (소모하지 않는다). **고른 칸이 곧 쓰는 것**이라(SPEC 13장) 설치물과 같은 계통(TryGetPlan → 안내 · 고스트 · Q · Q 홀드)을 탄다.
+        // 판정은 TerrainFlattener.Plan 하나라 "고스트가 초록인데 Q 가 거부한다" 가 생기지 않는다. 좌클릭은 굴착 그대로다 —
+        // 파기 시작하면 설치물처럼 선택이 풀린다(Hotbar.DeselectPlaceable). 평탄화는 즉시 적용이다 (TerrainFlattener.SecondsPerWork == 0 — 이 입력 층은 그 스위치를 읽지 않는다).
+
+        /// <summary>지상 평면(x&lt;0 프리미티브 박스)을 겨눴다 — 밀도 지형이 아니라 다듬을 게 없다.</summary>
+        public const string FlattenGroundReason = "지상은 다듬을 수 없다";
+
+        /// <summary>
+        /// 머리 위 칸(c+1)의 일부가 못 다듬는 재질(다른 광맥 · 바닥 암반 · 티어 모자란 암반)이라 그대로 남는다 — 칸 자체는 다듬어진다(<see cref="FlattenPlan.HeadroomLimited"/>).
+        /// 고스트 사유(초록인데도 보인다) · 안내 · 쓴 뒤의 결과 안내가 **이 문구 한 곳**을 쓴다.
+        /// </summary>
+        public const string FlattenHeadroomReason = "머리 위 칸 일부는 못 비운다";
+
+        public const string FlattenAlreadyFlatNotice = "이미 평평하다";
+
+        [Tooltip("Q 홀드 평탄화가 한 프레임에 실제로 지형을 바꾸는 칸 수 상한. 칸 하나가 청크 경계에 걸리면 재메쉬가 최악 3.3ms 라(8청크) 넘치는 칸은 다음 프레임으로 미룬다. 근거는 DEVLOG(실측).")]
+        public int flattenMaxCellsPerFrame = 3;
+
+        [Tooltip("Q 홀드 평탄화: 칸을 하나 끝낸 뒤 카메라가 이 거리(m) 안에서 그대로면 새 칸을 안 잡는다 (고정 카메라로 Q 를 쥐면 레이가 더 먼 면을 맞혀 사거리 끝까지 행진하는 폭주 방지).")]
+        public float flattenHoldMoveMeters = 0.05f;
+
+        [Tooltip("위와 같다 — 카메라 회전 한계(도).")]
+        public float flattenHoldTurnDegrees = 0.5f;
+
+        /// <summary>법선의 y 성분과 수평 지배 성분이 이 안으로 비슷하면 45° 비탈로 보고 직전 칸을 유지한다 (<see cref="StabilizeFlattenCell"/>).</summary>
+        public const float FlattenTieBand = 0.1f;
+
+        const int flattenQueueLimit = 32;
+
+        /// <summary>진단용 누계. 평탄화가 실제로 지형을 바꾼 칸 수 / 그때 인벤에 들어간 광석 수 — 연속 평탄화·폭주 방지 테스트가 센다.</summary>
+        public int flattenedCells;
+        public int flattenedOreItems;
+
+        /// <summary>조준 칸의 계획 (<see cref="TryGetPlan"/> 이 매번 덮어쓴다) · 보간으로 지나간 칸을 처리하는 scratch 계획. 둘을 갈라야 사이 칸 계획이 조준 칸 계획의 Cell 을 덮지 않는다.</summary>
+        readonly FlattenPlan aimFlattenPlan = new FlattenPlan();
+        readonly FlattenPlan holdFlattenPlan = new FlattenPlan();
+
+        /// <summary>홀드가 끝낼 칸 대기열. 프레임당 상한을 넘는 칸은 다음 프레임에 이어서 한다.</summary>
+        readonly System.Collections.Generic.List<Vector3Int> flattenQueue = new System.Collections.Generic.List<Vector3Int>();
+        int flattenQueueHead;
+
+        /// <summary>마지막으로 칸을 끝낸 순간의 카메라 자세 — 이 자세에서 안 움직였으면 새 칸을 안 잡는다.</summary>
+        bool flattenPoseValid;
+        Vector3 flattenPosePosition;
+        Quaternion flattenPoseRotation;
+
+        /// <summary>45° 비탈 히스테리시스: 직전 평탄화 조준 칸.</summary>
+        bool flattenAimRemembered;
+        Vector3Int flattenAimCell;
+
+        string flattenResult;
+        float flattenResultUntil;
+        int flattenHintKey = -1;
+        string flattenHintText;
+
+        CharacterController body;
+
+        /// <summary>평탄화가 읽는 바깥 상태 — 곡괭이 · 인벤 · 광석 회계(굴착과 같은 인스턴스) · 설치물 보호 · 서 있는 플레이어 캡슐.</summary>
+        FlattenContext FlattenContextNow()
+        {
+            if (body == null && controller != null) body = controller.GetComponent<CharacterController>();
+            var ctx = FlattenContext.Of(miner, body);
+            if (ctx.Protection == null) ctx.Protection = yard;   // 미너에 아직 안 이어진 리그에서도 설치물 칸은 지킨다
+            return ctx;
+        }
+
+        /// <summary>
+        /// 평탄화 도구를 든 <see cref="TryGetPlan"/>. 지형을 겨눴을 때만 계획이 선다 — 지상 평면 · 입구 경사로는 거부 문구를 준다.
+        /// </summary>
+        void PlanFlatten(ref PlacePlan plan)
+        {
+            if (!TryGetAim(out var aim))
+            {
+                flattenAimRemembered = false;
+                plan.Allowed = false;
+                plan.Reason = AimReason;
+                return;
+            }
+
+            plan.HasCell = true;
+            plan.Cell = StabilizeFlattenCell(aim);
+            if (aim.Source != AimSource.Terrain)
+            {
+                plan.Allowed = false;
+                plan.Reason = aim.Source == AimSource.GroundPlane ? FlattenGroundReason : TerrainFlattener.RampColumnReason;
+                return;
+            }
+            if (world == null)
+            {
+                plan.Allowed = false;
+                plan.Reason = AimReason;
+                return;
+            }
+
+            var flatten = TerrainFlattener.Plan(world, plan.Cell, FlattenContextNow(), aimFlattenPlan);
+            plan.Flatten = flatten;
+            plan.Allowed = flatten.Ok && plan.Stock > 0;
+            plan.Reason = flatten.Ok ? (flatten.HeadroomLimited && !flatten.AlreadyFlat ? FlattenHeadroomReason : null) : flatten.Reason;
+        }
+
+        /// <summary>
+        /// **45° 비탈 흔들림 거르기.** <see cref="AimCell.FromHit"/> 의 지배 축은 정확히 45° 에서 바닥(위 칸) ↔ 옆(비탈 아래 이웃 칸)으로 뛴다 — 시선이 조금만 흔들려도 칸이 오간다
+        /// (AimCellEquivalenceTests 가 센 값). 평탄화 계단이 정규적으로 만드는 모양이라 도구 쪽이 거른다: 법선의 y 성분과 수평 지배 성분이 <see cref="FlattenTieBand"/> 안으로
+        /// 비슷하면 두 후보(바닥 쪽 · 옆쪽) 중 **직전 칸과 같은 것**을 유지한다. 설치물(컨베이어·레일)은 이걸 안 탄다 — 순수 <see cref="AimCell.FromHit"/> 그대로다.
+        /// </summary>
+        Vector3Int StabilizeFlattenCell(in AimInfo aim)
+        {
+            Vector3Int cell = aim.Cell;
+            if (aim.Source != AimSource.Terrain)
+            {
+                flattenAimRemembered = false;
+                return cell;
+            }
+
+            if (flattenAimRemembered && cell != flattenAimCell)
+            {
+                Vector3 n = aim.Normal;
+                float ay = Mathf.Abs(n.y);
+                float ah = Mathf.Max(Mathf.Abs(n.x), Mathf.Abs(n.z));
+                if (Mathf.Max(ay, ah) > 0.3f && Mathf.Abs(ay - ah) <= FlattenTieBand)
+                {
+                    // 바닥 우세였으면 수평 후보를, 수평 우세였으면 바닥 후보를 만들어 본다.
+                    Vector3 altNormal = ay >= ah ? new Vector3(n.x, 0f, n.z) : new Vector3(0f, n.y, 0f);
+                    Vector3Int alt = AimCell.FromHit(aim.Point, altNormal);
+                    if (alt == flattenAimCell) cell = alt;
+                }
+            }
+
+            flattenAimCell = cell;
+            flattenAimRemembered = true;
+            return cell;
+        }
+
+        /// <summary>쓸 칸의 채울 바닥 판 두께(m). 칸 바닥 평면 아래로 밀도가 올라가는 표본 층의 깊이 — 아무것도 안 채우면 0.</summary>
+        static float FillDepthOf(FlattenPlan flatten, Vector3Int cell)
+        {
+            PlacementGround.Base(cell, out _, out int j0, out _);
+            int lowest = j0;
+            for (int c = 0; c < flatten.ChangeCount; c++)
+            {
+                ref readonly FlattenChange change = ref flatten.Changes[c];
+                if (change.J < lowest && change.NewDensity > change.OldDensity) lowest = change.J;
+            }
+            return (j0 - lowest) * WorldSettings.SampleSize;
+        }
+
+        /// <summary>Q 한 번 — 조준 칸을 다듬는다. 판정은 <see cref="TryGetPlan"/> 이 이미 끝냈다 (<see cref="HandlePlace"/> 가 재고·허용을 걸렀다).</summary>
+        void UseFlattener(in PlacePlan plan)
+        {
+            var flatten = plan.Flatten;
+            if (flatten == null || world == null) return;
+            if (flatten.AlreadyFlat)
+            {
+                Notice(FlattenAlreadyFlatNotice);
+                return;
+            }
+            if (!TerrainFlattener.Apply(world, flatten, FlattenContextNow()))
+            {
+                Notice(flatten.Reason ?? "여기엔 쓸 수 없다");
+                return;
+            }
+
+            flattenedCells++;
+            flattenedOreItems += flatten.OreItemsGained;
+            RememberFlattenPose();
+            ShowFlattenResult(flatten.OreItemsGained, flatten.HeadroomLimited);
+        }
+
+        /// <summary>
+        /// Q 홀드 (평탄화). 컨베이어 홀드와 같은 감각 — 조준이 지나가는 칸마다 다듬는다. 다른 점:
+        ///  1) **계단 보간** — 직전 칸과 지금 칸이 2~<see cref="sweepFillMaxCells"/> 칸 떨어져 있으면 사이 칸의 높이를 칸마다 선형 보간해 채운다 (<see cref="CollectBetweenFlatten"/>).
+        ///  2) **프레임당 상한** — 실제로 지형을 바꾸는 칸이 <see cref="flattenMaxCellsPerFrame"/> 를 넘으면 나머지는 다음 프레임으로 미룬다.
+        ///  3) **정지 카메라 폭주 방지** — 칸을 끝낸 뒤 카메라가 안 움직였으면 새 칸을 안 잡는다. 안 그러면 평탄화가 비운 자리 너머의 더 먼 면을 레이가 맞혀
+        ///     사거리 끝까지 한 칸씩 행진한다.
+        /// 막힌 칸(광맥 · 설치물 · 서 있는 자리 …)과 이미 평평한 칸은 조용히 건너뛴다 — 컨베이어 보간과 같은 정책이다. 조준을 잃거나 지상·경사로를 보면 사슬이 끊긴다.
+        /// </summary>
+        void HandleContinuousFlatten()
+        {
+            if (world == null) return;
+            if (!TryGetPlan(out var plan) || !plan.HasCell || plan.Flatten == null) { ReleasePlaceHold(); return; }
+
+            // 대기열은 카메라가 정지해 있어도 비운다 (이미 잡은 칸이다). 새 칸을 잡는 것만 카메라가 움직였을 때다.
+            bool takeNew = !flattenPoseValid || FlattenCameraMoved();
+            if (takeNew && plan.Stock > 0)
+            {
+                if (hasPlaceSeed && placeSeed != plan.Cell && CollectBetweenFlatten(placeSeed, plan.Cell, FacingNow(), 1, betweenCells))
+                    foreach (var c in betweenCells) EnqueueFlatten(c);
+                EnqueueFlatten(plan.Cell);
+                SeedPlaceHold(plan.Cell);
+            }
+            DrainFlattenQueue();
+        }
+
+        void EnqueueFlatten(Vector3Int cell)
+        {
+            if (flattenQueue.Count - flattenQueueHead >= flattenQueueLimit) flattenQueueHead++;   // 한도를 넘으면 가장 오래된 칸을 버린다
+            flattenQueue.Add(cell);
+        }
+
+        void DrainFlattenQueue()
+        {
+            int budget = Mathf.Max(1, flattenMaxCellsPerFrame);
+            var ctx = FlattenContextNow();
+            int applied = 0, ore = 0;
+            bool headroomLimited = false;
+
+            while (flattenQueueHead < flattenQueue.Count && applied < budget)
+            {
+                Vector3Int cell = flattenQueue[flattenQueueHead++];
+                var flatten = TerrainFlattener.Plan(world, cell, ctx, holdFlattenPlan);
+                if (!flatten.Ok || flatten.AlreadyFlat) continue;   // 거부된 칸 · 이미 평평한 칸: 조용히 건너뛴다 (재메쉬 비용도 없다)
+                if (!TerrainFlattener.Apply(world, flatten, ctx)) continue;
+
+                applied++;
+                flattenedCells++;
+                flattenedOreItems += flatten.OreItemsGained;
+                ore += flatten.OreItemsGained;
+                headroomLimited |= flatten.HeadroomLimited;
+            }
+
+            if (flattenQueueHead >= flattenQueue.Count)
+            {
+                flattenQueue.Clear();
+                flattenQueueHead = 0;
+            }
+            if (applied > 0)
+            {
+                RememberFlattenPose();
+                ShowFlattenResult(ore, headroomLimited);
+            }
+        }
+
+        void RememberFlattenPose()
+        {
+            if (miner == null || miner.cam == null) return;
+            var t = miner.cam.transform;
+            flattenPosePosition = t.position;
+            flattenPoseRotation = t.rotation;
+            flattenPoseValid = true;
+        }
+
+        /// <summary>칸을 끝낸 순간의 자세에서 카메라가 움직였는가 (직전 프레임이 아니라 **끝낸 순간** 기준이라 천천히 쓸어도 문턱을 넘으면 다음 칸을 잡는다).</summary>
+        bool FlattenCameraMoved()
+        {
+            if (miner == null || miner.cam == null) return false;
+            var t = miner.cam.transform;
+            return (t.position - flattenPosePosition).sqrMagnitude > flattenHoldMoveMeters * flattenHoldMoveMeters
+                   || Quaternion.Angle(t.rotation, flattenPoseRotation) > flattenHoldTurnDegrees;
+        }
+
+        /// <summary>
+        /// <see cref="CollectBetween"/> 의 평탄화판 — 계단을 만들려면 직전·현재 칸의 높이가 달라도 된다. 사이 칸의 높이는 칸마다 **선형 보간**(반올림은 위로)한다.
+        /// 거리·어긋남 규칙은 레일판과 같고(2 ≤ n ≤ <see cref="sweepFillMaxCells"/>, 축에 수직인 어긋남 ≤ <paramref name="maxDrift"/>, 줄은 씨앗 a 의 줄),
+        /// 높이 차는 칸 수(n)를 넘으면 안 된다 — 45° 보다 가파르면 비탈이 아니라 "다른 곳을 봤다" 이다.
+        /// </summary>
+        bool CollectBetweenFlatten(Vector3Int a, Vector3Int b, Facing axis, int maxDrift, System.Collections.Generic.List<Vector3Int> into)
+        {
+            into.Clear();
+            bool alongZ = axis == Facing.North || axis == Facing.South;
+            int along = alongZ ? b.z - a.z : b.x - a.x;
+            int drift = alongZ ? b.x - a.x : b.z - a.z;
+            int n = Mathf.Abs(along);
+            if (n < 2 || n > sweepFillMaxCells) return false;
+            if (Mathf.Abs(drift) > maxDrift) return false;
+            int dy = b.y - a.y;
+            if (Mathf.Abs(dy) > n) return false;
+
+            int step = along > 0 ? 1 : -1;
+            for (int i = 1; i < n; i++)
+            {
+                int x = alongZ ? a.x : a.x + step * i;
+                int z = alongZ ? a.z + step * i : a.z;
+                int y = a.y + Mathf.FloorToInt(dy * (float)i / n + 0.5f);   // RoundToInt 는 .5 를 짝수로 보내 계단이 한쪽으로 쏠린다
+                into.Add(new Vector3Int(x, y, z));
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 쓴 뒤의 결과 안내 — "평탄화 — 광석 +n". 머리 위 일부를 못 비웠으면 같은 문구(<see cref="FlattenHeadroomReason"/>)를 덧붙인다.
+        /// 1.5초(<see cref="noticeHoldSeconds"/>) 동안은 상시 안내("[Q] 평탄화 도구")가 이 결과를 덮지 않는다 — 거부 사유가 생기면 그것이 먼저다.
+        /// </summary>
+        void ShowFlattenResult(int oreItems, bool headroomLimited)
+        {
+            string text = oreItems > 0 ? $"평탄화 — 광석 +{oreItems}" : "평탄화";
+            if (headroomLimited) text += $" ({FlattenHeadroomReason})";
+            flattenResult = text;
+            flattenResultUntil = Time.unscaledTime + noticeHoldSeconds;
+            Notice(text);
+        }
+
+        /// <summary>
+        /// 평탄화 도구를 들고 쓸 수 있는 칸을 겨눴을 때의 상시 안내. 방금 쓴 결과가 남아 있으면 그것, 아니면 "[Q] 평탄화 도구" 에 무엇이 일어날지를 괄호로
+        /// (이미 평평 · 광석 +n · 머리 위 일부를 못 비움). 문구는 값이 바뀔 때만 만든다 — 프레임마다 도는 경로라 할당이 없어야 한다.
+        /// </summary>
+        string FlattenAllowedHint(FlattenPlan flatten)
+        {
+            if (flattenResult != null && Time.unscaledTime < flattenResultUntil) return flattenResult;
+
+            bool already = flatten != null && flatten.AlreadyFlat;
+            int ore = flatten != null && !already ? flatten.PredictedOreItems : 0;
+            bool limited = flatten != null && flatten.HeadroomLimited && !already;
+            int key = (already ? 1 : 0) | (limited ? 2 : 0) | (ore << 2);
+            if (key != flattenHintKey)
+            {
+                flattenHintKey = key;
+                string name = ItemDatabase.DisplayName(ItemType.Flattener);
+                if (already) flattenHintText = $"[Q] {name} (이미 평평)";
+                else if (ore > 0 && limited) flattenHintText = $"[Q] {name} (광석 +{ore} · {FlattenHeadroomReason})";
+                else if (ore > 0) flattenHintText = $"[Q] {name} (광석 +{ore})";
+                else if (limited) flattenHintText = $"[Q] {name} ({FlattenHeadroomReason})";
+                else flattenHintText = $"[Q] {name}";
+            }
+            return flattenHintText;
         }
 
         public const string FullInventoryReason = "인벤이 가득 차서 회수할 수 없다";

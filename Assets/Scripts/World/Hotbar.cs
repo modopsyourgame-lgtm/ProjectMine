@@ -121,6 +121,8 @@ namespace ProjectMine.World
         /// 세이브 복원. SelectionChanged 를 쏘지 않는다 —
         /// 선택이 곧 곡괭이 장착이므로, 복원이 그걸 쏘면 파일에 저장된 pickaxes.equipped 를
         /// 핫바가 덮어써서 "장착이 두 곳에서 정해지는" 상태가 된다.
+        /// 설치물과 평탄화 도구는 선택 이벤트가 아니라 매 프레임 <see cref="TryGetPlaceable"/> 로 읽으므로 복원 뒤에도 그대로 켜져 있다 —
+        /// 이벤트로 켜는 도구를 만들면 불러온 직후엔 안 켜진다는 점을 기억하라.
         /// </summary>
         public void Restore(int selectedIndex)
         {

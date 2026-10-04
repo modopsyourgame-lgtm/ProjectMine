@@ -322,7 +322,7 @@ namespace ProjectMine.Tests
             // 4칸 앞에 한 단 높은 턱을 만든다 — 그 윗면을 보면 조준 칸의 y 가 하나 높다
             // (한 단 낮추면 레이가 복도 바닥 윗면에 먼저 맞아 같은 높이 칸이 잡힌다)
             var stepBlock = stand + Facing.North.Delta() * 4;
-            World.SetBlock(stepBlock.x, stepBlock.y, stepBlock.z, BlockType.WeakStone);
+            CellStage.FillCell(World, stepBlock, BlockType.WeakStone);
             AimRig.LookAtFloor(bootstrap, stepBlock + Vector3Int.up);
             Assert.IsTrue(Interactor.TryGetAimCell(out var aim), "턱 위 칸이 조준되지 않았다");
             Interactor.HandleContinuousPlace();
@@ -614,7 +614,7 @@ namespace ProjectMine.Tests
             // 추출기를 들고 흙(광맥 아님)을 보면 "광맥을 조준해야 한다" 는 남는다 — 조준 대상은 있으니까
             Inv.SetSlot(2, ItemType.ExtractorPortable, 1); Bar.Select(2);
             var dirt = stand + Facing.North.Delta() * 2 + Vector3Int.down;
-            World.SetBlock(dirt.x, dirt.y, dirt.z, BlockType.Dirt);
+            CellStage.FillCell(World, dirt, BlockType.Dirt);
             AimRig.LookAtFloor(bootstrap, stand + Facing.North.Delta() * 2);
             Interactor.UpdateBlockerNotice();
             bool extractorOnDirtVisible = hud.BlockerVisible; string extractorText = hud.BlockerText;
