@@ -57,25 +57,48 @@ namespace ProjectMine.Tests
             yield return null;
         }
 
-        /// <summary>지금 월드에 손으로 놓인 광맥들의 원점 → 종류.</summary>
+        /// <summary>
+        /// 지금 월드에 손으로 놓인 광맥들의 원점 → 종류. **지형 재질 표본**에서 시작한다(광맥 재질인데 자연 광맥(해시)이 아닌 표본) —
+        /// 원점 표만 읽으면 재질 델타가 깨져도 런타임 표만 살아 있어 불러오기 시험이 거짓 통과한다. 원점은 그 표본의 칸을 표에 물어 얻는다.
+        /// </summary>
         Dictionary<Vector3Int, BlockType> CollectPlaced()
         {
             var world = bootstrap.World;
             var found = new Dictionary<Vector3Int, BlockType>();
 
-            for (int y = WorldSettings.MinY; y < WorldSettings.MaxYExclusive; y++)
-            for (int z = 0; z < WorldSettings.SizeZ; z++)
-            for (int x = 0; x < WorldSettings.SizeX; x++)
+            ForEachPlacedVeinSample(world, (x, y, z) =>
             {
-                var b = world.GetBlock(x, y, z);
-                if (!VeinDistribution.IsVein(b)) continue;
-                // 자연 생성은 해시가 안다. 그게 아니면 손으로 놓은 것이다.
-                if (VeinDistribution.TryGetVeinOrigin(x, y, z, world.seed, out _, out _)) continue;
-                if (!world.TryGetVeinOriginAt(x, y, z, out var origin, out var type)) continue;
+                if (!world.TryGetVeinOriginAt(x, y, z, out var origin, out var type)) return;
                 found[origin] = type;
-            }
+            });
             return found;
         }
+
+        /// <summary>광맥 재질이면서 자연 광맥(해시가 아는 칸)이 아닌 표본마다 그 표본의 1m 칸 좌표로 부른다.</summary>
+        static void ForEachPlacedVeinSample(VoxelWorld world, System.Action<int, int, int> visit)
+        {
+            var material = world.Field.Material;
+            for (int j = 0; j < DensityField.SY; j++)
+            for (int k = 0; k < DensityField.SZ; k++)
+            for (int i = 0; i < DensityField.SX; i++)
+            {
+                if (!VeinDistribution.IsVein((BlockType)material[DensityField.Index(i, j, k)])) continue;
+                int x = i / WorldSettings.SamplesPerMeter, y = WorldSettings.MinY + j / WorldSettings.SamplesPerMeter, z = k / WorldSettings.SamplesPerMeter;
+                // 자연 생성은 해시가 안다. 그게 아니면 손으로 놓은 것이다.
+                if (VeinDistribution.TryGetVeinOrigin(x, y, z, world.seed, out _, out _)) continue;
+                visit(x, y, z);
+            }
+        }
+
+        /// <summary>손으로 놓인(자연이 아닌) 광맥 재질 표본 수. 광맥 하나는 6x6x6 = 216 표본이다.</summary>
+        int CountPlacedVeinSamples()
+        {
+            int n = 0;
+            ForEachPlacedVeinSample(bootstrap.World, (x, y, z) => n++);
+            return n;
+        }
+
+        const int SamplesPerVein = 216;
 
         [UnityTest]
         public IEnumerator F9가_광맥_6개를_지표면에_배치한다()
@@ -164,30 +187,19 @@ namespace ProjectMine.Tests
             bootstrap.Cheats.HandleKey(Key.F9);
             yield return null;
             int first = bootstrap.World.VeinOverrideCount;
-            int firstBlocks = CountVeinBlocks();
+            int firstSamples = CountPlacedVeinSamples();
 
             bootstrap.Cheats.HandleKey(Key.F9);
             bootstrap.Cheats.HandleKey(Key.F9);
             yield return null;
 
             Debug.Log($"[검증] F9 중복 실행\n" +
-                      $"        1회: 원점 {first}개 / 광맥 블록 {firstBlocks}개\n" +
+                      $"        1회: 원점 {first}개 / 치트 광맥 재질 표본 {firstSamples}개\n" +
                       $"        3회: 원점 {bootstrap.World.VeinOverrideCount}개 / " +
-                      $"광맥 블록 {CountVeinBlocks()}개 (그대로여야 한다)");
+                      $"치트 광맥 재질 표본 {CountPlacedVeinSamples()}개 (그대로여야 한다)");
 
             Assert.AreEqual(first, bootstrap.World.VeinOverrideCount, "F9 를 또 눌렀는데 원점이 늘었다");
-            Assert.AreEqual(firstBlocks, CountVeinBlocks(), "F9 를 또 눌렀는데 광맥 블록이 늘었다");
-        }
-
-        int CountVeinBlocks()
-        {
-            int n = 0;
-            var world = bootstrap.World;
-            for (int y = WorldSettings.MinY; y < WorldSettings.MaxYExclusive; y++)
-            for (int z = 0; z < WorldSettings.SizeZ; z++)
-            for (int x = 0; x < WorldSettings.SizeX; x++)
-                if (VeinDistribution.IsVein(world.GetBlock(x, y, z))) n++;
-            return n;
+            Assert.AreEqual(firstSamples, CountPlacedVeinSamples(), "F9 를 또 눌렀는데 광맥 재질 표본이 늘었다");
         }
 
         [UnityTest]
@@ -253,15 +265,54 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        [Ignore("B-1 R5: 치트 광맥(F9)의 재질은 세이브 델타(밀도만 저장)에 안 실려 불러오면 사라진다 — 재질 델타는 B-2")]
-        public IEnumerator 저장하고_불러와도_광맥과_추출기가_함께_남는다()
+        public IEnumerator F9_광맥은_재질만_바꾼다_밀도_델타는_0이고_재질_델타는_광맥_수_곱하기_216이다()
         {
-            // 이게 이번 작업의 진짜 위험이다. 광맥 블록은 복셀 델타에 실려 살아나지만
-            // 원점 표는 런타임 전용이라, 그대로 두면 "광맥은 보이는데 추출기를 못 얹는" 상태가 된다.
+            // 치트 광맥은 지형 생성 규칙 밖에서 바뀐 재질이다 — 세이브가 재질 델타로 실어야 한다.
+            // 옛 PlaceVein(Full 쓰기)은 지표 윗줄 6x6 밀도도 바꿨다. 지금은 재질만이다.
+            Assert.AreEqual(0, VoxelDelta.Encode(bootstrap.World).ChangedMaterialSamples, "치트 전에 재질 델타가 있다");
+            bootstrap.Cheats.HandleKey(Key.F9);
+            yield return null;
+
+            var delta = VoxelDelta.Encode(bootstrap.World);
+            Debug.Log($"[검증] F9 6광맥의 세이브 델타 — 밀도 {delta.ChangedSamples}표본, 재질 {delta.ChangedMaterialSamples}표본 / {delta.ChangedMaterialChunks}청크, " +
+                      $"재질 압축 전 {delta.MaterialRawBytes}B → 후 {delta.MaterialBytes.Length}B");
+            Assert.AreEqual(0, delta.ChangedSamples, "F9 가 밀도를 바꿨다 (재질 전용이어야 한다)");
+            Assert.AreEqual(6 * SamplesPerVein, delta.ChangedMaterialSamples, "재질 델타가 6 x 216 표본이 아니다");
+            Assert.AreEqual(6 * SamplesPerVein, CountPlacedVeinSamples(), "필드의 치트 광맥 재질 표본이 6 x 216 이 아니다");
+        }
+
+        [UnityTest]
+        public IEnumerator F9_광맥_위_추출기_자리는_지표_칸이라_바닥이_평평하다()
+        {
+            // 광맥 윗면이 정확히 지표(y=0)에 놓여야 추출기 자리(원점+(1,3,1))의 바닥 판정이 평평으로 나온다 (옛 방식은 +8cm 솟았다).
             bootstrap.Cheats.HandleKey(Key.F9);
             yield return null;
 
             var placed = CollectPlaced();
+            Assert.AreEqual(6, placed.Count);
+            var sb = new StringBuilder("[검증] F9 광맥 위 추출기 자리 판정" + System.Environment.NewLine);
+            foreach (var kv in placed)
+            {
+                var cell = Extractor.CellOf(kv.Key);
+                var verdict = PlacementGround.Evaluate(bootstrap.World.Field, cell, out float dev);
+                sb.AppendLine($"        {kv.Value,-11} 원점 {kv.Key} → 칸 {cell}: {verdict} (바닥 어긋남 {dev:0.0000}m)");
+                Assert.AreEqual(PlacementGround.Verdict.Ok, verdict, $"{kv.Key} 광맥 위 추출기 자리가 설치 판정을 못 넘는다 (어긋남 {dev:0.0000}m)");
+            }
+            Debug.Log(sb.ToString());
+        }
+
+        [UnityTest]
+        public IEnumerator 저장하고_불러와도_광맥과_추출기가_함께_남는다()
+        {
+            // 이게 이번 작업의 진짜 위험이다. 광맥 재질은 재질 델타에 실려 살아나지만
+            // 원점 표는 런타임 전용이라, 그대로 두면 "광맥은 보이는데 추출기를 못 얹는" 상태가 된다 — 세이브가 표도 따로 저장한다.
+            // 지형을 처음 상태로 되돌려(광맥·표가 전부 사라진다) 불러오기가 두 가지를 다 되살리는지 본다.
+            bootstrap.Cheats.HandleKey(Key.F9);
+            yield return null;
+
+            var placed = CollectPlaced();
+            Assert.AreEqual(6, placed.Count);
+            Assert.AreEqual(6 * SamplesPerVein, CountPlacedVeinSamples());
             var origin = new List<Vector3Int>(placed.Keys)[0];
             var type = placed[origin];
 
@@ -275,6 +326,12 @@ namespace ProjectMine.Tests
                                        bootstrap.Finances, bootstrap.Pickaxes, bootstrap.Clock,
                                        savePath, bootstrap.Cart, yard);
             Assert.IsTrue(save.Ok, save.Message);
+            Assert.AreEqual(6 * SamplesPerVein, save.ChangedMaterialSamples, "저장 보고의 재질 표본 수가 다르다");
+
+            // 망친다: 월드를 처음 상태로 다시 만든다 — 치트 광맥 재질도, 원점 표도 사라진다 (Generate 가 표를 비운다).
+            bootstrap.World.Generate();
+            Assert.AreEqual(0, CollectPlaced().Count, "무대: 광맥이 안 사라졌다");
+            Assert.AreEqual(0, bootstrap.World.VeinOverrideCount, "무대: 표가 안 비워졌다");
 
             var load = SaveSystem.Load(bootstrap.World, bootstrap.PlayerController.transform,
                                        bootstrap.PlayerController, bootstrap.Inventory,
@@ -283,24 +340,30 @@ namespace ProjectMine.Tests
             yield return null;
 
             var restoredPlaced = CollectPlaced();
-            bool blockStillVein = VeinDistribution.IsVein(
-                bootstrap.World.GetBlock(origin.x, origin.y, origin.z));
+            int veinSamples = CountPlacedVeinSamples();
             bool lookupWorks = bootstrap.World.TryGetVeinOriginAt(origin.x, origin.y, origin.z,
                                                                  out var again, out var againType);
             var restoredExtractor = yard.ExtractorOn(origin);
 
-            Debug.Log($"[검증] 테스트 광맥 + 추출기 세이브 왕복\n" +
-                      $"        저장 전 광맥 {placed.Count}개 → 복원 후 {restoredPlaced.Count}개\n" +
-                      $"        {origin} 블록이 여전히 광맥={blockStillVein}, 조회 성공={lookupWorks} ({againType})\n" +
-                      $"        등록된 원점 {bootstrap.World.VeinOverrideCount}개 (지형에서 되짚은 결과)\n" +
+            Debug.Log($"[검증] 테스트 광맥 + 추출기 세이브 왕복 (v{SaveFormat.CurrentVersion})\n" +
+                      $"        저장 전 광맥 {placed.Count}개 → 복원 후 {restoredPlaced.Count}개, 광맥 재질 표본 {veinSamples}개 (6 x 216)\n" +
+                      $"        {origin} 조회 성공={lookupWorks} ({againType})\n" +
+                      $"        등록된 원점 {bootstrap.World.VeinOverrideCount}개 (세이브의 원점 표에서 복원 {load.RestoredVeinOverrides}개), 재질 표본 복원 {load.RestoredMaterialSamples}개\n" +
                       $"        추출기 복원={(restoredExtractor != null ? restoredExtractor.ToString() : "없음")}");
 
             Assert.IsTrue(load.Ok, load.Message);
-            Assert.IsTrue(blockStillVein, "불러온 뒤 광맥 블록이 사라졌다");
+            Assert.AreEqual(6 * SamplesPerVein, veinSamples, "불러온 뒤 광맥 재질 표본이 6 x 216 이 아니다 (재질 델타가 안 복원됐다)");
+            Assert.AreEqual(6, load.RestoredVeinOverrides);
+            Assert.AreEqual(6, bootstrap.World.VeinOverrideCount, "불러온 뒤 원점 표가 다시 안 세워졌다");
             Assert.IsTrue(lookupWorks, "불러온 뒤 광맥 조회가 실패한다 — 추출기를 새로 못 얹는다");
             Assert.AreEqual(origin, again);
             Assert.AreEqual(type, againType, "불러온 뒤 광종이 달라졌다");
             Assert.AreEqual(placed.Count, restoredPlaced.Count, "불러온 뒤 테스트 광맥 수가 다르다");
+            foreach (var kv in placed)
+            {
+                Assert.IsTrue(restoredPlaced.TryGetValue(kv.Key, out var t), $"{kv.Key} 광맥이 복원되지 않았다");
+                Assert.AreEqual(kv.Value, t, $"{kv.Key} 광종이 달라졌다");
+            }
             Assert.IsTrue(restoredExtractor != null, "추출기가 복원되지 않았다");
 
             // 핵심: 철거하고 다시 설치할 수 있어야 한다 (조회가 살아 있다는 증거)
@@ -308,6 +371,37 @@ namespace ProjectMine.Tests
             var again2 = yard.InstallExtractor(origin, againType, ExtractorTier.Fixed);
             Debug.Log($"[검증] 불러온 뒤 철거 → 재설치 = {(again2 != null ? "성공" : "실패")}");
             Assert.IsTrue(again2 != null, "불러온 뒤에는 같은 광맥에 다시 설치할 수 없다");
+        }
+
+        [UnityTest]
+        public IEnumerator 원점_표가_재질과_안_맞는_세이브는_그_항목만_건너뛰고_나머지는_복원한다()
+        {
+            // 표(veinOverrides)가 추출기 설치를 승인하는 유일한 근거라, 복원된 재질과 안 맞는 항목은 받지 않는다.
+            bootstrap.Cheats.HandleKey(Key.F9);
+            yield return null;
+            var placed = CollectPlaced();
+            Assert.AreEqual(6, placed.Count);
+
+            Assert.IsTrue(SaveSystem.Save(bootstrap.World, bootstrap.PlayerController.transform, bootstrap.PlayerController, bootstrap.Inventory,
+                                          bootstrap.Finances, bootstrap.Pickaxes, bootstrap.Clock, savePath, bootstrap.Cart, bootstrap.Yard).Ok);
+            Assert.IsTrue(SaveSystem.Read(out var file, savePath).Ok);
+            Assert.AreEqual(6, file.veinOverrides.Length);
+
+            // 한 항목은 광맥이 없는 곳(자연 광맥 아닌 평범한 지층)을, 한 항목은 광맥이 아닌 종류를 가리키게 고친다.
+            file.veinOverrides[0].x = 5; file.veinOverrides[0].z = 5;    // 재질이 광맥이 아닌 자리
+            file.veinOverrides[1].type = (int)BlockType.Dirt;           // 광맥 종류가 아니다
+            File.WriteAllText(savePath, JsonUtility.ToJson(file, prettyPrint: true));
+
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("치트 광맥 원점"));
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("치트 광맥 원점"));
+            var load = SaveSystem.Load(bootstrap.World, bootstrap.PlayerController.transform, bootstrap.PlayerController, bootstrap.Inventory,
+                                       bootstrap.Finances, bootstrap.Pickaxes, bootstrap.Clock, savePath, bootstrap.Cart, bootstrap.Yard);
+            yield return null;
+
+            Debug.Log($"[검증] 원점 표 항목 2개를 어긋나게 고친 파일 불러오기 → 복원 {load.RestoredVeinOverrides}개 / 표 {bootstrap.World.VeinOverrideCount}개");
+            Assert.IsTrue(load.Ok, load.Message);
+            Assert.AreEqual(4, load.RestoredVeinOverrides);
+            Assert.AreEqual(4, bootstrap.World.VeinOverrideCount);
         }
     }
 }

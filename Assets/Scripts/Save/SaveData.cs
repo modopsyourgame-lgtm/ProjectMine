@@ -46,6 +46,20 @@ namespace ProjectMine.Save
         public string terrainDelta = "";
 
         /// <summary>
+        /// 처음 상태와 다른 **재질** 표본(절대값)을 GZip + base64 로 담는다 (v15). 밀도 델타와 독립된 별도 구간이다 —
+        /// 평탄화가 채운 바닥 재질, 치트 광맥(F9) 재질처럼 지형 생성 규칙 밖에서 바뀐 재질이 실린다. 바뀐 재질이 없으면 빈 문자열.
+        /// 자세한 배치는 VoxelDelta 참고.
+        /// </summary>
+        public string materialDelta = "";
+
+        /// <summary>
+        /// 치트 광맥(F9)의 원점 표 (v15). 광맥 재질 자체는 위 materialDelta 가 복원하지만, 어느 3x3x3 이 한 덩어리인지(원점)는
+        /// 재질만으로 못 정한다 — 맞닿은 광맥이 있다. 그래서 표를 명시적으로 저장한다. 불러오기는 지형을 복원한 뒤 이 표를 재질과 대조해 되살린다.
+        /// (원점 y, z, x 순으로 정렬해 쓴다 — 같은 상태는 같은 파일.)
+        /// </summary>
+        public VeinOverrideSave[] veinOverrides = Array.Empty<VeinOverrideSave>();
+
+        /// <summary>
         /// 이 파일을 저장할 때의 "처음 상태 지형" 지문 (16진수 문자열, TerrainGenerator.Fingerprint).
         /// 델타는 그 지형 위의 변화분이라 생성 규칙(광석 덩어리 분포·밀도 규약 등)이 바뀌면 다른 지형 위에 얹힌다 —
         /// 손맛을 조절하느라 규칙을 바꾼 뒤 옛 v14 파일이 조용히 엉뚱한 지형을 만들지 않게 불러올 때 대조한다.
@@ -56,7 +70,17 @@ namespace ProjectMine.Save
         //     불러오기는 이 값들을 쓰지 않는다.
         public int statChangedSamples;
         public int statChangedChunks;
+        public int statChangedMaterialSamples;
+        public int statChangedMaterialChunks;
         public string statSavedAt = "";
+    }
+
+    /// <summary>치트 광맥 하나 — 원점(3x3x3 의 최소 모서리 칸)과 광맥 종류(BlockType). JsonUtility 가 Vector3Int·튜플을 못 다뤄 풀어 쓴다.</summary>
+    [Serializable]
+    public class VeinOverrideSave
+    {
+        public int x, y, z;
+        public int type;
     }
 
     [Serializable]
@@ -321,6 +345,9 @@ namespace ProjectMine.Save
         /// 지형 **생성 규칙**(지층·광석 덩어리 분포·밀도 규약)이 바뀌어도 올린다 — 델타는 그 규칙으로 만든 처음 상태와의 차이라서다.
         /// (손맛 조절로 값을 바꾸는 동안에는 올리지 않아도 terrainFingerprint 가 어긋남을 잡는다.)
         ///
+        /// 15 — B-2. **재질 변화분**이 세이브에 실린다 — SaveFile.materialDelta(처음 상태 재질과 다른 표본, 밀도 델타와 독립된 별도 구간)와
+        ///     SaveFile.veinOverrides(치트 광맥 원점 표). 평탄화가 채운 바닥 재질과 F9 치트 광맥이 불러온 뒤에도 남는다. 밀도 델타 형식은 14 와 같다.
+        ///     14 이하 파일은 읽지 않는다(파일 이름 save01-density.json 은 그대로라 B-1 의 v14 저장본은 거부되고 다음 저장이 덮어쓴다).
         /// 14 — B-1 밀도 지형(terrain-density). 지형 델타가 블록 종류(칸당 3바이트)에서 **밀도 표본 절대값**(표본당 4바이트)으로 바뀌었다 —
         ///     voxelDelta → terrainDelta, statChangedBlocks → statChangedSamples, terrainFingerprint 추가. 지형 생성이 1m 블록 해시에서
         ///     0.5m 밀도 표본 + 광석 덩어리로 바뀌었고 입구 트렌치가 생성의 일부(델타 밖)가 됐다. 13 이하 파일은 읽지 않는다.
@@ -354,7 +381,7 @@ namespace ProjectMine.Save
         /// 2 — 광산수레(위치 + 인벤 20칸 + 보유 여부) 추가.
         /// 1 — 첫 형식. 플레이어 / 경제 / 인벤 / 곡괭이 / 복셀 델타.
         /// </summary>
-        public const int CurrentVersion = 14;
+        public const int CurrentVersion = 15;
 
         /// <summary>
         /// 슬롯은 하나면 충분하다 (SPEC 10장).

@@ -1,5 +1,6 @@
 using System.Collections;
 using System.IO;
+using System.Linq;
 using NUnit.Framework;
 using ProjectMine.Economy;
 using ProjectMine.Game;
@@ -118,6 +119,191 @@ namespace ProjectMine.Tests
         static float TerrainSurface(VoxelWorld world, float x, float z) =>
             VoxelRaycast.Raycast(world, new Vector3(x, 5f, z), Vector3.down, 80f, out var hit) ? hit.Point.y : float.NaN;
 
+        SaveReport SaveNow() =>
+            SaveSystem.Save(bootstrap.World, bootstrap.PlayerController.transform, bootstrap.PlayerController, bootstrap.Inventory,
+                            bootstrap.Finances, bootstrap.Pickaxes, bootstrap.Clock, savePath, bootstrap.Cart, bootstrap.Yard, bootstrap.Hotbar);
+
+        LoadReport LoadNow() =>
+            SaveSystem.Load(bootstrap.World, bootstrap.PlayerController.transform, bootstrap.PlayerController, bootstrap.Inventory,
+                            bootstrap.Finances, bootstrap.Pickaxes, bootstrap.Clock, savePath, bootstrap.Cart, bootstrap.Yard, bootstrap.Hotbar);
+
+        // ── B-2 v15: 재질 변화분 ─────────────────────────────────────────
+
+        [UnityTest]
+        public IEnumerator 평탄화한_바닥과_바뀐_재질이_저장하고_불러오면_밀도와_재질이_전수_그대로_돌아온다()
+        {
+            var world = bootstrap.World;
+
+            // 처음 상태와 다른 재질(규암)로 채운 평탄화 바닥 + 굴착 + 재질만 바꾼 상자.
+            SaveStage.Room(world, 30, 30, 4, 4, -8, BlockType.Quartzite);
+            SaveStage.FillMaterial(world, new Vector3(10.2f, -14.7f, 10.2f), new Vector3(13.7f, -12.2f, 13.7f), BlockType.Quartzite);
+            SaveStage.Dig(world, new Vector3(20.3f, -6.5f, 20.3f));
+            world.FlushDirtyChunks();
+
+            var density = (ushort[])world.Field.Density.Clone();
+            var material = (byte[])world.Field.Material.Clone();
+            var encodedBefore = VoxelDelta.Encode(world);
+            Assert.Greater(encodedBefore.ChangedSamples, 0, "무대가 밀도를 안 바꿨다");
+            Assert.Greater(encodedBefore.ChangedMaterialSamples, 0, "무대가 재질을 안 바꿨다 — 이 테스트가 재질 채널을 못 시험한다");
+
+            var save = SaveNow();
+            Assert.IsTrue(save.Ok, save.Message);
+            Assert.AreEqual(encodedBefore.ChangedMaterialSamples, save.ChangedMaterialSamples);
+            yield return null;
+
+            // 망친다: 평탄화 바닥을 되파고(밀도), 재질을 전부 다른 값으로 덮는다.
+            SaveStage.Dig(world, new Vector3(31.5f, -8.3f, 31.5f), 1.4f);
+            SaveStage.FillMaterial(world, new Vector3(30.2f, -9.7f, 30.2f), new Vector3(33.7f, -8.3f, 33.7f), BlockType.Dirt);
+            SaveStage.FillMaterial(world, new Vector3(10.2f, -14.7f, 10.2f), new Vector3(13.7f, -12.2f, 13.7f), BlockType.Dirt);
+            world.FlushDirtyChunks();
+            Assert.IsFalse(density.SequenceEqual(world.Field.Density), "망치기가 밀도를 안 바꿨다");
+            Assert.IsFalse(material.SequenceEqual(world.Field.Material), "망치기가 재질을 안 바꿨다");
+
+            var load = LoadNow();
+            yield return null;
+
+            Debug.Log($"[검증] 평탄화 바닥 + 재질 왕복 (v{SaveFormat.CurrentVersion})\n" +
+                      $"        저장 시점 밀도 델타 {encodedBefore.ChangedSamples:N0}표본, 재질 델타 {encodedBefore.ChangedMaterialSamples:N0}표본 → " +
+                      $"불러오기 되돌린 밀도 {load.RestoredSamples:N0} / 재질 {load.RestoredMaterialSamples:N0}표본, 저장 {save.Bytes:N0}B");
+            Assert.IsTrue(load.Ok, load.Message);
+            Assert.IsTrue(density.SequenceEqual(world.Field.Density), "불러온 뒤 밀도가 저장 시점과 다르다");
+            Assert.IsTrue(material.SequenceEqual(world.Field.Material), "불러온 뒤 재질이 저장 시점과 다르다");
+
+            // 불러온 월드를 다시 인코딩해도 같은 바이트 — 처음 상태 스냅샷이 델타를 얹기 전에 찍힌다.
+            var encodedAfter = VoxelDelta.Encode(world);
+            CollectionAssert.AreEqual(encodedBefore.Bytes, encodedAfter.Bytes, "다시 인코딩한 밀도 구간이 다르다");
+            CollectionAssert.AreEqual(encodedBefore.MaterialBytes, encodedAfter.MaterialBytes, "다시 인코딩한 재질 구간이 다르다");
+
+            // 복원된 바닥이 설치 판정(평평·단단·비어 있음)을 넘고 지지 칸 재질이 복원됐다.
+            for (int z = 30; z < 34; z++)
+            for (int x = 30; x < 34; x++)
+            {
+                var cell = new Vector3Int(x, -8, z);
+                Assert.AreEqual(PlacementGround.Verdict.Ok, PlacementGround.Evaluate(world.Field, cell, out float dev), $"{cell} 복원된 바닥 (어긋남 {dev:0.0000}m)");
+                Assert.AreEqual(4, PlacementGround.CountSupportMaterial(world.Field, cell, BlockType.Quartzite), $"{cell} 지지 칸 재질이 복원되지 않았다");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator 재질만_바뀐_월드는_밀도_델타_없이_재질만_저장하고_불러오면_돌아온다()
+        {
+            var world = bootstrap.World;
+            SaveStage.FillMaterial(world, new Vector3(40.2f, -9.7f, 40.2f), new Vector3(46.7f, -5.2f, 46.7f), BlockType.Quartzite);
+            world.FlushDirtyChunks();
+
+            var delta = VoxelDelta.Encode(world);
+            Assert.AreEqual(0, delta.ChangedSamples, "재질만 바꿨는데 밀도 델타가 생겼다");
+            Assert.Greater(delta.ChangedMaterialSamples, 0);
+            var density = (ushort[])world.Field.Density.Clone();
+            var material = (byte[])world.Field.Material.Clone();
+
+            var save = SaveNow();
+            Assert.IsTrue(save.Ok, save.Message);
+            yield return null;
+
+            SaveStage.FillMaterial(world, new Vector3(40.2f, -9.7f, 40.2f), new Vector3(46.7f, -5.2f, 46.7f), BlockType.Dirt);
+            Assert.IsFalse(material.SequenceEqual(world.Field.Material));
+
+            var load = LoadNow();
+            yield return null;
+
+            Debug.Log($"[검증] 재질만 바뀐 월드 왕복 — 재질 {delta.ChangedMaterialSamples}표본, 밀도 델타 0, 되돌린 재질 {load.RestoredMaterialSamples}표본");
+            Assert.IsTrue(load.Ok, load.Message);
+            Assert.AreEqual(delta.ChangedMaterialSamples, load.RestoredMaterialSamples);
+            Assert.AreEqual(0, load.RestoredSamples, "재질만 바뀐 파일이 밀도 표본을 되돌렸다");
+            Assert.IsTrue(density.SequenceEqual(world.Field.Density));
+            Assert.IsTrue(material.SequenceEqual(world.Field.Material), "불러온 뒤 재질이 저장 시점과 다르다");
+        }
+
+        [UnityTest]
+        public IEnumerator 재질_구간이_손상된_파일은_불러오기를_거부하고_월드와_상태를_건드리지_않는다()
+        {
+            var world = bootstrap.World;
+            SaveStage.Room(world, 30, 30, 2, 2, -8, BlockType.Quartzite);
+            world.FlushDirtyChunks();
+            bootstrap.Finances.Earn(321);
+            bootstrap.Inventory.Add(ItemType.IronOre, 17);
+
+            Assert.IsTrue(SaveNow().Ok);
+            Assert.IsTrue(SaveSystem.Read(out var file, savePath).Ok);
+            Assert.IsNotEmpty(file.materialDelta, "무대가 재질 델타를 안 만들었다");
+            file.materialDelta = System.Convert.ToBase64String(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 });   // GZip 이 아니다
+            File.WriteAllText(savePath, JsonUtility.ToJson(file, prettyPrint: true));
+
+            // 저장 뒤에 상태를 바꿔 둔다 — 거부되면 이 상태가 그대로여야 한다.
+            bootstrap.Finances.Earn(1000);
+            bootstrap.Inventory.Add(ItemType.GoldOre, 5);
+            SaveStage.Dig(world, new Vector3(50.5f, -8.5f, 50.5f));
+            world.FlushDirtyChunks();
+            int money = bootstrap.Finances.Money;
+            string inventory = bootstrap.Inventory.ToString();
+            int revision = world.Revision;
+            var density = (ushort[])world.Field.Density.Clone();
+            var material = (byte[])world.Field.Material.Clone();
+
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("지형 델타가 손상됐다"));
+            var load = LoadNow();
+            yield return null;
+
+            Debug.Log($"[검증] 손상된 재질 구간 불러오기 → {load.Status}: \"{load.Message}\"");
+            Assert.AreEqual(LoadStatus.Corrupt, load.Status);
+            Assert.AreEqual(money, bootstrap.Finances.Money, "거부했는데 소지금이 바뀌었다");
+            Assert.AreEqual(inventory, bootstrap.Inventory.ToString(), "거부했는데 인벤이 바뀌었다");
+            Assert.AreEqual(revision, world.Revision, "거부했는데 월드가 다시 생성됐다");
+            Assert.IsTrue(density.SequenceEqual(world.Field.Density), "거부했는데 밀도가 바뀌었다");
+            Assert.IsTrue(material.SequenceEqual(world.Field.Material), "거부했는데 재질이 바뀌었다");
+        }
+
+        [UnityTest]
+        public IEnumerator 불러온_직후_스윕이_평탄화한_바닥_위_컨베이어와_레일을_걷어내지_않는다()
+        {
+            // 복원 순서(지형 밀도+재질 → 광맥 표 → 인벤 → 설치물)와 "복원은 판정을 안 하고 스윕이 유일한 판정" 의 안전을 본다.
+            // Yard 가 켜져 있어 프레임을 넘기면 0.25초 스윕이 돈다 — 지형을 망친 뒤 Load 까지 yield 없이 간다.
+            var world = bootstrap.World;
+            var yard = bootstrap.Yard;
+
+            SaveStage.Room(world, 28, 28, 6, 4, -8, BlockType.Quartzite);
+            world.FlushDirtyChunks();
+
+            var belts = new[] { new Vector3Int(28, -8, 29), new Vector3Int(29, -8, 29), new Vector3Int(30, -8, 29), new Vector3Int(31, -8, 29) };
+            var rails = new[] { new Vector3Int(28, -8, 31), new Vector3Int(29, -8, 31) };
+            foreach (var c in belts)
+            {
+                Assert.AreEqual(PlacementGround.Verdict.Ok, PlacementGround.Evaluate(world.Field, c), $"{c} 무대 바닥이 설치 판정을 못 넘는다");
+                Assert.GreaterOrEqual(yard.Conveyors.Place(c, ConveyorKind.Straight, Facing.East, true), 0, $"무대: {c} 컨베이어");
+            }
+            foreach (var c in rails)
+                Assert.IsTrue(yard.Rails.Place(c, RailKind.Flat, Facing.East), $"무대: {c} 레일");
+
+            string inventoryBefore = bootstrap.Inventory.ToString();
+            Assert.IsTrue(SaveNow().Ok);
+
+            // 망친다: 설치물 아래 바닥(지지 칸)을 걷어낸다. 이대로 한 프레임이 지나면 스윕이 벨트·레일을 회수한다.
+            foreach (var c in belts.Concat(rails)) SaveStage.ClearSupport(world, c);
+            foreach (var c in belts.Concat(rails)) Assert.IsFalse(PlacementGround.SweepOk(world.Field, c), $"{c} 바닥이 안 걷혔다 — 무대가 아무것도 시험하지 못한다");
+
+            var load = LoadNow();
+            Assert.IsTrue(load.Ok, load.Message);
+
+            // 복원 직후: 바닥이 돌아왔고(필드만 읽는 판정), 스윕을 두 번 명시적으로 굴려도 그대로다.
+            foreach (var c in belts.Concat(rails)) Assert.IsTrue(PlacementGround.SweepOk(world.Field, c), $"{c} 복원된 바닥이 지지 판정을 못 넘는다");
+            yard.Step(0.3f);
+            yard.Step(0.3f);
+            Assert.AreEqual(0, yard.SweepConveyorSupports(), "복원 직후 스윕이 컨베이어를 걷어냈다");
+            Assert.AreEqual(0, yard.SweepRailSupports(), "복원 직후 스윕이 레일을 걷어냈다");
+            yield return null;
+            yield return null;   // 자연 프레임 스윕도
+
+            Debug.Log($"[검증] 불러온 직후 스윕 — 컨베이어 {yard.Conveyors.Count}/{belts.Length}, 레일 {yard.Rails.Count}/{rails.Length}, 보류 {yard.DeferredConveyors}, " +
+                      $"인벤 동일={inventoryBefore == bootstrap.Inventory.ToString()}");
+            Assert.AreEqual(belts.Length, yard.Conveyors.Count);
+            Assert.AreEqual(rails.Length, yard.Rails.Count);
+            foreach (var c in belts) Assert.IsTrue(yard.Conveyors.Has(c), $"{c} 컨베이어가 사라졌다");
+            foreach (var c in rails) Assert.IsTrue(yard.Rails.Has(c), $"{c} 레일이 사라졌다");
+            Assert.AreEqual(0, yard.DeferredConveyors);
+            Assert.AreEqual(inventoryBefore, bootstrap.Inventory.ToString(), "스윕이 설치물을 인벤으로 회수했다");
+        }
+
         [UnityTest]
         public IEnumerator 인벤_소지금_부채_날짜_곡괭이가_그대로_돌아온다()
         {
@@ -226,7 +412,7 @@ namespace ProjectMine.Tests
         {
             bootstrap.Finances.Earn(777);
             bootstrap.Inventory.Add(ItemType.CopperOre, 12);
-            bootstrap.World.SetBlock(10, -5, 10, BlockType.Air);
+            SaveStage.Dig(bootstrap.World, new Vector3(10.5f, -5.5f, 10.5f));
             bootstrap.World.FlushDirtyChunks();
 
             var save = SaveSystem.Save(bootstrap.World, bootstrap.PlayerController.transform,
@@ -240,7 +426,7 @@ namespace ProjectMine.Tests
             File.WriteAllText(savePath, json);
 
             int moneyBefore = bootstrap.Finances.Money;
-            int solidBefore = bootstrap.World.CountSolid();
+            int solidBefore = bootstrap.World.Field.CountSolid();
             string invBefore = bootstrap.Inventory.ToString();
 
             LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("불러오기 거부"));
@@ -252,11 +438,11 @@ namespace ProjectMine.Tests
             Debug.Log($"[검증] 버전 99 파일 거부\n" +
                       $"        결과 {load.Status}: \"{load.Message}\"\n" +
                       $"        거부 후 소지금 {bootstrap.Finances.Money:N0}(이전 {moneyBefore:N0}), " +
-                      $"고체 {bootstrap.World.CountSolid():N0}(이전 {solidBefore:N0}), 인벤 동일={invBefore == bootstrap.Inventory.ToString()}");
+                      $"고체 표본 {bootstrap.World.Field.CountSolid():N0}(이전 {solidBefore:N0}), 인벤 동일={invBefore == bootstrap.Inventory.ToString()}");
 
             Assert.AreEqual(LoadStatus.VersionMismatch, load.Status);
             Assert.AreEqual(moneyBefore, bootstrap.Finances.Money, "거부했는데 소지금이 바뀌었다");
-            Assert.AreEqual(solidBefore, bootstrap.World.CountSolid(), "거부했는데 월드가 바뀌었다");
+            Assert.AreEqual(solidBefore, bootstrap.World.Field.CountSolid(), "거부했는데 월드가 바뀌었다");
             Assert.AreEqual(invBefore, bootstrap.Inventory.ToString(), "거부했는데 인벤이 바뀌었다");
         }
 
@@ -372,7 +558,7 @@ namespace ProjectMine.Tests
             {
                 bootstrap.Finances.Earn(2500);
                 bootstrap.Inventory.Add(ItemType.IronOre, 31);
-                bootstrap.World.SetBlock(12, -7, 18, BlockType.Air);
+                SaveStage.Dig(bootstrap.World, new Vector3(12.5f, -7.5f, 18.5f));
                 bootstrap.World.FlushDirtyChunks();
 
                 bootstrap.Pause.Open();
@@ -472,6 +658,78 @@ namespace ProjectMine.Tests
             ExecuteEvents.Execute(button.gameObject,
                                   new PointerEventData(EventSystem.current),
                                   ExecuteEvents.pointerClickHandler);
+        }
+    }
+
+    /// <summary>
+    /// 세이브 테스트가 지형을 바꾸는 무대. 호환 층(SetBlock)을 쓰지 않고 깎기와 표본 직접 쓰기만 쓴다.
+    /// 평탄화 도구 본체는 다른 슬라이스의 일이라 "평탄화한 바닥" 은 같은 모양을 표본 쓰기로 흉내 낸다.
+    /// </summary>
+    static class SaveStage
+    {
+        /// <summary>곡괭이 구로 p 를 몇 틱 깎는다.</summary>
+        public static void Dig(VoxelWorld world, Vector3 p, float radius = 0.8f)
+        {
+            var carver = new TerrainCarver();
+            var result = new CarveResult();
+            for (int t = 0; t < 4; t++) carver.Carve(world, p, radius, 3f, PickaxeTier.Wood, null, null, result);
+        }
+
+        /// <summary>
+        /// 평탄화한 바닥을 흉내 낸다. 가로 w x 세로 d 칸(x0,z0 시작)에서 지지 칸(y-1)부터 칸 위 두 칸까지 비운 뒤 지지 칸을 채운다:
+        /// B1(지지 칸 아랫층) Full, B0(윗층) 0.75, 칸 아래층 L0 = Full - B0(0.25 — 등치면이 정확히 y), 그 위는 전부 0.
+        /// 채움 재질이 null 이면 그 표본 층 깊이의 모암(지층 재질) — 평탄화 도구의 규칙.
+        /// 이 모양은 옛 칸 호환 판정(GetBlock 다수결)과 새 지지 판정(PlacementGround)이 둘 다 "비었다 / 단단하다 / 평평하다" 로 읽는다.
+        /// </summary>
+        public static void Room(VoxelWorld world, int x0, int z0, int width, int depth, int y, BlockType? fill)
+        {
+            var f = world.Field;
+            int i0 = x0 * WorldSettings.SamplesPerMeter, i1 = (x0 + width) * WorldSettings.SamplesPerMeter - 1;
+            int k0 = z0 * WorldSettings.SamplesPerMeter, k1 = (z0 + depth) * WorldSettings.SamplesPerMeter - 1;
+            int jFloor = (y - WorldSettings.MinY) * WorldSettings.SamplesPerMeter;
+
+            for (int k = k0; k <= k1; k++)
+            for (int j = jFloor - 2; j <= jFloor + 3; j++)
+            for (int i = i0; i <= i1; i++)
+                f.Density[DensityField.Index(i, j, k)] = 0;
+
+            for (int k = k0; k <= k1; k++)
+            for (int i = i0; i <= i1; i++)
+            {
+                int b1 = DensityField.Index(i, jFloor - 2, k);
+                int b0 = DensityField.Index(i, jFloor - 1, k);
+                f.Density[b1] = DensityScale.Full;
+                f.Density[b0] = 24576;   // 0.75
+                f.Material[b1] = fill.HasValue ? (byte)fill.Value : (byte)WorldSettings.BlockAtDepth(TerrainGenerator.DepthOfLayer(jFloor - 2));
+                f.Material[b0] = fill.HasValue ? (byte)fill.Value : (byte)WorldSettings.BlockAtDepth(TerrainGenerator.DepthOfLayer(jFloor - 1));
+                f.Density[DensityField.Index(i, jFloor, k)] = (ushort)(DensityScale.Full - 24576);   // 0.25
+            }
+            world.MarkDirtyRange(i0, jFloor - 2, k0, i1, jFloor + 3, k1);
+        }
+
+        /// <summary>칸 cell 의 지지 칸(바로 아래 칸 표본 8개)을 비운다 — 바닥이 사라지는 직접 편집(보호를 우회하는 길).</summary>
+        public static void ClearSupport(VoxelWorld world, Vector3Int cell)
+        {
+            PlacementGround.Base(cell, out int i0, out int j0, out int k0);
+            int n = WorldSettings.SamplesPerMeter;
+            for (int dk = 0; dk < n; dk++)
+            for (int di = 0; di < n; di++)
+            for (int dj = 1; dj <= n; dj++)
+                world.Field.Density[DensityField.Index(i0 + di, j0 - dj, k0 + dk)] = 0;
+            world.MarkDirtyRange(i0, j0 - n, k0, i0 + n - 1, j0 - 1, k0 + n - 1);
+        }
+
+        /// <summary>표본 중심이 상자 안인 표본의 재질만 바꾼다 (밀도는 그대로).</summary>
+        public static void FillMaterial(VoxelWorld world, Vector3 min, Vector3 max, BlockType material)
+        {
+            int i0 = Mathf.Max(0, WorldSettings.SampleIndexOf(min.x)), i1 = Mathf.Min(DensityField.SX - 1, WorldSettings.SampleIndexOf(max.x));
+            int j0 = Mathf.Max(0, WorldSettings.SampleIndexOfY(min.y)), j1 = Mathf.Min(DensityField.SY - 1, WorldSettings.SampleIndexOfY(max.y));
+            int k0 = Mathf.Max(0, WorldSettings.SampleIndexOf(min.z)), k1 = Mathf.Min(DensityField.SZ - 1, WorldSettings.SampleIndexOf(max.z));
+            for (int j = j0; j <= j1; j++)
+            for (int k = k0; k <= k1; k++)
+            for (int i = i0; i <= i1; i++)
+                world.Field.Material[DensityField.Index(i, j, k)] = (byte)material;
+            world.MarkDirtyRange(i0, j0, k0, i1, j1, k1);
         }
     }
 }

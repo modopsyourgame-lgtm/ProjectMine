@@ -33,6 +33,14 @@ namespace ProjectMine.Voxel
         /// <summary>생성 직후의 밀도 스냅샷. 세이브가 "처음과 다른 표본" 만 저장하는 기준이다.</summary>
         public ushort[] PristineDensity { get; private set; }
 
+        /// <summary>
+        /// 생성 직후의 재질 스냅샷 (세이브 v15). 밀도와 같은 이유로 — 세이브가 "처음과 다른 재질" 만 재질 델타로 저장하는 기준이다.
+        /// 평탄화(채운 바닥 재질)·치트 광맥(F9)처럼 지형 생성 규칙 밖에서 바뀐 재질이 여기와 달라진 표본으로 잡힌다.
+        /// **<see cref="PristineDensity"/> 와 같은 자리에서 찍는다 — 세이브 델타를 얹는 콜백보다 앞이다.** 콜백 뒤에 찍으면 불러온 뒤 다시 저장할 때
+        /// 스냅샷이 이미 델타를 품고 있어 재질 변화를 전부 잃는다.
+        /// </summary>
+        public byte[] PristineMaterial { get; private set; }
+
         /// <summary>생성 직후의 지형 지문(밀도+재질 해시). 세이브에 넣어 두고 불러올 때 같은 규칙으로 만든 지형인지 대조한다.</summary>
         public uint PristineFingerprint { get; private set; }
 
@@ -65,11 +73,34 @@ namespace ProjectMine.Voxel
 
         /// <summary>
         /// 손으로 놓은 광맥의 원점 → 종류 (치트 F9 용). 자연 생성 광맥은 좌표 해시가 답을 주지만 치트로 놓은 것은 해시가 모른다.
-        /// 조회를 여기로 모아 "해시가 모르면 이 표를 본다" 로 만든다. (B-2 대상: 광맥·추출기)
+        /// 조회를 여기로 모아 "해시가 모르면 이 표를 본다" 로 만든다.
+        /// 표는 지형 재질과 별개의 런타임 상태라 **세이브가 명시적으로 저장한다** (<see cref="VeinOverrides"/> → SaveFile.veinOverrides →
+        /// <see cref="RebuildVeinOverrides"/>) — 맞닿은 광맥이 있어 재질만으로는 원점을 되짚을 수 없다. <see cref="Generate"/> 가 비운다.
         /// </summary>
         readonly Dictionary<Vector3Int, BlockType> veinOverrides = new Dictionary<Vector3Int, BlockType>();
 
         public int VeinOverrideCount => veinOverrides.Count;
+
+        /// <summary>
+        /// 치트 광맥 원점 표의 복사본 — (y, z, x) 순으로 정렬해 돌려준다. 사전 열거 순서에 기대지 않으므로 같은 상태는 항상 같은 순서(같은 세이브 바이트)다.
+        /// 세이브가 저장할 때 쓴다.
+        /// </summary>
+        public List<(Vector3Int origin, BlockType type)> VeinOverrides
+        {
+            get
+            {
+                var list = new List<(Vector3Int origin, BlockType type)>(veinOverrides.Count);
+                foreach (var kv in veinOverrides) list.Add((kv.Key, kv.Value));
+                list.Sort((a, b) =>
+                {
+                    int c = a.origin.y.CompareTo(b.origin.y);
+                    if (c == 0) c = a.origin.z.CompareTo(b.origin.z);
+                    if (c == 0) c = a.origin.x.CompareTo(b.origin.x);
+                    return c;
+                });
+                return list;
+            }
+        }
 
         /// <summary>직전 FlushDirtyChunks 에서 실제로 다시 만든 청크 수. 성능 로그용.</summary>
         public int LastRebuiltChunkCount { get; private set; }
@@ -99,10 +130,16 @@ namespace ProjectMine.Voxel
         {
             Clear();
 
+            // 새로 만든 처음 상태에는 치트 광맥이 없다. 안 지우면 두 번째 Generate 뒤에 옛 원점이 표에 남아
+            // "광맥은 없는데 추출기를 얹을 수 있는" 거짓 조회가 된다 (표를 되살리는 건 세이브 불러오기 — RebuildVeinOverrides).
+            veinOverrides.Clear();
+
             var sw = Stopwatch.StartNew();
             TerrainGenerator.Generate(Field, seed);
             PristineDensity ??= new ushort[Field.Density.Length];
             System.Array.Copy(Field.Density, PristineDensity, Field.Density.Length);
+            PristineMaterial ??= new byte[Field.Material.Length];
+            System.Array.Copy(Field.Material, PristineMaterial, Field.Material.Length);
             PristineFingerprint = TerrainGenerator.Fingerprint(Field);
             LastGenerateDataMs = (float)sw.Elapsed.TotalMilliseconds;
 
@@ -372,7 +409,7 @@ namespace ProjectMine.Voxel
             return n;
         }
 
-        // ── 광맥 조회 (B-2 대상 — B-1 은 광맥 재질 영역만 남기고 추출기 연결은 하지 않는다) ──
+        // ── 광맥 조회 · 치트 광맥 (호환 층이 아니다 — 필드와 해시·원점 표만 읽는다) ──
 
         /// <summary>
         /// 이 좌표를 품은 광맥의 원점. 자연 생성이든 손으로 놓은 것이든 여기로 물어본다.
@@ -400,37 +437,118 @@ namespace ProjectMine.Voxel
             return false;
         }
 
-        /// <summary>3x3x3 광맥을 손으로 놓는다 (치트). 이미 광맥이 있거나 범위를 벗어나면 false.</summary>
+        /// <summary>
+        /// 3x3x3 광맥을 손으로 놓는다 (치트). 이미 광맥이 있거나 범위를 벗어나면 false.
+        ///
+        /// **재질 전용이다.** 자연 광맥과 같은 규칙(<see cref="TerrainGenerator.StampVein"/>)으로 6x6x6 = 216 표본에 광맥 재질을 칠하되,
+        /// 밀도는 지형이 이미 고체인 표본은 그대로 두고 비어 있던(Iso 미만) 표본만 **지층 규약값**(<see cref="DensityScale.FromSignedDistance"/>(표본 y):
+        /// 맨 윗층 0.75, 그 아래 1.0)으로 올린다. Full 로 덮으면 안 된다 — 지표 바로 아래 층(0.75)이 1.0 이 되어 등치면이 y=+0.083m 로
+        /// 솟고(위 맵 밖 층 0.25 와의 보간), 지표 칸 위에 서는 추출기 자리가 "바닥이 평평하지 않다" 로 걸린다. 옛 구현(칸 단위 SetBlock = Full 쓰기)의 결함이었다.
+        /// 그래서 처음 상태 지표에 놓은 광맥은 밀도 델타가 0 이고 세이브에는 재질 변화분 216 표본만 실린다.
+        /// 원점 표(<see cref="veinOverrides"/>)에 등록한다 — 세이브가 이 표를 따로 저장한다.
+        /// </summary>
         public bool PlaceVein(Vector3Int origin, BlockType veinType)
         {
             if (!VeinDistribution.IsVein(veinType)) return false;
+            if (!VeinCellsInBounds(origin)) return false;
 
-            for (int dy = 0; dy < VeinDistribution.VeinSize; dy++)
-            for (int dz = 0; dz < VeinDistribution.VeinSize; dz++)
-            for (int dx = 0; dx < VeinDistribution.VeinSize; dx++)
+            VeinSampleBox(origin, out int i0, out int j0, out int k0, out int i1, out int j1, out int k1);
+
+            // 겹침: 광맥 재질 표본이 하나라도 있으면 거부 (자연 광맥 포함). 밀도는 안 본다 — 광맥은 깎이지 않아 재질이 남는다.
+            for (int k = k0; k <= k1; k++)
+            for (int j = j0; j <= j1; j++)
+            for (int i = i0; i <= i1; i++)
+                if (VeinDistribution.IsVein((BlockType)Field.Material[DensityField.Index(i, j, k)])) return false;
+
+            TerrainGenerator.StampVein(Field, origin, veinType);
+
+            // 방금 광맥 재질이 된 표본(= 겹침 검사로 옛 광맥 재질이 없었음이 확인된 상자 안 표본) 중 비어 있던 것만 지층 규약값으로 올린다.
+            for (int k = k0; k <= k1; k++)
+            for (int j = j0; j <= j1; j++)
+            for (int i = i0; i <= i1; i++)
             {
-                int wx = origin.x + dx, wy = origin.y + dy, wz = origin.z + dz;
-                if (!WorldSettings.InBounds(wx, wy, wz)) return false;
-                if (VeinDistribution.IsVein(GetBlock(wx, wy, wz))) return false;
+                int n = DensityField.Index(i, j, k);
+                if ((BlockType)Field.Material[n] != veinType) continue;
+                if (Field.Density[n] >= DensityScale.Iso) continue;
+                Field.Density[n] = DensityScale.FromSignedDistance(WorldSettings.SampleCenterY(j));
             }
 
-            for (int dy = 0; dy < VeinDistribution.VeinSize; dy++)
-            for (int dz = 0; dz < VeinDistribution.VeinSize; dz++)
-            for (int dx = 0; dx < VeinDistribution.VeinSize; dx++)
-                SetBlock(origin.x + dx, origin.y + dy, origin.z + dz, veinType);
-
+            MarkDirtyRange(i0, j0, k0, i1, j1, k1);   // 재질만 바뀌어도 정점 색이 구워져 있어 다시 만들어야 한다
             veinOverrides[origin] = veinType;
             return true;
         }
 
         /// <summary>
-        /// 치트 광맥의 원점 표를 지운다. B-1 의 세이브는 밀도만 저장하고 재질을 저장하지 않으므로(재질 편집은 B-2)
-        /// 치트로 놓은 광맥은 불러오면 사라진다 — 되짚을 것이 없다. 자연 광맥은 해시가 알려 준다.
+        /// 치트 광맥 원점 표를 세이브가 저장한 목록으로 다시 세운다 (불러오기 — 지형(밀도+재질)을 복원한 **뒤**, 설치물을 복원하기 **전**에 부른다).
+        /// 표를 먼저 비운다. 항목은 복원된 지형 재질과 맞는 것만 받는다 — 표가 추출기 설치를 승인하는 유일한 근거라 근거 없는 항목을 두면 안 된다.
+        /// 안 맞는 항목(광맥 종류가 아니다 / 범위 밖 / 상자 안 재질이 그 광맥이 아니다 / 자연 광맥·다른 항목과 겹친다)은 경고 후 **건너뛴다**
+        /// (월드를 건드린 뒤라 거부로 되돌릴 수 없다 — 저장고 티어 범위 밖과 같은 방식이다). 복원한 개수를 돌려준다.
         /// </summary>
-        public int RebuildVeinOverrides()
+        public int RebuildVeinOverrides(IEnumerable<(Vector3Int origin, BlockType type)> saved)
         {
             veinOverrides.Clear();
-            return 0;
+            if (saved == null) return 0;
+
+            int restored = 0;
+            foreach (var (origin, type) in saved)
+            {
+                string problem = VeinOverrideProblem(origin, type);
+                if (problem != null)
+                {
+                    Debug.LogWarning($"[VoxelWorld] 치트 광맥 원점 {origin} ({type}) 을 복원하지 않았다 — {problem}");
+                    continue;
+                }
+                veinOverrides[origin] = type;
+                restored++;
+            }
+            return restored;
+        }
+
+        /// <summary>복원하려는 치트 광맥 항목이 지형과 맞는가. 맞으면 null, 아니면 사유.</summary>
+        string VeinOverrideProblem(Vector3Int origin, BlockType type)
+        {
+            if (!VeinDistribution.IsVein(type)) return "광맥 종류가 아니다";
+            if (!VeinCellsInBounds(origin)) return "맵 범위를 벗어난다";
+
+            VeinSampleBox(origin, out int i0, out int j0, out int k0, out int i1, out int j1, out int k1);
+            for (int k = k0; k <= k1; k++)
+            for (int j = j0; j <= j1; j++)
+            for (int i = i0; i <= i1; i++)
+                if ((BlockType)Field.Material[DensityField.Index(i, j, k)] != type) return "복원된 지형의 재질이 이 광맥이 아니다";
+
+            for (int dy = 0; dy < VeinDistribution.VeinSize; dy++)
+            for (int dz = 0; dz < VeinDistribution.VeinSize; dz++)
+            for (int dx = 0; dx < VeinDistribution.VeinSize; dx++)
+                if (VeinDistribution.TryGetVeinOrigin(origin.x + dx, origin.y + dy, origin.z + dz, seed, out _, out _))
+                    return "자연 광맥과 겹친다";
+
+            foreach (var other in veinOverrides.Keys)
+                if (other == origin || (Mathf.Abs(other.x - origin.x) < VeinDistribution.VeinSize
+                                        && Mathf.Abs(other.y - origin.y) < VeinDistribution.VeinSize
+                                        && Mathf.Abs(other.z - origin.z) < VeinDistribution.VeinSize))
+                    return "이미 복원한 다른 치트 광맥과 겹친다";
+
+            return null;
+        }
+
+        /// <summary>광맥 3x3x3 의 칸 27개가 전부 맵 안인가.</summary>
+        static bool VeinCellsInBounds(Vector3Int origin)
+        {
+            int last = VeinDistribution.VeinSize - 1;
+            return WorldSettings.InBounds(origin.x, origin.y, origin.z)
+                   && WorldSettings.InBounds(origin.x + last, origin.y + last, origin.z + last);
+        }
+
+        /// <summary>광맥 3x3x3 이 차지하는 표본 상자(양 끝 포함) — 칸 하나가 표본 2 개씩이라 6x6x6 이다.</summary>
+        static void VeinSampleBox(Vector3Int origin, out int i0, out int j0, out int k0, out int i1, out int j1, out int k1)
+        {
+            int span = VeinDistribution.VeinSize * WorldSettings.SamplesPerMeter;
+            i0 = origin.x * WorldSettings.SamplesPerMeter;
+            j0 = (origin.y - WorldSettings.MinY) * WorldSettings.SamplesPerMeter;
+            k0 = origin.z * WorldSettings.SamplesPerMeter;
+            i1 = i0 + span - 1;
+            j1 = j0 + span - 1;
+            k1 = k0 + span - 1;
         }
 
         // ── 맵 경계 ──
