@@ -28,6 +28,8 @@ namespace ProjectMine.Save
         public int ChangedSamples;
         public int ChangedChunks;
         public int RawDeltaBytes;
+        public int ChangedMaterialSamples;   // v15 재질 구간 (밀도 수치와 따로 센다)
+        public int MaterialRawBytes;
         public double Milliseconds;
         public string Message;
     }
@@ -38,6 +40,8 @@ namespace ProjectMine.Save
         public string Path;
         public int Bytes;
         public int RestoredSamples;
+        public int RestoredMaterialSamples;   // v15 재질 구간
+        public int RestoredVeinOverrides;     // v15 치트 광맥 원점 표
         public int FileVersion;
         public double Milliseconds;
         public string Message;
@@ -48,10 +52,10 @@ namespace ProjectMine.Save
     /// <summary>
     /// SPEC 10장 세이브. 슬롯 1개, <see cref="Application.persistentDataPath"/> 아래에 둔다.
     ///
-    /// 형식은 **JSON 한 파일 + 지형 밀도 델타만 GZip base64** 다.
+    /// 형식은 **JSON 한 파일 + 지형 델타(밀도 구간·재질 구간)만 GZip base64** 다.
     /// 스칼라 상태(소지금·부채·날짜·위치·인벤)는 디버깅할 때 눈으로 봐야 하는 값이라 평문 JSON 으로 두고,
     /// 사람이 절대 읽지 않을 지형 델타만 압축한다. 델타를 JSON 객체 배열로 적으면 표본당 30바이트쯤
-    /// 되는데, 지금 방식은 압축 전 4바이트다.
+    /// 되는데, 지금 방식은 압축 전 밀도 4바이트·재질 3바이트다. 치트 광맥 원점 표(소수)는 평문 배열이다.
     ///
     /// 참조를 들고 있지 않고 필요한 것을 인자로 받는다. 테스트에서 씬 없이 부를 수 있어야 한다.
     /// </summary>
@@ -148,13 +152,29 @@ namespace ProjectMine.Save
 
             delta = world != null
                 ? VoxelDelta.Encode(world)
-                : new VoxelDelta.EncodeResult { Bytes = Array.Empty<byte>() };
+                : new VoxelDelta.EncodeResult { Bytes = Array.Empty<byte>(), MaterialBytes = Array.Empty<byte>() };
 
             file.terrainDelta = Convert.ToBase64String(delta.Bytes);
+            file.materialDelta = delta.MaterialBytes != null ? Convert.ToBase64String(delta.MaterialBytes) : "";   // 바뀐 재질이 없으면 ""
             file.terrainFingerprint = world != null ? world.PristineFingerprint.ToString("x8") : "";
             file.statChangedSamples = delta.ChangedSamples;
             file.statChangedChunks = delta.ChangedChunks;
+            file.statChangedMaterialSamples = delta.ChangedMaterialSamples;
+            file.statChangedMaterialChunks = delta.ChangedMaterialChunks;
             file.statSavedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+
+            // 치트 광맥 원점 표 — 정렬된 목록이라 같은 상태는 같은 파일이다.
+            if (world != null)
+            {
+                var veins = world.VeinOverrides;
+                file.veinOverrides = new VeinOverrideSave[veins.Count];
+                for (int i = 0; i < veins.Count; i++)
+                    file.veinOverrides[i] = new VeinOverrideSave
+                    {
+                        x = veins[i].origin.x, y = veins[i].origin.y, z = veins[i].origin.z,
+                        type = (int)veins[i].type,
+                    };
+            }
 
             return file;
         }
@@ -456,11 +476,14 @@ namespace ProjectMine.Save
                     ChangedSamples = delta.ChangedSamples,
                     ChangedChunks = delta.ChangedChunks,
                     RawDeltaBytes = delta.RawBytes,
+                    ChangedMaterialSamples = delta.ChangedMaterialSamples,
+                    MaterialRawBytes = delta.MaterialRawBytes,
                     Milliseconds = watch.Elapsed.TotalMilliseconds,
                     Message = "저장했다",
                 };
                 Debug.Log($"[세이브] 저장 완료 — {report.Bytes:N0} 바이트, " +
                           $"바뀐 표본 {report.ChangedSamples:N0}개 / 청크 {report.ChangedChunks}개, " +
+                          $"바뀐 재질 표본 {report.ChangedMaterialSamples:N0}개, " +
                           $"{report.Milliseconds:0.0} ms\n        {path}");
                 return report;
             }
@@ -528,6 +551,34 @@ namespace ProjectMine.Save
             }
         }
 
+        /// <summary>
+        /// 시드 <paramref name="seed"/> 로 만든 처음 상태 지형의 지문. 월드가 이미 그 시드로 만들어져 있으면 그 값을 쓰고, 아니면 임시 필드에
+        /// 한 번 만들어 잰다(월드를 건드리지 않는다).
+        /// </summary>
+        static string FingerprintForSeed(VoxelWorld world, int seed)
+        {
+            if (world.PristineDensity != null && world.seed == seed)
+                return world.PristineFingerprint.ToString("x8");
+
+            var scratch = new DensityField();
+            TerrainGenerator.Generate(scratch, seed);
+            return TerrainGenerator.Fingerprint(scratch).ToString("x8");
+        }
+
+        /// <summary>파일의 치트 광맥 표를 (원점, 종류) 목록으로. 종류 값이 BlockType 범위 밖이면 Air 로 읽어 복원 검증에서 걸러진다.</summary>
+        static List<(Vector3Int origin, BlockType type)> ReadVeinOverrides(SaveFile file)
+        {
+            var list = new List<(Vector3Int origin, BlockType type)>();
+            if (file.veinOverrides == null) return list;
+            foreach (var v in file.veinOverrides)
+            {
+                if (v == null) continue;
+                BlockType type = v.type >= 0 && v.type <= byte.MaxValue ? (BlockType)v.type : BlockType.Air;
+                list.Add((new Vector3Int(v.x, v.y, v.z), type));
+            }
+            return list;
+        }
+
         static LoadReport FingerprintMismatch(LoadReport report, SaveFile file)
         {
             string message = "지형 생성 규칙이 이 파일을 저장할 때와 달라서 읽을 수 없다 (지형 지문 불일치)";
@@ -564,10 +615,14 @@ namespace ProjectMine.Save
             {
                 try
                 {
+                    // 밀도 구간과 재질 구간(v15)을 같은 try 에서 전부 풀어 검증한다 — 둘 다 Generate 전에 거부해야 월드가 안 다친다.
                     byte[] blob = string.IsNullOrEmpty(file.terrainDelta)
                         ? Array.Empty<byte>()
                         : Convert.FromBase64String(file.terrainDelta);
-                    decoded = VoxelDelta.Decode(blob);
+                    byte[] materialBlob = string.IsNullOrEmpty(file.materialDelta)
+                        ? Array.Empty<byte>()
+                        : Convert.FromBase64String(file.materialDelta);
+                    decoded = VoxelDelta.Decode(blob, materialBlob);
                 }
                 catch (Exception e)
                 {
@@ -580,13 +635,19 @@ namespace ProjectMine.Save
                     };
                 }
 
-                // 같은 시드의 지형이 이미 만들어져 있으면 지문을 월드를 건드리기 전에 대조할 수 있다.
+                // 지문을 월드를 건드리기 전에 대조한다. 같은 시드의 지형이 이미 만들어져 있으면 그 지문을 쓰고,
+                // 시드가 다르면(= 현재 월드는 다른 시드라 지문이 없다) 임시 필드에 그 시드로 한 번 만들어 대조한다 — 0.2~0.3초지만
+                // 시드가 다른 파일일 때만 든다. 안 그러면 Generate 가 옛 월드를 부순 뒤에야 지문 불일치를 알게 되어
+                // 플레이어·설치물은 옛 게임인데 지형만 다른 시드의 처음 상태가 된다.
                 string expected = file.terrainFingerprint;
-                if (!string.IsNullOrEmpty(expected) && world.PristineDensity != null && world.seed == file.seed
-                    && expected != world.PristineFingerprint.ToString("x8"))
+                if (!string.IsNullOrEmpty(expected))
                 {
-                    watch.Stop();
-                    return FingerprintMismatch(report, file);
+                    string actual = FingerprintForSeed(world, file.seed);
+                    if (expected != actual)
+                    {
+                        watch.Stop();
+                        return FingerprintMismatch(report, file);
+                    }
                 }
             }
 
@@ -605,7 +666,8 @@ namespace ProjectMine.Save
                             mismatch = true;   // 시드가 달라 사전 대조를 못 한 경우 — 델타를 얹지 않고 처음 상태로 둔다
                             return;
                         }
-                        report.RestoredSamples = VoxelDelta.Apply(decoded, w);
+                        report.RestoredSamples = VoxelDelta.Apply(decoded, w);   // 밀도와 재질을 같은 콜백에서 얹는다
+                        report.RestoredMaterialSamples = decoded.TotalMaterialSamples;
                     });
 
                     if (mismatch)
@@ -614,8 +676,9 @@ namespace ProjectMine.Save
                         return FingerprintMismatch(report, file);
                     }
 
-                    // 치트로 놓은 광맥의 원점 표는 런타임 전용이라 B-1 에서는 되짚을 재질 델타가 없다 (VoxelWorld.RebuildVeinOverrides 참고).
-                    world.RebuildVeinOverrides();
+                    // 치트 광맥 원점 표: 지형(밀도+재질)이 다 복원된 **뒤**에, 인벤·설치물(추출기가 이 표로 광맥을 찾는다)보다 **앞**에서 되살린다.
+                    // Generate 가 표를 비웠으므로 저장된 목록으로 다시 세운다 — 재질과 안 맞는 항목은 경고하고 건너뛴다.
+                    report.RestoredVeinOverrides = world.RebuildVeinOverrides(ReadVeinOverrides(file));
                 }
 
                 if (player != null)
@@ -687,8 +750,8 @@ namespace ProjectMine.Save
                 watch.Stop();
                 report.Milliseconds = watch.Elapsed.TotalMilliseconds;
                 report.Message = "불러왔다";
-                Debug.Log($"[세이브] 불러오기 완료 — 되돌린 표본 {report.RestoredSamples:N0}개, " +
-                          $"{report.Milliseconds:0.0} ms\n        {report.Path}");
+                Debug.Log($"[세이브] 불러오기 완료 — 되돌린 표본 {report.RestoredSamples:N0}개, 재질 표본 {report.RestoredMaterialSamples:N0}개, " +
+                          $"치트 광맥 {report.RestoredVeinOverrides}개, {report.Milliseconds:0.0} ms\n        {report.Path}");
                 return report;
             }
             catch (Exception e)
