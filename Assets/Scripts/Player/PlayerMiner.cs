@@ -14,6 +14,7 @@ namespace ProjectMine.Player
         Unbreakable,     // 어떤 곡괭이로도(드릴 포함) 불가 — 맵 최하단 바닥 암반, 광맥
         InventoryFull,   // 광석 드랍을 받을 자리가 없음
         NoPickaxe,       // 곡괭이가 없다 (상점에서 사야 한다)
+        Protected,       // 조준점이 설치물이 선 칸이거나 그 바로 아래 지지 바닥이다 (B-2) — 철거 모드로 먼저 걷어야 한다
     }
 
     /// <summary>
@@ -24,6 +25,9 @@ namespace ProjectMine.Player
     /// </summary>
     public static class MiningBlockerText
     {
+        /// <summary>조준점이 설치물이 서 있는 칸 / 그 아래 지지 바닥일 때 (B-2 굴착 보호).</summary>
+        public const string ProtectedReason = "설치물이 있어 깎을 수 없다 — 철거 모드로 먼저 걷는다";
+
         /// <summary>사유가 없으면 빈 문자열.</summary>
         public static string Of(MiningBlocker blocker, BlockType target)
         {
@@ -44,6 +48,9 @@ namespace ProjectMine.Player
                     int required = BlockDatabase.RequiredTier(target);
                     return $"{PriceTable.DisplayName((PickaxeTier)required)} 필요";
 
+                case MiningBlocker.Protected:
+                    return ProtectedReason;
+
                 default:
                     return "";
             }
@@ -61,7 +68,11 @@ namespace ProjectMine.Player
     /// 깎을 수 없는 재질이 걸쳐 있어도 그것만 남기고 나머지를 깎는다 — 그래서 암반층은 평평한 벽으로 남는다.
     ///
     /// 광석은 깎아낸 광석 재질 부피를 종류별로 누적하다가 1m³ 가 될 때마다 아이템 1개로 인벤에 넣는다(캔 광석은 바닥에 안 떨어진다).
-    /// 인벤에 자리가 없는 광석 종류는 구 안에 있어도 깎지 않고, 돌은 계속 깎는다.
+    /// 인벤에 자리가 없는 광석 종류는 구 안에 있어도 깎지 않고, 돌은 계속 깎는다. 그 회계는 <see cref="OreCollector"/> 한 곳이다 — 평탄화가 같은 것을 쓴다.
+    ///
+    /// **굴착 보호 (B-2).** <see cref="Protection"/> 이 있으면 설치물이 선 칸과 그 바로 아래 지지 바닥은 깎이지 않는다.
+    /// 조준점의 표본(조준점 안쪽 가장 가까운 고체 표본)이 보호 칸이면 아무것도 안 깎고 <see cref="MiningBlocker.Protected"/> 를 띄운다 —
+    /// 조준점이 보호 밖이고 구만 보호 칸에 걸치면 보호 표본만 남기고 나머지를 깎는다 (<see cref="TerrainCarver"/>). 철거는 이 보호를 거치지 않는다.
     ///
     /// 조준(레이마칭)은 좌클릭 여부와 무관하게 매 프레임 돈다.
     /// </summary>
@@ -144,6 +155,18 @@ namespace ProjectMine.Player
         /// <summary>캔 광석이 들어갈 인벤토리. GameBootstrap 이 넣어준다. null 이면 자리 제한 없이 깎는다.</summary>
         public Inventory Inventory { get; set; }
 
+        /// <summary>
+        /// 굴착 보호 (B-2) — 설치물이 선 칸과 그 아래 지지 바닥을 알려 주는 쪽. null 이면 보호 없음(미너 단독 테스트 호환).
+        /// MachineYard 가 구현해 GameBootstrap.WireInteractions 가 넣는다 (Yard 는 BuildPlayer 보다 늦게 만들어진다).
+        /// </summary>
+        public IProtectionSource Protection { get; set; }
+
+        /// <summary>
+        /// 광석 회계 — 굴착과 평탄화가 이 인스턴스 하나를 같이 쓴다 (누적기가 둘이면 1m³ 에 못 미친 소수 몫이 쪼개져 사라진다).
+        /// 평탄화 컨텍스트(<see cref="FlattenContext.Ore"/>)에 이것을 넘겨라.
+        /// </summary>
+        public OreCollector Ore => oreCollector;
+
         // ── 조준 결과 ──
 
         public bool HasTarget { get; private set; }
@@ -170,6 +193,9 @@ namespace ProjectMine.Player
 
         /// <summary>조준점 안쪽 표본의 재질 — 깎을 수 있는지의 판정 기준이다.</summary>
         public BlockType TargetType { get; private set; }
+
+        /// <summary>조준점의 표본이 보호 칸(설치물이 선 칸 / 지지 바닥)인가. <see cref="Protection"/> 이 없으면 늘 false.</summary>
+        public bool TargetProtected { get; private set; }
 
         /// <summary>지금 조준점을 깎을 수 있는가.</summary>
         public bool TargetBreakable { get; private set; }
@@ -198,7 +224,7 @@ namespace ProjectMine.Player
         readonly TerrainCarver carver = new TerrainCarver();
         readonly bool[] blocked = new bool[256];
         readonly float[] volumeCap = new float[256];
-        readonly float[] oreAccum = new float[256];
+        readonly OreCollector oreCollector = new OreCollector();
 
         float carveClock;
         Vector3 sessionAnchor;
@@ -254,7 +280,7 @@ namespace ProjectMine.Player
             TargetNormal = hit.BlockNormal;
             TargetDistance = hit.Distance;
             TargetType = hit.Type;
-            EvaluateTarget(hit.Type);
+            EvaluateTarget(hit.Type, hit.Point, hit.Normal);
 
             if (!mineHeld || !TargetBreakable)
             {
@@ -313,10 +339,21 @@ namespace ProjectMine.Player
             return groundBlocker.Raycast(new Ray(origin, direction), out _, terrainDistance + 0.02f);
         }
 
-        /// <summary>조준점 재질로 깎을 수 있는지와 못 깎는 이유를 정한다.</summary>
-        void EvaluateTarget(BlockType type)
+        /// <summary>
+        /// 조준점 재질로 깎을 수 있는지와 못 깎는 이유를 정한다. 보호 칸이면 도구와 상관없이 못 깎으므로 **가장 먼저** 본다
+        /// (곡괭이를 사 와도 소용없는 자리인데 "곡괭이 필요" 를 띄우면 거짓 안내다).
+        /// </summary>
+        void EvaluateTarget(BlockType type, Vector3 point, Vector3 normal)
         {
             TargetDrop = ItemDatabase.DropOf(type);
+
+            TargetProtected = Protection != null && IsAimProtected(point, normal);
+            if (TargetProtected)
+            {
+                TargetBreakable = false;
+                Blocker = MiningBlocker.Protected;
+                return;
+            }
 
             if (!hasPickaxe)
             {
@@ -346,14 +383,25 @@ namespace ProjectMine.Player
             Blocker = MiningBlocker.None;
         }
 
+        /// <summary>
+        /// 조준점의 표본이 보호 칸인가. 조준점 재질을 정하는 것과 같은 표본(조준점에서 표면 안쪽으로 0.3 표본 간격 들어간 점 둘레 8개 중 가장 가까운
+        /// 고체, <see cref="DensityField.MaterialNear"/> 와 같은 선택)을 쓴다 — "재질 관문" 과 "보호 관문" 이 같은 표본을 보도록.
+        /// </summary>
+        bool IsAimProtected(Vector3 point, Vector3 normal)
+        {
+            Vector3 inside = point - normal * (WorldSettings.SampleSize * 0.3f);
+            if (!TerrainCarver.TryNearestSolidSample(world.Field, inside, out int i, out int j, out int k)) return false;
+            return Protection.IsCellProtected(TerrainCarver.CellOfSample(i, j, k));
+        }
+
         void CarveTick(Vector3 center, Vector3 normal, float dt)
         {
-            PrepareOreLimits();
+            oreCollector.PrepareLimits(Inventory, blocked, volumeCap);
 
             float baseWork = CarveSpeed * dt;
             float work = baseWork + carryWork;
             carryWork = 0f;
-            carver.Carve(world, center, CarveRadius, work, pickaxeTier, blocked, volumeCap, LastCarve);
+            carver.Carve(world, center, CarveRadius, work, pickaxeTier, blocked, volumeCap, LastCarve, Protection);
             CarveTickCount++;
             TotalCarvedVolume += LastCarve.RemovedVolume;
 
@@ -368,7 +416,7 @@ namespace ProjectMine.Player
 
             // 광석: 깎은 부피를 누적해 1m³ 마다 아이템 1개 (광석 1개 = 광석 재질 1m³, TerrainGenerator.OreVolumePerItem).
             if (LastCarve.RemovedVolume > 0f)
-                CollectOre();
+                oreCollector.Collect(Inventory, LastCarve.VolumeByMaterial);
 
             // 진행률: 이번 자리 파기를 시작할 때의 질량 대비 지금까지 줄어든 비율.
             if (!sessionActive)
@@ -381,53 +429,8 @@ namespace ProjectMine.Player
             Progress01 = Mathf.Clamp01(1f - LastCarve.MassAfter / sessionMass0);
         }
 
-        /// <summary>
-        /// 인벤에 자리가 없는 광석은 깎기에서 뺀다. 자리가 있는 광석도 이번 틱에 받을 수 있는 부피로 상한을 건다 —
-        /// 드릴이 흙을 파는 속도(틱당 1m³ 이상)에서는 한 틱에 아이템이 여러 개 나올 수 있어서, 자리가 하나 남았을 때 넘쳐 사라지는 일이 없게 한다.
-        /// </summary>
-        void PrepareOreLimits()
-        {
-            for (int m = 0; m < 256; m++) { blocked[m] = false; volumeCap[m] = float.PositiveInfinity; }
-            if (Inventory == null) return;
-
-            foreach (var band in OreDistribution.Bands)
-            {
-                ItemType item = ItemDatabase.DropOf(band.Ore);
-                int room = Inventory.RoomFor(item);
-                int mat = (int)band.Ore;
-                if (room <= 0)
-                {
-                    blocked[mat] = true;
-                    continue;
-                }
-
-                // 아이템 floor(누적 + 깎은 부피/단위) 개가 room 을 넘지 않을 최대 부피.
-                float cap = (room + 1f - oreAccum[mat]) * TerrainGenerator.OreVolumePerItem - 1e-4f;
-                volumeCap[mat] = Mathf.Max(0f, cap);
-            }
-        }
-
-        void CollectOre()
-        {
-            foreach (var band in OreDistribution.Bands)
-            {
-                int mat = (int)band.Ore;
-                float volume = LastCarve.VolumeByMaterial[mat];
-                if (volume <= 0f) continue;
-
-                oreAccum[mat] += volume / TerrainGenerator.OreVolumePerItem;
-                int whole = Mathf.FloorToInt(oreAccum[mat]);
-                if (whole <= 0) continue;
-
-                // Inventory 가 null 이면(미너 단독 테스트) 받아 줄 곳이 없으므로 누적만 한다.
-                if (Inventory == null) continue;
-                int added = Inventory.Add(ItemDatabase.DropOf(band.Ore), whole);
-                oreAccum[mat] -= added;   // 넘친 몫은 남겨 둔다 — 자리가 나면 이어서 받는다
-            }
-        }
-
-        /// <summary>이 광석 종류의 아이템이 되지 못한 부피 잔여 (0~1 아이템). 측정·테스트용.</summary>
-        public float OreRemainder(BlockType ore) => oreAccum[(int)ore];
+        /// <summary>이 광석 종류의 아이템이 되지 못한 부피 잔여 (0~1 아이템). 측정·테스트용. 회계는 <see cref="Ore"/> 가 든다.</summary>
+        public float OreRemainder(BlockType ore) => oreCollector.Remainder(ore);
 
         void EndSession()
         {
@@ -446,6 +449,7 @@ namespace ProjectMine.Player
             TargetBlock = default;
             TargetNormal = default;
             TargetType = BlockType.Air;
+            TargetProtected = false;
             TargetBreakable = false;
             Blocker = MiningBlocker.None;
             TargetDrop = ItemType.None;

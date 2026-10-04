@@ -396,5 +396,19 @@ namespace ProjectMine.Tests
             Assert.Greater(depthAtCenter, -1.15f, "구 반지름(0.8)에 표본 반 칸(0.25)을 더한 것 이상으로 파이면 안 된다");
             Assert.AreEqual(0f, TerrainTestHelpers.SurfaceY(world, p.x + 1.5f, p.z), 0.01f, "구 밖 지표는 그대로");
         }
+
+        // ── 굴착 보호 훅의 기본값 (본격적인 검증은 TerrainProtectionTests) ──
+
+        [Test]
+        public void 보호_인자를_안_주면_ProtectedSamples_는_0이고_Clear_가_지운다()
+        {
+            carver.Carve(world, Center, 0.8f, 5f, PickaxeTier.Wood, null, null, result);
+            Assert.Greater(result.ChangedSamples, 0);
+            Assert.AreEqual(0, result.ProtectedSamples, "보호가 없는데 보호로 센 표본이 있다");
+
+            result.ProtectedSamples = 7;
+            result.Clear();
+            Assert.AreEqual(0, result.ProtectedSamples, "CarveResult.Clear 가 ProtectedSamples 를 안 지운다");
+        }
     }
 }

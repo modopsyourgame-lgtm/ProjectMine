@@ -12,7 +12,7 @@ namespace ProjectMine.Player
     /// 색의 의미는 옛 하이라이트와 같다:
     ///   조준만        -> 흰색
     ///   깎는 중       -> 진행률에 따라 흰색에서 노랑으로
-    ///   곡괭이 없음/부족/광맥/바닥 -> 빨강 (변하지 않음)
+    ///   곡괭이 없음/부족/광맥/바닥/설치물 보호 칸 -> 빨강 (변하지 않음)
     ///   인벤 가득 참  -> 파랑 (변하지 않음)
     ///
     /// 선은 MeshTopology.Lines 가 아니라 얇은 직육면체로 만든다. 하드웨어 라인은 대부분의 플랫폼에서 두께가 1픽셀로 고정이다.
@@ -104,7 +104,8 @@ namespace ProjectMine.Player
                 case MiningBlocker.InventoryFull: return inventoryFullColor;
                 case MiningBlocker.TierTooLow:
                 case MiningBlocker.Unbreakable:
-                case MiningBlocker.NoPickaxe: return blockedColor;
+                case MiningBlocker.NoPickaxe:
+                case MiningBlocker.Protected: return blockedColor;   // 보호 칸도 빨강 — default 로 떨어지면 흰→노랑이라 "깎이는 중" 이라는 거짓 안내가 된다
                 default: return Color.Lerp(idleColor, breakingColor, m.Progress01);
             }
         }
