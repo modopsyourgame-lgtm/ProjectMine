@@ -1053,6 +1053,41 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
+        public IEnumerator 광산_윗면_y0_칸의_긁힌_바닥도_도구로_다듬어_설치_판정을_넘는다_거짓_안내가_아니다()
+        {
+            // conveyor-machine 이 넘긴 열린 문제: 광산 윗면 칸의 Uneven 사유가 "평탄화 도구로 다듬을 수 있다" 인데 도구가 맵 밖이라며 거부했다.
+            // e4df62f 가 코어를 고쳤고(윗면 칸은 B0 를 0.75 로 맞춘다) 여기서는 입력 층 끝까지 — 겨누기 → 고스트 → Q → 설치 — 본다.
+            HoldTool();
+            var top = new Vector3Int(30, 0, 22);
+            for (int column = 0; column < 4; column++) CellStage.Bump(World, top + Vector3Int.down, column, 1.15f);   // 윗면이 15cm 솟은 칸 (곡괭이가 긁은 윗면의 한 모양)
+            World.FlushDirtyChunks();
+            Assert.AreEqual(PlacementGround.Verdict.Uneven, PlacementGround.Evaluate(Field, top, out float deviation), "무대: 윗면이 솟았다");
+
+            // 눈을 윗면(y=0) 위 1.6m 에, 광산 발자국 안(x 26.5)에서 3.5m 떨어져 칸 바닥 한가운데를 본다
+            bootstrap.PlayerController.transform.position = new Vector3(top.x + 0.5f - 3.5f, 0.02f, top.z + 0.5f);
+            bootstrap.PlayerController.RestoreLook(90f, 0f);
+            AimRig.LookAt(bootstrap, new Vector3(top.x + 0.5f, 0.15f, top.z + 0.5f));
+
+            Assert.IsTrue(Interactor.TryGetAim(out var aim));
+            Assert.AreEqual(SurfaceInteractor.AimSource.Terrain, aim.Source, "광산 윗면은 지형이다 (지상 평면이 아니다)");
+            Assert.AreEqual(top, aim.Cell);
+            Interactor.TryGetPlan(out var plan);
+            Interactor.UpdateGhost();
+            Assert.IsTrue(plan.Allowed, $"윗면 칸을 도구가 거부했다 — {plan.Reason} (UnevenReason 은 '다듬을 수 있다' 고 했다)");
+            Assert.IsTrue(Yard.Ghost.Visible && Yard.Ghost.Allowed, "고스트가 초록이 아니다");
+
+            Assert.AreEqual(1, Press(), $"윗면 칸이 안 다듬어졌다 — {Hud}");
+            Assert.AreEqual(PlacementGround.Verdict.Ok, PlacementGround.Evaluate(Field, top), "다듬은 윗면 칸이 설치 판정을 못 넘는다");
+
+            // 설치까지
+            Hold(ItemType.ConveyorStraight);
+            Interactor.HandlePlace();
+            Assert.IsTrue(Net.Has(top), $"다듬은 윗면 칸에 컨베이어가 안 놓였다 — {Hud}");
+            Debug.Log($"[검증] 광산 윗면(y=0) 칸: 15cm 솟음 {deviation:0.000}m(Uneven) → 도구 허용·고스트 초록 → Q 1칸 → 설치 판정 Ok → 컨베이어 설치 (거짓 안내 아님)");
+            yield return null;
+        }
+
+        [UnityTest]
         public IEnumerator 벽을_눈높이로_겨누면_벽_앞_칸이_대상이고_바닥이_비었으면_한_칸_두께_선반이_된다_사실_그대로_고정한다()
         {
             // 설계가 정한 동작(기본: 벽 앞 칸 · 조준 높이)의 귀결을 고정한다 — 사용자 손맛 질문 후보다. 눈높이 벽을 보면 칸은 바닥에서 한 칸 위라 아래가 허공이고,

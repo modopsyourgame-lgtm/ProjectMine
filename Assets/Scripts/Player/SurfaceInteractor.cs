@@ -815,7 +815,7 @@ namespace ProjectMine.Player
         /// <summary>
         /// 조준 칸과 그 출처. 후보 세 개(복셀 지형 · 지상 평면 · 입구 경사로) 중 가장 가까운 것을 고른다 — 순서는 예전 그대로다:
         /// 경사로 ≤ 평면·복셀이면 경사로, 아니면 평면이 복셀보다 가까울 때만 평면, 나머지는 복셀.
-        /// 복셀 칸은 미너의 레이가 맞힌 점·법선에서 <see cref="AimCell.FromHit"/> 한 함수로 구한다 (옛 <c>PlayerMiner.PlacementCell</c> 과 같은 칸 —
+        /// 복셀 칸은 미너의 레이가 맞힌 점·법선에서 <see cref="AimCell.FromHit"/> 한 함수로 구한다 (미너의 옛 레거시 칸 필드와 같은 칸 —
         /// 설치·고스트·평탄화가 전부 이 칸을 쓰므로 "평탄화 → 같은 곳 재조준 → 같은 칸" 이 성립한다).
         /// </summary>
         public bool TryGetAim(out AimInfo aim)
