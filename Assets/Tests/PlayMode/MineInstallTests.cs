@@ -21,9 +21,9 @@ namespace ProjectMine.Tests
     /// 설치물마다 같은 세 가지를 본다 — 평평한 바닥에 설치 OK / 울퉁불퉁하거나 비어 있는 바닥은 사유와 함께 거부 / 평탄화로 다듬으면 설치 OK.
     /// 평탄화는 TerrainFlattener 를 직접 부른다(도구 UX 는 flatten-tool-ux 몫). 지지 판정은 PlacementGround 한 곳이라 거부 사유 문구가 설치물마다 같다.
     ///
-    /// 레일·경사 레일·수레·추출기는 **아직 옛 판정**(1m 칸 평균 — 다음 슬라이스가 새 판정으로 바꾼다)이라 "울퉁불퉁하면 거부" 를 단언하지 않는다
-    /// (옛 판정은 바닥 위 10cm 요철을 못 본다). 평평한 바닥에서의 설치·동작과 평탄화 뒤 설치는 둘 다 같은 테스트로 돈다 — 그 슬라이스가 판정을 바꾼 뒤에도 통과해야 한다.
-    /// 레버·하역장은 이 슬라이스의 판정(MachineYard 자리 판정 사슬)이라 세 가지를 다 본다.
+    /// 레일·경사 레일·수레·추출기도 같은 판정으로 옮겨졌다(rails·extractor-vein 슬라이스) — 추출기는 광맥 윗면 위 칸이 자리이고 바닥이 곧 광맥이라, 울퉁불퉁은
+    /// 칸 바닥 위 첫 표본층을 0.3 으로 만들어 낸다(비어 있음 시험은 광맥 재질 표본이 바닥이라 하지 않는다). 경사 레일·수레는 평탄화 사이클을 안 돈다(SkipFlatten).
+    /// 레버·하역장은 MachineYard 자리 판정 사슬이라 세 가지를 다 본다.
     /// 판매기는 지상(y ≥ 0) 전용이라 깊이 행은 "지상에만 놓을 수 있다" 를 확인하고, 광산 윗면 행에서 설치·판매를 본다.
     /// </summary>
     public class MineInstallTests
@@ -145,8 +145,8 @@ namespace ProjectMine.Tests
             public Vector3Int Site;
             /// <summary>
             /// 모델이 새 지지 판정(PlacementGround)을 쓰고 거부 사유가 그 문구 그대로 나오는가 — 켜져 있으면 울퉁불퉁/비어 있음 거부 사유를 정확한 문구로 단언한다.
-            /// 평 레일·경사 레일·수레는 켜져 있다(rails 슬라이스) — 경사 레일·수레는 평탄화 사이클을 안 돌아(SkipFlatten) 이 단언까지 안 가지만, 경사 레일의 사유는 RailTests 가 칸별로 본다.
-            /// 추출기는 아직 옛 판정이라 거부를 단언하지 않는다.
+            /// 전 변종이 켜져 있다 — 평 레일·경사 레일·수레(rails 슬라이스), 추출기(extractor-vein 슬라이스). 경사 레일·수레는 평탄화 사이클을 안 돌아(SkipFlatten) 이 단언까지 안 가지만,
+            /// 경사 레일의 사유는 RailTests 가 칸별로 본다. 추출기는 방이 없어(NoRoom) 울퉁불퉁만 단언하고 빈 바닥(NoFloor)은 안 본다.
             /// </summary>
             public bool JudgesFloor = true;
             /// <summary>x 방향 방 크기(칸 수) — 레버·하역장은 옆 레일 칸까지 평평해야 한다.</summary>
@@ -222,7 +222,7 @@ namespace ProjectMine.Tests
 
             list.Add(new Variant
             {
-                Name = "추출기", Site = NextSite(), JudgesFloor = false, NoRoom = true,
+                Name = "추출기", Site = NextSite(), NoRoom = true,
                 Prepare = PlantVeinUnder,
                 Probe = v => Yard.CanInstallExtractor(v.VeinOrigin, v.VeinType, out var why) ? null : why,
                 Install = v => { Inv.Add(ItemType.ExtractorFixed, 1); return Yard.InstallExtractor(v.VeinOrigin, v.VeinType, ExtractorTier.Fixed) != null; },

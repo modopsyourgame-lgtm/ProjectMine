@@ -185,8 +185,8 @@ namespace ProjectMine.Tests
             new BlockerCase { Tier = 1, Wall = BlockType.BedrockB, Expected = MiningBlocker.TierTooLow, Text = "강철 곡괭이 필요", Label = "철 + 암반 B" },
             new BlockerCase { Tier = 2, Wall = BlockType.BedrockC, Expected = MiningBlocker.TierTooLow, Text = "드릴 필요", Label = "강철 + 옛 바닥 암반(드릴 전용)" },
             new BlockerCase { Tier = 3, Wall = BlockType.BedrockBottom, Expected = MiningBlocker.Unbreakable, Text = "더 깊이 팔 수 없다", Label = "드릴 + 맵 최하단 바닥" },
-            new BlockerCase { Tier = 3, Wall = BlockType.CopperVein, Expected = MiningBlocker.Unbreakable, Text = "광맥은 깎을 수 없다", Label = "드릴 + 광맥(구리)" },
-            new BlockerCase { Tier = 3, Wall = BlockType.DiamondVein, Expected = MiningBlocker.Unbreakable, Text = "광맥은 깎을 수 없다", Label = "드릴 + 광맥(다이아몬드)" },
+            new BlockerCase { Tier = 3, Wall = BlockType.CopperVein, Expected = MiningBlocker.Unbreakable, Text = "[Q] 추출기", Label = "드릴 + 광맥(구리)" },
+            new BlockerCase { Tier = 3, Wall = BlockType.DiamondVein, Expected = MiningBlocker.Unbreakable, Text = "[Q] 추출기", Label = "드릴 + 광맥(다이아몬드)" },
             new BlockerCase { Tier = 0, Wall = BlockType.CopperOre, Expected = MiningBlocker.InventoryFull, Text = "인벤토리가 가득 찼다", FullInventory = true, Label = "나무 + 구리 광석, 인벤 가득" },
         };
 

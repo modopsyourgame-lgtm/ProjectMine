@@ -679,25 +679,15 @@ namespace ProjectMine.Tests
         {
             Assert.IsTrue(FindVein(out var origin, out var type), "시험용 광맥을 못 찾았다");
             var cell = Extractor.CellOf(origin);
-            World.SetBlock(cell.x, cell.y, cell.z, BlockType.Dirt);   // 묻힌 상태를 확실히 만든다
+            CellStage.SurfaceFill(World, cell, BlockType.Dirt);   // 묻힌 상태를 확실히 만든다
             World.FlushDirtyChunks();
-            Assert.IsTrue(BlockDatabase.IsSolid(World.GetBlock(cell.x, cell.y, cell.z)), "무대: 추출기 칸이 고체가 아니다");
+            Assert.IsTrue(CellStage.IsSolid(World, cell), "무대: 추출기 칸이 고체가 아니다");
 
             Inv.SetSlot(0, ItemType.ExtractorPortable, 1);
             Bar.Select(0);
 
-            // 광맥 남쪽 면을 본다 (HotbarTests 와 같은 방식)
-            for (int dz = 1; dz <= 3; dz++) World.SetBlock(origin.x, origin.y, origin.z - dz, BlockType.Air);
-            World.FlushDirtyChunks();
-            var player = bootstrap.PlayerController.transform;
-            var cc = player.GetComponent<CharacterController>();
-            bool was = cc.enabled;
-            if (was) cc.enabled = false;
-            Vector3 center = origin + new Vector3(0.5f, 0.5f, 0.5f);
-            player.position = center + new Vector3(0f, -bootstrap.PlayerController.EyeHeight, -2.2f);
-            player.rotation = Quaternion.identity;
-            bootstrap.PlayerController.RestoreLook(0f, 0f);
-            if (was) cc.enabled = true;
+            // 광맥 남쪽 면을 본다 (HotbarTests 와 같은 방식 — VeinStage)
+            VeinStage.AimAtVein(bootstrap, origin);
             bootstrap.Miner.Tick(false, 0f);
             Assert.IsTrue(Interactor.AimingAtVein(), "광맥을 조준하지 못했다 — 무대 설정 문제");
 
@@ -709,7 +699,7 @@ namespace ProjectMine.Tests
             int countBuried = Yard.ExtractorCount;
             int stockBuried = Inv.GetSlot(0).Count;
 
-            World.SetBlock(cell.x, cell.y, cell.z, BlockType.Air);
+            CellStage.ClearCell(World, cell);
             World.FlushDirtyChunks();
             bootstrap.Miner.Tick(false, 0f);
             bool canDug = Yard.CanInstallExtractor(origin, type, out _);
@@ -753,9 +743,9 @@ namespace ProjectMine.Tests
             bool boxOk = Yard.CanInstallExtractor(origin, type, out string whyBox);
             Yard.RemoveBox(box);
 
-            World.SetBlock(cell.x, cell.y, cell.z, BlockType.CopperVein);
+            CellStage.SurfaceFill(World, cell, BlockType.CopperVein);   // 다른 광맥이 추출기 자리를 막은 모양 (고체 + 광맥 재질)
             bool veinOk = Yard.CanInstallExtractor(origin, type, out string whyVein);
-            World.SetBlock(cell.x, cell.y, cell.z, BlockType.Air);
+            CellStage.ClearCell(World, cell);
             bool clearOk = Yard.CanInstallExtractor(origin, type, out string whyClear);
 
             Debug.Log($"[검증] 추출기 칸 거부 사유 (칸 {cell})\n" +
@@ -1021,7 +1011,7 @@ namespace ProjectMine.Tests
 
             // 동쪽에 동향 직진 → 배출구 동
             var beltCell = eCell + Facing.East.Delta();
-            World.SetBlock(beltCell.x, beltCell.y, beltCell.z, BlockType.Air);
+            CellStage.ClearCell(World, beltCell);   // 바닥은 같은 광맥 윗면(정수 평면)이다
             Assert.IsTrue(Net.CanPlace(beltCell, out string why), why);
             Net.Place(beltCell, ConveyorKind.Straight, Facing.East, true);
             Yard.Step(0.01f);
@@ -1036,7 +1026,7 @@ namespace ProjectMine.Tests
             // 서쪽으로 옮기면 배출구도 따라간다
             Net.Remove(beltCell);
             var westCell = eCell + Facing.West.Delta();
-            World.SetBlock(westCell.x, westCell.y, westCell.z, BlockType.Air);
+            CellStage.ClearCell(World, westCell);
             Net.Place(westCell, ConveyorKind.Straight, Facing.West, true);
             Yard.Step(0.01f);
             var outletWest = e.Outlet;
@@ -1066,32 +1056,7 @@ namespace ProjectMine.Tests
             yield return null;
         }
 
-        bool FindVein(out Vector3Int origin, out BlockType type)
-        {
-            for (int y = WorldSettings.MinY; y < WorldSettings.MaxYExclusive; y++)
-            for (int z = 0; z < WorldSettings.SizeZ; z++)
-            for (int x = 0; x < WorldSettings.SizeX; x++)
-            {
-                if (!VeinDistribution.IsVein(World.GetBlock(x, y, z))) continue;
-                if (!World.TryGetVeinOriginAt(x, y, z, out origin, out type)) continue;
-                if (!DigExtractorCell(origin)) continue;
-                return true;
-            }
-            origin = default; type = BlockType.Air;
-            return false;
-        }
-
-        /// <summary>
-        /// 추출기가 서는 칸(광맥 윗면 정중앙 위)을 파낸다. 자연 광맥은 파기 전엔 이 칸이 흙·돌이라
-        /// 설치가 거부된다 — 플레이어가 파낸 뒤 놓는 것과 같은 무대다.
-        /// </summary>
-        bool DigExtractorCell(Vector3Int origin)
-        {
-            var c = Extractor.CellOf(origin);
-            if (c.y >= 0 || !WorldSettings.InBounds(c.x, c.y, c.z)) return true;
-            if (VeinDistribution.IsVein(World.GetBlock(c.x, c.y, c.z))) return false;   // 위 광맥이 막은 광맥은 게임에서도 설치 불가
-            World.SetBlock(c.x, c.y, c.z, BlockType.Air);
-            return true;
-        }
+        /// <summary>광맥 하나를 고르고 추출기 칸을 파낸다 — 플레이어가 파낸 뒤 놓는 것과 같은 무대 (VeinStage, 깊은 쪽부터).</summary>
+        bool FindVein(out Vector3Int origin, out BlockType type) => VeinStage.Find(World, out origin, out type);
     }
 }

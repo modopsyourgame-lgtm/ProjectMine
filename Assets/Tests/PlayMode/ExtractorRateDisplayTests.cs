@@ -58,8 +58,8 @@ namespace ProjectMine.Tests
         {
             var yard = bootstrap.Yard;
             var origin = new Vector3Int(4, WorldSettings.YOfDepth(30), 4);
-            var cell = Extractor.CellOf(origin);   // 추출기 칸을 파낸다 — 고체면 설치가 거부된다
-            bootstrap.World.SetBlock(cell.x, cell.y, cell.z, BlockType.Air);
+            var cell = Extractor.CellOf(origin);   // 추출기 칸을 파낸다 — 고체면 설치가 거부된다 (가짜 광맥: 바닥은 그냥 돌이라 비우면 평평하고 단단하다)
+            CellStage.ClearCell(bootstrap.World, cell);
             bootstrap.Inventory.Add(ItemDatabase.ItemOf(tier), 1);
             var e = yard.InstallExtractor(origin, vein, tier);
             Assert.IsTrue(e != null, $"{vein} 에 추출기를 설치하지 못했다");

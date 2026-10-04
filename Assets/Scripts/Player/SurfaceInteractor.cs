@@ -520,14 +520,8 @@ namespace ProjectMine.Player
             {
                 case PlaceableKind.Extractor:
                 {
-                    if (!AimingAtVein() || world == null)
-                    {
-                        plan.Allowed = false;
-                        plan.Reason = "광맥을 조준해야 한다";
-                        return true;
-                    }
-                    var b = miner.TargetBlock;
-                    if (!world.TryGetVeinOriginAt(b.x, b.y, b.z, out var origin, out var type))
+                    // 원점은 조준점에서 가장 가까운 고체 표본의 칸으로 찾는다(Extractor.TryFindAimedVein) — 조준 재질(TargetType)을 정하는 표본과 같다.
+                    if (!TryGetAimedVein(out var origin, out var type))
                     {
                         plan.Allowed = false;
                         plan.Reason = "광맥을 조준해야 한다";
@@ -1831,9 +1825,21 @@ namespace ProjectMine.Player
         public int placedConveyors;
         public int removedConveyors;
 
-        /// <summary>광맥을 조준 중인가. 고스트와 설치가 같은 판정을 써야 한다.</summary>
+        /// <summary>광맥을 조준 중인가 — 조준 재질(<c>TargetType</c>)이 광맥이다. 원점까지 필요하면 <see cref="TryGetAimedVein"/>.</summary>
         public bool AimingAtVein() =>
             miner != null && miner.HasTarget && VeinDistribution.IsVein(miner.TargetType);
+
+        /// <summary>
+        /// 조준한 광맥의 원점·종류. 광맥을 안 보고 있으면 false. 고스트·안내·Q 가 전부 이 하나를 쓴다 —
+        /// 조준점에서 가장 가까운 고체 표본의 칸으로 찾으므로(<see cref="Extractor.TryFindAimedVein"/>) <see cref="AimingAtVein"/> 이 참이면 늘 원점이 나온다.
+        /// </summary>
+        public bool TryGetAimedVein(out Vector3Int origin, out Voxel.BlockType type)
+        {
+            origin = default;
+            type = Voxel.BlockType.Air;
+            if (miner == null || !miner.HasTarget || world == null) return false;
+            return Extractor.TryFindAimedVein(world, miner.TargetPoint, miner.TargetNormalF, out origin, out type);
+        }
 
         /// <summary>
         /// TAB — 인벤토리. **모달이다** — 커서를 풀고 이동·굴착을 막는다.

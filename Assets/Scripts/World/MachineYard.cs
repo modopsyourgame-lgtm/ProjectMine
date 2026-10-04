@@ -8,8 +8,8 @@ namespace ProjectMine.World
     /// 설치된 추출기와 상자를 모아 관리한다. 설치·철거·저장이 전부 여기를 거친다.
     ///
     /// **광맥 하나당 추출기 1대** 규칙은 광맥 원점 좌표를 키로 쓴 사전으로 지킨다.
-    /// 광맥은 2x2x2 덩어리라 어느 칸을 조준하든 같은 원점이 나오므로
-    /// (VeinDistribution.TryGetVeinOrigin), 덩어리 옆칸을 짚어 두 대를 놓는 우회가 막힌다.
+    /// 광맥은 3x3x3 덩어리라 어느 칸(어느 표본)을 조준하든 같은 원점이 나오므로
+    /// (<see cref="VoxelWorld.TryGetVeinOriginAt"/>), 덩어리 옆칸을 짚어 두 대를 놓는 우회가 막힌다.
     /// </summary>
     public class MachineYard : MonoBehaviour, IProtectionSource
     {
@@ -502,17 +502,30 @@ namespace ProjectMine.World
             return CheckFloorCell(cell, out reason);
         }
 
+        /// <summary>추출기 자리 칸 안에 다른 광맥이 있다 — 곡괭이도 평탄화도 광맥은 못 치우므로 이 광맥에는 영영 못 놓는다(자연 광맥의 약 2%).</summary>
+        public const string ExtractorVeinBlockedReason = "위 광맥이 막고 있어 설치할 수 없다";
+
         /// <summary>
-        /// 이 광맥에 추출기를 놓을 수 있는가. 재고를 건드리지 않는다.
-        /// 판정이 SurfaceInteractor.HandlePlace 안에 인라인돼 있어서 고스트가 물어볼 수 없었다.
+        /// 추출기 자리 칸이 흙·돌로 막혀 있다(칸 안 표본 중 고체가 있고 그게 광맥은 아니다). 파내거나 평탄화 도구로 비운다 —
+        /// 곡괭이로 파고 나면 광맥 위에 부분 밀도 껍질이 남아 다음 사유가 <see cref="PlacementGround.UnevenReason"/> 으로 이어지는 일이 흔하다(광맥은 곡괭이로 못 깎는다).
+        /// </summary>
+        public const string ExtractorBuriedReason = "광맥 위 칸을 파내야 한다 (추출기 자리)";
+
+        /// <summary>
+        /// 이 광맥에 추출기를 놓을 수 있는가. 재고를 건드리지 않는다 — 고스트·안내·Q 가 전부 이 하나를 묻는다.
+        ///
+        /// **(원점, 광종) 인자를 믿는다.** 월드의 광맥 재질을 다시 검증하지 않는다 — "이 조준점이 광맥인가" 는 입력 층이 필드에서 가려 원점을 넘기고
+        /// (<see cref="Extractor.TryFindAimedVein"/>), 통합 테스트는 광맥이 없는 곳의 원점으로 추출기를 놓는다(가짜 광맥). 순서는 사유 우선순위다:
+        /// 광맥인가 → 1대 규칙 → 점유(벨트·저장고·그 밖의 설치물) → 다른 광맥이 막음 → 지지 판정(<see cref="PlacementGround"/>). 점유 문구가 지형 사유에 가려지면 안 된다.
+        ///
+        /// 지형은 추출기 자리 칸 하나만 본다 — 칸 안이 비어 있고 바닥(광맥 윗면)이 평평하고 단단해야 한다. 대형·고정형 몸통이 위 칸으로 삐져나오는 것은 보지 않는다(SPEC 11장).
+        /// 광맥 윗면은 광맥 표본이 불변이라 늘 단단하다 — 껍질(광맥 위에 남은 부분 밀도 흙)이 있으면 평평하지 않아 거부되고 평탄화 도구가 치운다.
         /// </summary>
         public bool CanInstallExtractor(Vector3Int veinOrigin, BlockType veinType, out string reason)
         {
             if (!VeinDistribution.IsVein(veinType)) { reason = "광맥이 아니다"; return false; }
             if (HasExtractorOn(veinOrigin)) { reason = "이미 추출기가 설치돼 있다"; return false; }
 
-            // 추출기가 서는 칸(광맥 윗면 정중앙 위)은 비어 있어야 한다 — 컨베이어·상자의 "블록 안에는 놓을 수 없다" 와
-            // 같은 규칙이다. 자연 광맥은 파기 전엔 이 칸이 늘 흙·돌이라, 예전엔 추출기가 흙 속에 보이지 않게 섰다.
             var cell = Extractor.CellOf(veinOrigin);
             if (Conveyors != null && Conveyors.Has(cell)) { reason = "추출기 자리에 컨베이어가 있다"; return false; }
             if (boxAt.TryGetValue(cell, out var boxOnTop)) { reason = "추출기 자리에 " + Korean.Subject(boxOnTop.DisplayName) + " 있다"; return false; }
@@ -521,14 +534,38 @@ namespace ProjectMine.World
             // 설 수 있었다(2e-2 후속에서 언로더를 이 검사에 넣다가 발견해 함께 고쳤다).
             string occupant = OccupantOf(cell);
             if (occupant != null) { reason = "추출기 자리에 " + Korean.Subject(occupant) + " 있다"; return false; }
-            if (world != null && cell.y < 0 && WorldSettings.InBounds(cell.x, cell.y, cell.z))
+
+            // 광산 발자국 안(윗면 y=0 포함 — F9 치트 광맥은 윗면이 지표다)만 지형을 본다. 발자국 밖은 지상 프리미티브라 밀도 장이 없다.
+            if (world != null && PlacementGround.InMine(cell))
             {
-                var block = world.GetBlock(cell.x, cell.y, cell.z);
-                if (VeinDistribution.IsVein(block)) { reason = "위 광맥이 막고 있어 설치할 수 없다"; return false; }
-                if (BlockDatabase.IsSolid(block)) { reason = "광맥 위 칸을 파내야 한다 (추출기 자리)"; return false; }
+                var field = world.Field;
+                if (CellHasSolidVein(field, cell)) { reason = ExtractorVeinBlockedReason; return false; }
+
+                var verdict = PlacementGround.Evaluate(field, cell);
+                if (verdict != PlacementGround.Verdict.Ok)
+                {
+                    reason = verdict == PlacementGround.Verdict.Buried ? ExtractorBuriedReason : PlacementGround.ReasonOf(verdict);
+                    return false;
+                }
             }
             reason = null;
             return true;
+        }
+
+        /// <summary>
+        /// 이 칸 안에 고체(밀도 ≥ Iso)이면서 광맥 재질인 표본이 하나라도 있는가 — 다른 광맥이 추출기 자리를 막고 있다.
+        /// 광맥은 칸에 정렬된 6x6x6 표본이라 칸은 통째로 광맥이거나 아니다. 밀도로 거르는 것은 입구 트렌치가 광맥 위 껍질을 0.75 로 낮춰도 고체로 남기 때문이다.
+        /// </summary>
+        static bool CellHasSolidVein(DensityField field, Vector3Int cell)
+        {
+            PlacementGround.Base(cell, out int i0, out int j0, out int k0);
+            int n = WorldSettings.SamplesPerMeter;
+            for (int dk = 0; dk < n; dk++)
+            for (int dj = 0; dj < n; dj++)
+            for (int di = 0; di < n; di++)
+                if (field.DensityAt(i0 + di, j0 + dj, k0 + dk) >= DensityScale.Iso
+                    && VeinDistribution.IsVein(field.MaterialAt(i0 + di, j0 + dj, k0 + dk))) return true;
+            return false;
         }
 
         /// <summary>
@@ -1535,10 +1572,16 @@ namespace ProjectMine.World
         /// 세이브 복원 전용. 재고 검사 없이 그대로 놓는다.
         /// 자리는 저장된 좌표가 아니라 광맥 원점에서 다시 계산한다 — 그래야 몸통 자리를 바꿔도
         /// 옛 세이브의 추출기가 예전 자리(네 칸 꼭짓점)에 남지 않는다. 세이브 버전을 올릴 일이 아니다.
+        ///
+        /// **판정을 안 거친다**(<see cref="CanInstallExtractor"/> 도, 광맥이 지금 월드에 있는지도). 산 물건은 복원에서 사라지지 않는다 —
+        /// 광맥이 없는 곳이면 환불도 거부도 하지 않고 경고만 남긴다(지형을 먼저 완전히 복원한 뒤 부르므로 정상 세이브에서는 안 난다).
         /// </summary>
         public Extractor RestoreExtractor(Vector3Int veinOrigin, BlockType veinType, ExtractorTier tier)
         {
             if (byVein.ContainsKey(veinOrigin)) return null;
+
+            if (world != null && !(world.TryGetVeinOriginAt(veinOrigin.x, veinOrigin.y, veinOrigin.z, out var foundOrigin, out _) && foundOrigin == veinOrigin))
+                Debug.LogWarning($"[추출기] 복원한 추출기의 광맥 {veinOrigin} ({veinType}) 이 지금 월드에 없다 — 그대로 세운다 (치트 광맥 표가 복원되지 않았거나 다른 지형의 세이브일 수 있다).");
 
             var go = new GameObject($"Extractor_{tier}_{veinOrigin.x}_{veinOrigin.y}_{veinOrigin.z}");
             go.transform.SetParent(transform, false);

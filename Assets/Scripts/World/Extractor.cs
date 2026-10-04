@@ -7,10 +7,14 @@ namespace ProjectMine.World
     /// <summary>
     /// 2a 추출기. 광맥(3x3x3 덩어리)에 설치해서 자원을 자동으로 뽑는다.
     ///
-    /// **왜 광맥을 원점 좌표로 붙드는가.** 광맥은 시드에서 결정론적으로 생성되므로 저장하지 않는다
-    /// (VeinDistribution 주석 참고). 그래서 "어느 광맥인가" 를 가리킬 ID 가 따로 없고,
-    /// 덩어리의 원점 블록 좌표가 곧 식별자다. 덩어리 어느 블록을 조준해도
-    /// VeinDistribution.TryGetVeinOrigin 이 같은 원점을 주므로 한 광맥에 한 대 규칙을 이걸로 판정한다.
+    /// **왜 광맥을 원점 좌표로 붙드는가.** 자연 광맥은 시드에서 결정론적으로 생성되므로 저장하지 않는다
+    /// (VeinDistribution 주석 참고 — F9 치트 광맥은 원점 표와 재질 변화분이 세이브에 실린다). 그래서 "어느 광맥인가" 를 가리킬 ID 가 따로 없고,
+    /// 덩어리의 원점 칸 좌표가 곧 식별자다. 덩어리 어느 칸(어느 표본)을 조준해도
+    /// VoxelWorld.TryGetVeinOriginAt 이 같은 원점을 주므로 한 광맥에 한 대 규칙을 이걸로 판정한다(<see cref="TryFindAimedVein"/>).
+    ///
+    /// **새 지형에서 서는 곳.** 광맥 윗면은 정수 평면이고(광맥 표본은 밀도 1.0 불변) 추출기 자리 칸(<see cref="CellOf"/>)의 바닥이 곧 그 평면이다.
+    /// 칸이 흙·돌로 막혔거나 광맥 위에 부분 밀도 껍질이 남아 바닥이 울퉁불퉁하면 설치가 거부되고(<c>MachineYard.CanInstallExtractor</c> — 지지 판정은
+    /// <c>PlacementGround</c> 하나), 평탄화 도구가 그 칸을 비우면 놓인다. 광맥 표본 자체는 평탄화도 못 건드린다.
     ///
     /// **왜 Minecart 처럼 CharacterController 를 쓰지 않는가.** 추출기는 움직이지 않는다.
     /// 설치되면 광맥에 붙어 있고, 회수하면 씬에서 사라져 인벤의 추출기 아이템으로 돌아간다.
@@ -327,6 +331,34 @@ namespace ProjectMine.World
 
         /// <summary>발바닥 위치 — 그 칸 바닥 한가운데. 벨트 판과 같은 바닥 기준이다.</summary>
         public static Vector3 FootOf(Vector3Int veinOrigin) => ConveyorShape.FloorCenter(CellOf(veinOrigin));
+
+        /// <summary>
+        /// 조준점 안쪽으로 들어가 표본을 고르는 깊이 (m) — <c>VoxelRaycast.Raycast</c> 가 조준 재질(<c>TargetType</c>)을 정하는 값, 굴착 보호가 조준 칸을 정하는 값과 **같다**.
+        /// 이 값이 어긋나면 "광맥을 조준했다" 와 "그 광맥의 원점" 이 서로 다른 표본을 보게 된다.
+        /// </summary>
+        public static readonly float AimDepth = WorldSettings.SampleSize * 0.3f;
+
+        /// <summary>
+        /// 조준한 점(<paramref name="point"/>, 표면 법선 <paramref name="normal"/>)이 가리키는 광맥의 원점과 종류. 광맥이 아니면 false.
+        ///
+        /// **조준점에서 가장 가까운 고체 표본**(<see cref="DensityField.MaterialNear"/> 가 재질을 고르는 것과 같은 표본)의 재질이 광맥이면, 그 표본이 든 1m 칸으로
+        /// <see cref="VoxelWorld.TryGetVeinOriginAt"/> 에 묻는다. 광맥 재질 영역은 칸에 정렬된 6x6x6 표본이라 광맥 재질 표본이 든 칸은 늘 그 광맥의 27칸 중 하나다 —
+        /// 그래서 조준 재질이 광맥이면 원점은 반드시 나온다.
+        /// 옛 방식(레거시 칸 <c>floor(점 - 우세축 x 0.25)</c>)은 광맥 가장자리·구가 남긴 껍질 위의 조준점에서 칸이 광맥 밖으로 빠져 "재질은 광맥인데 원점이 없는" 어긋남이 났다.
+        /// </summary>
+        public static bool TryFindAimedVein(VoxelWorld world, Vector3 point, Vector3 normal, out Vector3Int origin, out BlockType type)
+        {
+            origin = default;
+            type = BlockType.Air;
+            if (world == null) return false;
+
+            DensityField field = world.Field;
+            if (!TerrainCarver.TryNearestSolidSample(field, point - normal * AimDepth, out int i, out int j, out int k)) return false;
+            if (!VeinDistribution.IsVein(field.MaterialAt(i, j, k))) return false;
+
+            Vector3Int cell = TerrainCarver.CellOfSample(i, j, k);
+            return world.TryGetVeinOriginAt(cell.x, cell.y, cell.z, out origin, out type);
+        }
 
         /// <summary>수레와 같은 판정 — 높이는 무시하고 XZ 평면 거리만 본다.</summary>
         public bool InRange(Vector3 point)

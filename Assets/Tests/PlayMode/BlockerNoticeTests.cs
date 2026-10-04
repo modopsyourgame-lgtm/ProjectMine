@@ -144,9 +144,10 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 광맥을_조준하면_깎을_수_없다고_알려준다()
+        public IEnumerator 광맥을_조준하면_추출기를_놓을_수_있다고_알려준다()
         {
-            // B-1: 광맥은 어떤 도구로도 못 깎는다 — 추출기 설치도 막혀 있어서 "[Q] 추출기" 안내를 띄우면 거짓이다. 종류를 가리지 않는다.
+            // 광맥은 어떤 도구로도 못 깎는다 — 못 깎는다는 말 대신 할 수 있는 일(추출기 설치, SPEC 11장)을 알려준다. 종류를 가리지 않는다.
+            // (B-1 에서는 추출기 설치가 막혀 있어 "광맥은 깎을 수 없다" 로 바꿔 뒀었다 — B-2 가 설치를 되살리며 되돌렸다.)
             var stage = WallOf(BlockType.CopperVein);
             bootstrap.Pickaxes.Restore(
                 new[] { PickaxeTier.Wood, PickaxeTier.Iron, PickaxeTier.Steel, PickaxeTier.Drill }, PickaxeTier.Drill);
@@ -165,8 +166,8 @@ namespace ProjectMine.Tests
 
             Assert.AreEqual(BlockType.CopperVein, copperType);
             Assert.AreEqual(MiningBlocker.Unbreakable, copperBlocker);
-            Assert.AreEqual("광맥은 깎을 수 없다", copper);
-            Assert.AreEqual("광맥은 깎을 수 없다", diamond);
+            Assert.AreEqual("[Q] 추출기", copper);
+            Assert.AreEqual("[Q] 추출기", diamond);
         }
 
         [UnityTest]

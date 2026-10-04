@@ -179,21 +179,10 @@ namespace ProjectMine.Tests
             Inv.SetSlot(0, ItemType.ConveyorStraight, 1);
             Inv.SetSlot(1, ItemType.ExtractorLarge, 1);
 
-            // 광맥을 조준한 상태를 흉내낸다
-            for (int dz = 1; dz <= 3; dz++) World.SetBlock(origin.x, origin.y, origin.z - dz, BlockType.Air);
-            World.FlushDirtyChunks();
+            // 광맥을 조준한 상태를 흉내낸다 — 광맥 앞 세 칸을 비우고 2.2m 뒤에서 남쪽 면을 본다 (VeinStage)
+            VeinStage.AimAtVein(bootstrap, origin);
             bootstrap.Miner.enabled = true;
             bootstrap.Pickaxes.Restore(new[] { PickaxeTier.Steel }, PickaxeTier.Steel);
-
-            var player = bootstrap.PlayerController.transform;
-            var cc = player.GetComponent<CharacterController>();
-            bool was = cc.enabled;
-            if (was) cc.enabled = false;
-            Vector3 center = origin + new Vector3(0.5f, 0.5f, 0.5f);
-            player.position = center + new Vector3(0f, -bootstrap.PlayerController.EyeHeight, -2.2f);
-            player.rotation = Quaternion.identity;
-            bootstrap.PlayerController.RestoreLook(0f, 0f);
-            if (was) cc.enabled = true;
             yield return null;
             yield return null;
 
@@ -1248,32 +1237,7 @@ namespace ProjectMine.Tests
             yield return null;
         }
 
-        bool FindVein(out Vector3Int origin, out BlockType type)
-        {
-            for (int y = WorldSettings.MinY; y < WorldSettings.MaxYExclusive; y++)
-            for (int z = 0; z < WorldSettings.SizeZ; z++)
-            for (int x = 0; x < WorldSettings.SizeX; x++)
-            {
-                if (!VeinDistribution.IsVein(World.GetBlock(x, y, z))) continue;
-                if (!World.TryGetVeinOriginAt(x, y, z, out origin, out type)) continue;
-                if (!DigExtractorCell(origin)) continue;
-                return true;
-            }
-            origin = default; type = BlockType.Air;
-            return false;
-        }
-
-        /// <summary>
-        /// 추출기가 서는 칸(광맥 윗면 정중앙 위)을 파낸다. 자연 광맥은 파기 전엔 이 칸이 흙·돌이라
-        /// 설치가 거부된다 — 플레이어가 파낸 뒤 놓는 것과 같은 무대다.
-        /// </summary>
-        bool DigExtractorCell(Vector3Int origin)
-        {
-            var c = Extractor.CellOf(origin);
-            if (c.y >= 0 || !WorldSettings.InBounds(c.x, c.y, c.z)) return true;
-            if (VeinDistribution.IsVein(World.GetBlock(c.x, c.y, c.z))) return false;   // 위 광맥이 막은 광맥은 게임에서도 설치 불가
-            World.SetBlock(c.x, c.y, c.z, BlockType.Air);
-            return true;
-        }
+        /// <summary>광맥 하나를 고르고 추출기 칸을 파낸다 — 플레이어가 파낸 뒤 놓는 것과 같은 무대 (VeinStage, 깊은 쪽부터).</summary>
+        bool FindVein(out Vector3Int origin, out BlockType type) => VeinStage.Find(World, out origin, out type);
     }
 }

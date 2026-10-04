@@ -63,7 +63,7 @@ namespace ProjectMine.Tests
         // --- 무대 (RailReviewTests / DockTests 와 같은 도우미) ---
 
         Vector3Int Cell(int x, int depth, int z) => new Vector3Int(x, WorldSettings.YOfDepth(depth), z);
-        void Carve(Vector3Int c) => World.SetBlock(c.x, c.y, c.z, BlockType.Air);
+        void Carve(Vector3Int c) => CellStage.ClearCell(World, c);
         void Carve2(Vector3Int c) { Carve(c); Carve(c + Vector3Int.up); }
 
         void Teleport(Transform t, Vector3 position)
@@ -140,29 +140,8 @@ namespace ProjectMine.Tests
             Assert.IsTrue(Yard.InstallCart(railCell), $"무대: {railCell} 에 수레를 못 놓았다: {why}");
         }
 
-        bool FindVein(out Vector3Int origin, out BlockType type)
-        {
-            for (int y = WorldSettings.MinY; y < WorldSettings.MaxYExclusive; y++)
-            for (int z = 0; z < WorldSettings.SizeZ; z++)
-            for (int x = 0; x < WorldSettings.SizeX; x++)
-            {
-                if (!VeinDistribution.IsVein(World.GetBlock(x, y, z))) continue;
-                if (!World.TryGetVeinOriginAt(x, y, z, out origin, out type)) continue;
-                if (!DigExtractorCell(origin)) continue;
-                return true;
-            }
-            origin = default; type = BlockType.Air;
-            return false;
-        }
-
-        bool DigExtractorCell(Vector3Int origin)
-        {
-            var c = Extractor.CellOf(origin);
-            if (c.y >= 0 || !WorldSettings.InBounds(c.x, c.y, c.z)) return true;
-            if (VeinDistribution.IsVein(World.GetBlock(c.x, c.y, c.z))) return false;
-            World.SetBlock(c.x, c.y, c.z, BlockType.Air);
-            return true;
-        }
+        /// <summary>광맥 하나를 고르고 추출기 칸을 파낸다 — 플레이어가 파낸 뒤 놓는 것과 같은 무대 (VeinStage, 깊은 쪽부터).</summary>
+        bool FindVein(out Vector3Int origin, out BlockType type) => VeinStage.Find(World, out origin, out type);
 
         // ── 1. 상호작용 안내 ────────────────────────────────────────────────
 
@@ -793,8 +772,8 @@ namespace ProjectMine.Tests
             Teleport(bootstrap.PlayerController.transform, bootstrap.Surface.ShopDoor);
             string shopHint = Interactor.InteractHint();
 
-            // 광맥(파괴 불가 사유 경로, MiningBlockerText) — 이유 한 줄만, 방법 설명 없음.
-            // B-1: 추출기 설치가 광산 안에서 막혀 있어 옛 "[Q] 추출기" 는 거짓 안내가 된다 -> "광맥은 깎을 수 없다".
+            // 광맥(파괴 불가 사유 경로, MiningBlockerText) — "[Q] 추출기" 만, 방법 설명 없음 (SPEC 11장).
+            // (B-1 에서는 추출기 설치가 광산 안에서 막혀 "광맥은 깎을 수 없다" 로 바꿔 뒀다가 B-2 에서 되돌렸다.)
             string veinHint = ProjectMine.Player.MiningBlockerText.Of(ProjectMine.Player.MiningBlocker.Unbreakable, BlockType.CopperVein);
 
             var ground = Cell(20, TestDepth, 60); Carve2(ground);
@@ -832,8 +811,7 @@ namespace ProjectMine.Tests
                       $"        설치 거부(레일 없는 바닥에 수레): \"{blockedHint}\"");
 
             Assert.AreEqual("[E] 상점", shopHint);
-            Assert.AreEqual("광맥은 깎을 수 없다", veinHint);
-            StringAssert.DoesNotContain("[Q]", veinHint, "추출기 설치가 막힌 B-1 에서는 [Q] 설치 안내를 띄우지 않는다");
+            Assert.AreEqual("[Q] 추출기", veinHint);
             StringAssert.EndsWith("재고 없음", outOfStockHint);
             StringAssert.DoesNotContain("TAB", outOfStockHint); StringAssert.DoesNotContain("상점에서", outOfStockHint);
             Assert.AreEqual("든 것이 없다", noSelectionNotice);
@@ -916,7 +894,8 @@ namespace ProjectMine.Tests
             var target = Cell(45, TestDepth, 45);
             var stand = target + Facing.South.Delta();
             Carve2(stand);
-            var originalBlock = World.GetBlock(target.x, target.y, target.z);
+            var originalBlock = CellStage.TypeOf(World, target);
+            double massBefore = CellStage.CellMass(World, target);
             Assert.AreNotEqual(BlockType.Air, originalBlock, "무대: 조준 블록이 이미 비어 있다");
 
             bootstrap.Miner.pickaxe = PickaxeTier.Wood;   // 곡괭이가 없어서 안 캐진 것과 헷갈리지 않게 장착해 둔다
@@ -935,14 +914,16 @@ namespace ProjectMine.Tests
             Interactor.HandleDemolitionClick();
             Interactor.HandleDemolitionClick();
 
-            var blockAfter = World.GetBlock(target.x, target.y, target.z);
+            var blockAfter = CellStage.TypeOf(World, target);
+            double massAfter = CellStage.CellMass(World, target);
 
             Debug.Log($"[검증] 철거 모드 — 대상 없는 곳 좌클릭 홀드\n" +
-                      $"        블록 {originalBlock} → {blockAfter} (그대로여야 한다)\n" +
+                      $"        블록 {originalBlock} → {blockAfter}, 칸 질량 {massBefore:0.0000} → {massAfter:0.0000} (그대로여야 한다)\n" +
                       $"        굴착 진행도 {bootstrap.Miner.Progress01:0.00} (0 이어야 한다)\n" +
                       $"        철거 모드 유지={Interactor.DemolitionMode}");
 
             Assert.AreEqual(originalBlock, blockAfter, "대상 없는 곳을 철거 모드에서 눌렀는데 블록이 캐졌다");
+            Assert.AreEqual(massBefore, massAfter, 1e-12, "대상 없는 곳을 철거 모드에서 눌렀는데 칸의 밀도가 변했다");
             Assert.AreEqual(0f, bootstrap.Miner.Progress01, "굴착 진행도가 올랐다 — 철거 모드에서 굴착이 새고 있다");
             Assert.IsTrue(Interactor.DemolitionMode, "대상 없는 곳을 눌렀는데 철거 모드가 풀렸다");
             yield return null;

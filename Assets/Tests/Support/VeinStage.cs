@@ -85,6 +85,8 @@ namespace ProjectMine.Tests
         /// 추출기가 서는 칸(<see cref="Extractor.CellOf"/> = 광맥 윗면 정중앙 위)을 비운다. 자연 광맥은 파기 전엔 이 칸이 흙·돌이라 설치가 거부된다 —
         /// 플레이어가 파낸 뒤 놓는 것과 같은 무대다. 그 칸이 다른 광맥이면 게임에서도 못 파내 설치 불가이므로 false(그 광맥은 쓰지 않는다).
         /// 칸이 지표(y ≥ 0)거나 맵 밖이면 비울 게 없어 true. 광맥을 쓰는 설치 규칙이 바뀌어도 무대 준비는 이 한 곳만 고친다.
+        /// 비운 칸의 바닥은 광맥 윗면(밀도 Full → 등치면이 정확히 칸 바닥 평면)이라 추출기 자리 판정(PlacementGround)을 그대로 통과한다 —
+        /// 곡괭이로 팠을 때 남는 껍질(부분 밀도)은 일부러 재현하지 않는다(그 흐름은 VeinExtractorTests 가 진짜 미너로 판다).
         /// </summary>
         public static bool PrepareExtractorCell(VoxelWorld w, Vector3Int origin)
         {
@@ -96,9 +98,9 @@ namespace ProjectMine.Tests
         }
 
         /// <summary>
-        /// 가짜 광맥: 월드에 원점 origin 의 3x3x3 광맥을 심고(원점 표 등록 포함) 추출기 칸을 준비한다. 심기에 실패하면(범위 밖·이미 광맥이 있음) false.
-        /// production <c>VoxelWorld.PlaceVein</c> 을 그대로 감싼 얇은 호출이다.
-        /// 지금의 PlaceVein 은 옛 호환 층(SetBlock)으로 칸을 Full 로 채운다 — save-vein 병합 뒤에는 재질 전용(밀도 불변)이 되므로 이 래퍼가 그대로 따라간다.
+        /// 월드에 원점 origin 의 3x3x3 광맥을 심고(원점 표 등록 포함) 추출기 칸을 준비한다. 심기에 실패하면(범위 밖·이미 광맥이 있음) false.
+        /// production <c>VoxelWorld.PlaceVein</c> 을 그대로 감싼 얇은 호출이다. PlaceVein 은 **재질 전용**이다(밀도는 비어 있던 표본만 지층 규약값으로 — 고체는 그대로).
+        /// 광맥이 없는 곳의 원점으로 <c>InstallExtractor</c> 를 부르는 '가짜 광맥'(모델 API 는 인자를 믿는다)과 달리 이쪽은 진짜 광맥이라 조준·평탄화·세이브까지 탄다.
         /// </summary>
         public static bool Plant(VoxelWorld w, Vector3Int origin, BlockType vein)
         {

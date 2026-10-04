@@ -40,8 +40,9 @@ namespace ProjectMine.Player
                     return "인벤토리가 가득 찼다";
 
                 case MiningBlocker.Unbreakable:
-                    // 광맥도 깎을 수 없지만 이유가 다르다. B-1 에서는 추출기 설치가 막혀 있어 "[Q] 추출기" 를 띄우면 거짓 안내가 된다.
-                    return VeinDistribution.IsVein(target) ? "광맥은 깎을 수 없다" : "더 깊이 팔 수 없다";
+                    // 광맥도 깎을 수 없지만 이유가 다르다. 못 깎는다는 말 대신 무엇을 할 수 있는지 알려준다 — 광맥에는 추출기를 놓는다(SPEC 11장).
+                    // 추출기를 든 채 조준하면 설치 힌트(PlacementHint — "[Q] 휴대용 추출기" / 거부 사유)가 이 문구보다 먼저다.
+                    return VeinDistribution.IsVein(target) ? "[Q] 추출기" : "더 깊이 팔 수 없다";
 
                 case MiningBlocker.TierTooLow:
                     // 필요한 티어를 재질에서 역산한다. 암반층 A -> 철, B -> 강철.

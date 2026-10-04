@@ -141,14 +141,11 @@ namespace ProjectMine.Tests
             // 먼저 3x3x3 을 평범한 지층(Quartzite)으로 밀어 겹침을 없앤다.
             int y = WorldSettings.YOfDepth(45);
             var origin = new Vector3Int(20, y, 20);
-            for (int dy = 0; dy < VeinDistribution.VeinSize; dy++)
-            for (int dz = 0; dz < VeinDistribution.VeinSize; dz++)
-            for (int dx = 0; dx < VeinDistribution.VeinSize; dx++)
-                world.SetBlock(origin.x + dx, origin.y + dy, origin.z + dz, BlockType.Quartzite);
+            CellStage.FillBox(world, origin, Vector3Int.one * VeinDistribution.VeinSize, BlockType.Quartzite);   // 깊이 45 라 지표층 함정(y=-1)이 없다
             Assert.IsTrue(world.PlaceVein(origin, BlockType.DiamondVein), "다이아몬드 광맥을 못 심었다");
 
             var topCenter = origin + new Vector3Int(1, VeinDistribution.VeinSize, 1);
-            world.SetBlock(topCenter.x, topCenter.y, topCenter.z, BlockType.Air);   // 추출기 자리를 파낸다
+            CellStage.ClearCell(world, topCenter);   // 추출기 자리를 파낸다 — 바닥은 광맥 윗면(정수 평면)이라 평평하고 단단하다
 
             bootstrap.Inventory.Add(ItemType.ExtractorPortable, 1);
             bool ok = yard.CanInstallExtractor(origin, BlockType.DiamondVein, out string reason);
