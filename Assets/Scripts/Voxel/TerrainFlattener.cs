@@ -408,6 +408,16 @@ namespace ProjectMine.Voxel
                 int newB0 = b0 <= Iso ? FilledB0 : b0;
                 int newL0 = Mathf.Max(0, Full - newB0);
 
+                // 광산 윗면 칸(y=0): 칸 안 아래층(L0)이 맵 위쪽 하늘이라 쓸 수 없고 값이 고정이다(지표 평면의 연장, 0.25). 그 값이 이 열의 칸 바닥을 정한다 —
+                // B0 = Full - L0(0.75) 로 맞춰야 등치면이 정확히 y=0 이다. 곡괭이가 윗면을 긁어 B0 가 파이거나 솟은 열을 이렇게 되돌린다
+                // (안 그러면 PlacementGround 는 "평탄화 도구로 다듬을 수 있다" 고 하는데 도구가 "맵 밖" 이라며 거부하는 거짓 안내가 된다).
+                if (!DensityField.InRange(i, j0, k))
+                {
+                    int outsideL0 = field.DensityAt(i, j0, k);
+                    newB0 = Full - outsideL0;
+                    newL0 = outsideL0;
+                }
+
                 Propose(field, plan, i, j0 - 2, k, newB1, true);
                 Propose(field, plan, i, j0 - 1, k, newB0, true);
                 Propose(field, plan, i, j0, k, newL0, true);

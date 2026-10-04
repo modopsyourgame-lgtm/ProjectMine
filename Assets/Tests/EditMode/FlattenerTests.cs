@@ -736,6 +736,41 @@ namespace ProjectMine.Tests
         }
 
         [Test]
+        public void 광산_윗면_칸은_긁힌_바닥도_다듬을_수_있다()
+        {
+            // 광산 윗면 칸(y=0) 의 칸 안 아래층(L0)은 맵 위쪽 하늘이라 값이 고정(0.25)이다. 곡괭이가 윗면을 긁으면 바닥(B0)이 파이거나 솟는데,
+            // PlacementGround 는 "평탄화 도구로 다듬을 수 있다" 고 안내하므로 도구도 실제로 다듬어야 한다 (B-2 conveyor-machine 슬라이스가 거짓 안내를 실측).
+            var drill = Ctx(PickaxeTier.Drill);
+            var top = new Vector3Int(30, 0, 30);
+            SetMaterialCells(new Vector3Int(28, -3, 28), new Vector3Int(33, 0, 33), BlockType.Dirt);
+            PlacementGround.Base(top, out int i0, out int j0, out int k0);
+            const int Natural = DensityScale.Full * 3 / 4;   // 자연 윗면 표본 0.75
+
+            // 움푹: 한 열의 B0 가 0.4 (공기) → NoFloor
+            SetSample(top, 1, 1, -1, DensityScale.FromFloat(0.4f));
+            Assert.AreEqual(PlacementGround.Verdict.NoFloor, PlacementGround.Evaluate(F, top));
+            var dent = TerrainFlattener.TryFlatten(world, top, drill);
+            Assert.IsTrue(dent.Applied, dent.Reason);
+            Assert.AreEqual(Natural, F.DensityAt(i0 + 1, j0 - 1, k0 + 1), "움푹한 열의 바닥이 자연 윗면 값(0.75)으로 채워져야 한다");
+            Assert.AreEqual(PlacementGround.Verdict.Ok, PlacementGround.Evaluate(F, top));
+
+            // 솟음: 한 열의 B0 가 Full (등치면이 +0.083m) → Uneven → 0.75 로 되돌린다 (깎임으로 센다)
+            SetSample(top, 0, 0, -1, Full);
+            Assert.AreEqual(PlacementGround.Verdict.Uneven, PlacementGround.Evaluate(F, top));
+            var bump = TerrainFlattener.TryFlatten(world, top, drill);
+            Assert.IsTrue(bump.Applied, bump.Reason);
+            Assert.AreEqual(1, bump.CarvedSamples);
+            Assert.AreEqual(Natural, F.DensityAt(i0, j0 - 1, k0));
+            Assert.AreEqual(PlacementGround.Verdict.Ok, PlacementGround.Evaluate(F, top));
+
+            // 멱등: 이미 평평하면 아무것도 안 바뀐다
+            int revision = world.Revision;
+            var again = TerrainFlattener.TryFlatten(world, top, drill);
+            Assert.IsTrue(again.AlreadyFlat, again.Reason);
+            Assert.AreEqual(revision, world.Revision);
+        }
+
+        [Test]
         public void 거부_우선순위는_보호_경사로_서_있는_자리_맵_경계_재질_곡괭이_인벤_순이다()
         {
             // 모든 사유를 한꺼번에 건 칸에서 하나씩 풀어 나간다.
