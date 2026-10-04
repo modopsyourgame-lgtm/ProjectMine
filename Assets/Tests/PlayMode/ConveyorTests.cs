@@ -594,7 +594,7 @@ namespace ProjectMine.Tests
         // ── 5. 설치 거부 ─────────────────────────────────────────────────────
 
         [UnityTest]
-        public IEnumerator 고체_블록_위가_아니면_설치를_거부한다()
+        public IEnumerator 평평하고_단단한_바닥_위가_아니면_설치를_거부하고_사유를_준다()
         {
             var sb = new StringBuilder("[검증] 설치 가능 판정" + System.Environment.NewLine);
             sb.AppendLine("        자리                         결과   사유");
@@ -631,8 +631,28 @@ namespace ProjectMine.Tests
             var outside = new Vector3Int(-200, 0, 31);
             bool okOutside = Net.CanPlace(outside, out string whyOutside);
             sb.AppendLine($"        지면 밖 {outside}  {(okOutside ? "허용" : "거부")}   {whyOutside}");
+            // (7) 바닥이 단단하지만 평평하지 않다 — 바닥 위 첫 표본층이 0.3 (등치면 +0.107m, 허용치 0.03 밖)
+            var bumpy = Cell(23, 10, 22);
+            Carve(bumpy);
+            CellStage.HalfFill(World, bumpy, 0.3f);
+            bool okBumpy = Net.CanPlace(bumpy, out string whyBumpy);
+            sb.AppendLine($"        울퉁불퉁 {bumpy}       {(okBumpy ? "허용" : "거부")}   {whyBumpy}");
+
+            // (8) 칸 안에 요철이 칸 바닥 평면에서 0.25m 넘게 솟았다 — 칸이 막힌 것으로 본다
+            var tooHigh = Cell(24, 10, 22);
+            Carve(tooHigh);
+            CellStage.HalfFill(World, tooHigh, 0.6f);
+            bool okTooHigh = Net.CanPlace(tooHigh, out string whyTooHigh);
+            sb.AppendLine($"        0.25m 넘게 솟음 {tooHigh}  {(okTooHigh ? "허용" : "거부")}   {whyTooHigh}");
             Debug.Log(sb.ToString());
 
+            // 사유 문구는 검사 순서(막힘 → 점유 → 지지)와 PlacementGround 의 문구 그대로다
+            Assert.AreEqual(PlacementGround.NoFloorReason, whyFloating, "아래가 빈 칸의 사유");
+            Assert.AreEqual(PlacementGround.BuriedReason, whyBuried, "돌 속의 사유");
+            Assert.AreEqual(PlacementGround.UnevenReason, whyBumpy, "울퉁불퉁한 바닥의 사유");
+            Assert.AreEqual(PlacementGround.BuriedReason, whyTooHigh, "칸 안으로 솟은 요철의 사유");
+            Assert.IsFalse(okBumpy, "울퉁불퉁한 바닥에 설치됐다");
+            Assert.IsFalse(okTooHigh, "칸 안으로 솟은 바닥에 설치됐다");
             Assert.IsFalse(okFloating, "아래가 공기인데 설치됐다");
             Assert.IsFalse(okBuried, "돌 속에 설치됐다");
             Assert.IsTrue(okGood, $"정상 자리인데 거부됐다: {whyGood}");
@@ -809,6 +829,132 @@ namespace ProjectMine.Tests
             Assert.AreEqual(mergeBefore, Total(ItemType.ConveyorMerge));
             Assert.AreEqual(copperBefore, copperAfter, "실려 있던 구리가 사라졌다");
             Assert.AreEqual(1, inv.TotalCount(ItemType.CopperOre), "구리가 인벤으로 안 돌아왔다");
+            yield return null;
+        }
+
+        // ── 6-2. 지지 소실 스윕의 새 판정 (B-2) ─────────────────────────────────
+        // 설치는 엄격(평평해야 한다)하고 스윕은 느슨하다(받치는 게 남아 있으면 둔다) — 기존 지지 예외(벨트 위·지상 평지)가 먼저다.
+
+        [UnityTest]
+        public IEnumerator 수직_컨베이어_스택_리프트와_그_위_상자는_스윕이_열_번_돌아도_안_걷힌다()
+        {
+            for (int d = 9; d >= 4; d--) Carve(Cell(52, d, 52));
+            for (int d = 9; d >= 5; d--)
+                Assert.GreaterOrEqual(Net.Place(Cell(52, d, 52), ConveyorKind.Vertical, Facing.North, true), 0);
+            var boxCell = Cell(52, 4, 52);   // 리프트 맨 위 칸 바로 위 — 지형이 아니라 벨트가 받친다
+            bootstrap.Inventory.Add(ItemType.StorageBox, 1);
+            Assert.IsNotNull(Yard.InstallBox(boxCell), "무대: 벨트 위 상자");
+            int stacked = Net.Count;
+
+            int removed = 0;
+            for (int i = 0; i < 10; i++)
+            {
+                removed += Yard.SweepConveyorSupports();
+                Yard.Step(0.25f);   // 주기 스윕(0.25초)도 같이 돈다
+            }
+            removed += Yard.SweepRailSupports();
+
+            Debug.Log($"[검증] 수직 스택(리프트) 스윕 10번: 벨트 {Net.Count}/{stacked}, 걷어낸 것 {removed}, 위 상자 {Yard.BoxCount}개");
+            Assert.AreEqual(0, removed, "받쳐진 리프트를 스윕이 걷었다");
+            Assert.AreEqual(stacked, Net.Count);
+            Assert.AreEqual(1, Yard.BoxCount, "벨트 위 상자가 사라졌다");
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 평탄화한_바닥_위_벨트는_스윕이_열_번_돌아도_안_걷힌다()
+        {
+            // 비탈진 바닥(칸마다 ±0.1m 어긋남 — 설치 허용치 0.03 밖)
+            var cells = new List<Vector3Int>();
+            var first = Cell(30, TestDepth, 52);
+            CellStage.FillMaterial(World, new Vector3Int(first.x - 1, first.y - 3, first.z - 1), new Vector3Int(8, 7, 3), BlockType.WeakStone);
+            CellStage.Room(World, first, new Vector3Int(6, 2, 1), BlockType.WeakStone);
+            for (int i = 0; i < 6; i++)
+            {
+                var c = first + Vector3Int.right * i;
+                CellStage.Slope(World, c, Facing.East, 0.4f);
+                cells.Add(c);
+            }
+            World.FlushDirtyChunks();
+            Assert.IsFalse(Net.CanPlace(cells[0], out string why), "무대: 비탈진 바닥에 놓인다");
+            Assert.AreEqual(PlacementGround.UnevenReason, why, "비탈진 바닥의 거부 사유");
+
+            bootstrap.Miner.pickaxe = PickaxeTier.Steel;
+            var ctx = FlattenContext.Of(bootstrap.Miner, null);
+            foreach (var c in cells)
+            {
+                var plan = TerrainFlattener.TryFlatten(World, c, ctx);
+                Assert.IsTrue(plan.Ok, $"{c} 평탄화 거부: {plan.Reason}");
+            }
+            World.FlushDirtyChunks();
+            foreach (var c in cells)
+                Assert.GreaterOrEqual(Net.Place(c, ConveyorKind.Straight, Facing.East, true), 0, $"{c}: 평탄화한 바닥에 못 놓았다");
+
+            int removed = 0;
+            for (int i = 0; i < 10; i++)
+            {
+                removed += Yard.SweepConveyorSupports();
+                Yard.Step(0.25f);
+            }
+            Debug.Log($"[검증] 평탄화한 바닥 위 벨트 {Net.Count}/{cells.Count}: 스윕 10번에 걷어낸 것 {removed}");
+            Assert.AreEqual(0, removed, "평탄화한 바닥 위 벨트를 스윕이 걷었다");
+            Assert.AreEqual(cells.Count, Net.Count);
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 스윕은_설치보다_느슨해서_바닥이_울퉁불퉁해져도_두지만_받치는_바닥이_비면_걷는다()
+        {
+            var cell = Cell(40, TestDepth, 52);
+            CellStage.Room(World, cell, new Vector3Int(1, 2, 1), BlockType.WeakStone);
+            Assert.GreaterOrEqual(Net.Place(cell, ConveyorKind.Straight, Facing.North, true), 0);
+
+            // 바닥 한 열이 10cm 솟았다 — 설치 판정이면 거부(Uneven)지만 이미 놓인 것은 둔다
+            CellStage.Bump(World, cell, 0, 0.1f);
+            Assert.AreEqual(PlacementGround.Verdict.Uneven, PlacementGround.Evaluate(World.Field, cell), "무대: 이 바닥은 설치 판정으로는 Uneven 이다");
+            int keptUneven = Yard.SweepConveyorSupports();
+            Assert.AreEqual(0, keptUneven, "바닥이 10cm 솟았다고 이미 놓인 벨트를 걷었다 — 스윕은 느슨해야 한다");
+            Assert.IsTrue(Net.Has(cell));
+
+            // 받치는 바닥 한 열이 사라졌다 — 이제는 걷는다
+            CellStage.Notch(World, cell, 0);
+            int removed = Yard.SweepConveyorSupports();
+            Assert.AreEqual(1, removed, "받치는 바닥이 비었는데 안 걷혔다");
+            Assert.IsFalse(Net.Has(cell));
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 유휴_벨트_500개의_스윕_비용을_잰다()
+        {
+            // 폭 1 갱도 25칸 x 20줄. 깊이 6 + (r%4)*6 에 3칸 간격 — 서로 안 겹친다.
+            int placed = 0;
+            for (int r = 0; r < 20; r++)
+            {
+                var first = Cell(20, 6 + (r % 4) * 6, 2 + r * 3);
+                CellStage.Room(World, first, new Vector3Int(25, 2, 1), BlockType.WeakStone);
+                for (int i = 0; i < 25; i++)
+                    if (Net.Place(first + Vector3Int.right * i, ConveyorKind.Straight, Facing.East, true) >= 0) placed++;
+            }
+            World.FlushDirtyChunks();
+            Assert.AreEqual(500, placed, "무대: 벨트 500개");
+
+            for (int w = 0; w < 20; w++) Yard.SweepConveyorSupports();   // 워밍업
+            var times = new List<double>();
+            var sw = new Stopwatch();
+            int removed = 0;
+            for (int s = 0; s < 200; s++)
+            {
+                sw.Restart();
+                removed += Yard.SweepConveyorSupports();
+                sw.Stop();
+                times.Add(sw.Elapsed.TotalMilliseconds);
+            }
+            times.Sort();
+            double median = times[times.Count / 2], p95 = times[(int)(times.Count * 0.95)];
+            Debug.Log($"[성능] 유휴 벨트 {Net.Count}개 스윕 200회: 중앙값 {median:0.000}ms / p95 {p95:0.000}ms / 최대 {times[times.Count - 1]:0.000}ms (0.25초마다 한 번 — 프레임 비용 {median / 250.0 * 100:0.000}%)");
+            Assert.AreEqual(0, removed);
+            Assert.Less(p95, 4.0, "벨트 500개 스윕이 4ms(p95)를 넘는다");
             yield return null;
         }
 
