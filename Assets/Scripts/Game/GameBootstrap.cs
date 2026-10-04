@@ -91,8 +91,8 @@ namespace ProjectMine.Game
 
             Debug.Log($"[GameBootstrap] 시작 — {Finances}, 상환 기한 {GameClock.LoanTermDays}일" +
                       $"({GameClock.LoanTermYears}년), 곡괭이 {Pickaxes}. " +
-                      "E = 상점/사금, TAB = 인벤토리, 1~9 = 핫바, Q = 설치 / X = 철거 / R = 방향 회전, F1 = 진단 덤프" +
-                      (debugCheats ? "\n[치트 켜짐] F5 = 소지금 +10,000, F6 = 인벤 채우기, F7 = 곡괭이 전 티어, F8 = 설치물, F9 = 테스트 광맥"
+                      "E = 상점/사금, TAB = 인벤토리, 1~9 = 핫바, Q = 설치·평탄화 도구 / X = 철거 / R = 방향 회전, F1 = 진단 덤프" +
+                      (debugCheats ? "\n[치트 켜짐] F5 = 소지금 +10,000, F6 = 인벤 채우기, F7 = 곡괭이 전 티어, F8 = 설치물·평탄화 도구, F9 = 테스트 광맥"
                                    : "\n[치트 꺼짐]"));
         }
 

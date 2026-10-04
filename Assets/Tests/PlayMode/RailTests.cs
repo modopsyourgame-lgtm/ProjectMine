@@ -433,7 +433,7 @@ namespace ProjectMine.Tests
             string vendorTop = Ask("판매기", top, false);   // 지상 전용 — 광산 윗면(y=0)은 놓인다
             Assert.AreEqual("OK", vendorTop, $"판매기 {top}");
 
-            sb.AppendLine($"        경사로 구역 칸 {checkedCells}개 × 설치물 질의 — 전부 가드 문구 \"{guard}\"; 레일이 있는 표면 칸 \"{onRail}\", 그 위 칸 \"{aboveRail}\"");
+            sb.AppendLine($"        경사로 구역의 칸 × 설치물 질의 {checkedCells}번 — 전부 가드 문구 \"{guard}\"; 레일이 있는 표면 칸 \"{onRail}\", 그 위 칸 \"{aboveRail}\"");
             sb.AppendLine($"        대조군(가드가 없었다면 지형 판정이 줬을 사유, 구역 칸 {wouldBeUneven + wouldBeNoFloor + wouldBeOther}개): Uneven(\"평탄화로 다듬을 수 있다\" 거짓 안내) {wouldBeUneven} / NoFloor {wouldBeNoFloor} / 그 밖 {wouldBeOther}");
             Assert.Greater(wouldBeUneven, 0, "경사로 구역에 Uneven 칸이 하나도 없으면 이 가드가 필요한 이유(거짓 안내)를 증명할 수 없다");
             Debug.Log(sb.ToString());
