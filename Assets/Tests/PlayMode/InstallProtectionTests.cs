@@ -583,10 +583,8 @@ namespace ProjectMine.Tests
             double tickWithout = Median(tickOnly[false]), tickWith = Median(tickOnly[true]);
             double fullWithout = Median(tickAndMesh[false]), fullWith = Median(tickAndMesh[true]);
 
-            Debug.Log($"[성능] IsCellProtected: 설치물 {Net.Count}개(벨트) 기준 호출 하나 {perCallNs:0}ns, 5x5x5 = {cells.Count}칸 한 틱분 {perTickMs * 1000:0.0}us (참 {hits / rounds}칸/틱)
-" +
-                      $"       드릴 갱도 깎기 틱 {tickOnly[false].Count}+{tickOnly[true].Count}회 중앙값: 깎기 계산만 — 보호 없음 {tickWithout * 1000:0.0}us / 있음 {tickWith * 1000:0.0}us (차 {(tickWith - tickWithout) * 1000:0.0}us)
-" +
+            Debug.Log($"[성능] IsCellProtected: 설치물 {Net.Count}개(벨트) 기준 호출 하나 {perCallNs:0}ns, 5x5x5 = {cells.Count}칸 한 틱분 {perTickMs * 1000:0.0}us (참 {hits / rounds}칸/틱)\n" +
+                      $"       드릴 갱도 깎기 틱 {tickOnly[false].Count}+{tickOnly[true].Count}회 중앙값: 깎기 계산만 — 보호 없음 {tickWithout * 1000:0.0}us / 있음 {tickWith * 1000:0.0}us (차 {(tickWith - tickWithout) * 1000:0.0}us)\n" +
                       $"       깎기 + 재메쉬(프레임이 실제로 치르는 값) — 보호 없음 {fullWithout:0.000}ms / 있음 {fullWith:0.000}ms (차 {(fullWith - fullWithout) * 1000:0}us, {(fullWithout > 0 ? (fullWith / fullWithout - 1) * 100 : 0):0.0}%)");
             Assert.Greater(tickOnly[false].Count, 20, "무대: 깎기 틱이 너무 적다");
             Assert.Greater(tickOnly[true].Count, 20, "무대: 깎기 틱이 너무 적다");
