@@ -1923,8 +1923,10 @@ namespace ProjectMine.Player
 
         public const string FlattenAlreadyFlatNotice = "이미 평평하다";
 
-        [Tooltip("Q 홀드 평탄화가 한 프레임에 실제로 지형을 바꾸는 칸 수 상한. 칸 하나가 청크 경계에 걸리면 재메쉬가 최악 3.3ms 라(8청크) 넘치는 칸은 다음 프레임으로 미룬다. 근거는 DEVLOG(실측).")]
-        public int flattenMaxCellsPerFrame = 3;
+        [Tooltip("Q 홀드 평탄화가 한 프레임에 실제로 지형을 바꾸는 칸 수 상한 — 넘치는 칸은 다음 프레임으로 미룬다. 기본 4 = 계단 보간이 한 프레임에 낼 수 있는 최대 칸 수(사이 3 + 지금 1, sweepFillMaxCells=4)라 " +
+                 "기본 설정에서는 걸리지 않고, sweepFillMaxCells 를 키워도 프레임 비용이 늘지 않게 막는다. 실측(깊이 20 단단한 돌 속 가로 한 줄, 청크 경계 걸침, 재메쉬 포함): " +
+                 "비용은 칸 수가 아니라 건드린 청크 수에 비례한다 — 1~3칸 청크 4개 0.6ms / 4~8칸 청크 8개 1.1~1.3ms. 칸 하나 최악 3.3ms(S1, 병렬 CPU 경합 중 측정)를 청크 수 비율로 늘려도 4칸 < 7ms.")]
+        public int flattenMaxCellsPerFrame = 4;
 
         [Tooltip("Q 홀드 평탄화: 칸을 하나 끝낸 뒤 카메라가 이 거리(m) 안에서 그대로면 새 칸을 안 잡는다 (고정 카메라로 Q 를 쥐면 레이가 더 먼 면을 맞혀 사거리 끝까지 행진하는 폭주 방지).")]
         public float flattenHoldMoveMeters = 0.05f;
@@ -1934,6 +1936,9 @@ namespace ProjectMine.Player
 
         /// <summary>법선의 y 성분과 수평 지배 성분이 이 안으로 비슷하면 45° 비탈로 보고 직전 칸을 유지한다 (<see cref="StabilizeFlattenCell"/>).</summary>
         public const float FlattenTieBand = 0.1f;
+
+        /// <summary>히스테리시스가 직전 칸을 붙드는 반경(m) — 맞은 점이 직전 프레임의 맞은 점에서 이 안일 때만 "같은 자리를 흔들며 보는 것" 으로 본다.</summary>
+        public const float FlattenStickyMeters = 0.5f;
 
         const int flattenQueueLimit = 32;
 
@@ -1957,6 +1962,7 @@ namespace ProjectMine.Player
         /// <summary>45° 비탈 히스테리시스: 직전 평탄화 조준 칸.</summary>
         bool flattenAimRemembered;
         Vector3Int flattenAimCell;
+        Vector3 flattenAimPoint;
 
         string flattenResult;
         float flattenResultUntil;
@@ -2011,7 +2017,8 @@ namespace ProjectMine.Player
         /// <summary>
         /// **45° 비탈 흔들림 거르기.** <see cref="AimCell.FromHit"/> 의 지배 축은 정확히 45° 에서 바닥(위 칸) ↔ 옆(비탈 아래 이웃 칸)으로 뛴다 — 시선이 조금만 흔들려도 칸이 오간다
         /// (AimCellEquivalenceTests 가 센 값). 평탄화 계단이 정규적으로 만드는 모양이라 도구 쪽이 거른다: 법선의 y 성분과 수평 지배 성분이 <see cref="FlattenTieBand"/> 안으로
-        /// 비슷하면 두 후보(바닥 쪽 · 옆쪽) 중 **직전 칸과 같은 것**을 유지한다. 설치물(컨베이어·레일)은 이걸 안 탄다 — 순수 <see cref="AimCell.FromHit"/> 그대로다.
+        /// 비슷하면 두 후보(바닥 쪽 · 옆쪽) 중 **직전 칸과 같은 것**이 있고 맞은 점이 직전 점 근처(<see cref="FlattenStickyMeters"/>)일 때 직전 칸을 유지한다.
+        /// 설치물(컨베이어·레일)은 이걸 안 탄다 — 순수 <see cref="AimCell.FromHit"/> 그대로다.
         /// </summary>
         Vector3Int StabilizeFlattenCell(in AimInfo aim)
         {
@@ -2022,21 +2029,24 @@ namespace ProjectMine.Player
                 return cell;
             }
 
-            if (flattenAimRemembered && cell != flattenAimCell)
+            if (flattenAimRemembered && cell != flattenAimCell
+                && (aim.Point - flattenAimPoint).sqrMagnitude <= FlattenStickyMeters * FlattenStickyMeters)
             {
                 Vector3 n = aim.Normal;
                 float ay = Mathf.Abs(n.y);
                 float ah = Mathf.Max(Mathf.Abs(n.x), Mathf.Abs(n.z));
                 if (Mathf.Max(ay, ah) > 0.3f && Mathf.Abs(ay - ah) <= FlattenTieBand)
                 {
-                    // 바닥 우세였으면 수평 후보를, 수평 우세였으면 바닥 후보를 만들어 본다.
-                    Vector3 altNormal = ay >= ah ? new Vector3(n.x, 0f, n.z) : new Vector3(0f, n.y, 0f);
-                    Vector3Int alt = AimCell.FromHit(aim.Point, altNormal);
-                    if (alt == flattenAimCell) cell = alt;
+                    // 같은 맞은 점을 바닥으로 읽은 칸 / 옆(벽 앞)으로 읽은 칸. 직전 칸이 둘 중 하나면 그 칸을 그대로 둔다.
+                    // 맞은 점이 직전 점에서 FlattenStickyMeters 안일 때만 — 시선이 다음 칸으로 실제로 옮겨 갔는데(비탈 위 다음 칸의 "옆 읽기" 는 직전 칸과 겹친다) 붙들면 안 된다.
+                    Vector3Int floorReading = AimCell.FromHit(aim.Point, new Vector3(0f, n.y, 0f));
+                    Vector3Int sideReading = AimCell.FromHit(aim.Point, new Vector3(n.x, 0f, n.z));
+                    if (floorReading == flattenAimCell || sideReading == flattenAimCell) cell = flattenAimCell;
                 }
             }
 
             flattenAimCell = cell;
+            flattenAimPoint = aim.Point;
             flattenAimRemembered = true;
             return cell;
         }
@@ -2188,7 +2198,8 @@ namespace ProjectMine.Player
 
         /// <summary>
         /// 쓴 뒤의 결과 안내 — "평탄화 — 광석 +n". 머리 위 일부를 못 비웠으면 같은 문구(<see cref="FlattenHeadroomReason"/>)를 덧붙인다.
-        /// 1.5초(<see cref="noticeHoldSeconds"/>) 동안은 상시 안내("[Q] 평탄화 도구")가 이 결과를 덮지 않는다 — 거부 사유가 생기면 그것이 먼저다.
+        /// 1.5초(<see cref="noticeHoldSeconds"/>) 동안 방금 다듬은 칸을 그대로 보고 있으면 상시 안내가 "(이미 평평)" 대신 이 결과를 보인다 —
+        /// 다른 칸을 보면 그 칸의 예측·거부 사유가 먼저다 (<see cref="FlattenAllowedHint"/>).
         /// </summary>
         void ShowFlattenResult(int oreItems, bool headroomLimited)
         {
@@ -2205,9 +2216,11 @@ namespace ProjectMine.Player
         /// </summary>
         string FlattenAllowedHint(FlattenPlan flatten)
         {
-            if (flattenResult != null && Time.unscaledTime < flattenResultUntil) return flattenResult;
-
             bool already = flatten != null && flatten.AlreadyFlat;
+
+            // 방금 다듬은 칸을 그대로 보고 있으면 "(이미 평평)" 보다 결과("평탄화 — 광석 +n")가 더 말이 된다. 다른 칸을 보면 그 칸의 예측이 먼저다.
+            if (already && flattenResult != null && Time.unscaledTime < flattenResultUntil) return flattenResult;
+
             int ore = flatten != null && !already ? flatten.PredictedOreItems : 0;
             bool limited = flatten != null && flatten.HeadroomLimited && !already;
             int key = (already ? 1 : 0) | (limited ? 2 : 0) | (ore << 2);
