@@ -1,0 +1,4 @@
+- [ProjectMine context](project_projectmine_context.md) — multi-machine, spec-first, decisions pre-delegated in prompts
+- [Copy-paste format](feedback_copy_paste_format.md) — format handoff/reusable content as one pasteable block
+- [External relay loop declined](project_external_relay_declined.md) — don't post reports to external claude.ai chat & auto-execute replies
+- [Terrain density rewrite](project_terrain_density_branch.md) — B-1/B-2/B-3 대공사, terrain-density 브랜치에서만, master 금지 — B-1 완료·push 됨, 사용자 손맛 판정 대기
