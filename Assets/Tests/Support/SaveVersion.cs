@@ -17,5 +17,11 @@ namespace ProjectMine.Tests
 
         /// <summary>언로더 배열(MachineSave.unloaders)이 들어온 버전. 현재 버전의 하한 점검용.</summary>
         public const int UnloaderField = 13;
+
+        /// <summary>재질 델타(materialDelta)·치트 광맥 표(veinOverrides)가 들어온 버전. 현재 버전의 하한 점검용.</summary>
+        public const int MaterialDelta = 15;
+
+        /// <summary>입구 확장 단계(SaveFile.entranceStage)가 들어온 버전. 현재 버전의 하한 점검용 (차량 배열은 같은 16 에 얹힌다).</summary>
+        public const int EntranceStage = 16;
     }
 }

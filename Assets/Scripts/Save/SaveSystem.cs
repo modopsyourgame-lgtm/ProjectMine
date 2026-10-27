@@ -42,6 +42,7 @@ namespace ProjectMine.Save
         public int RestoredSamples;
         public int RestoredMaterialSamples;   // v15 재질 구간
         public int RestoredVeinOverrides;     // v15 치트 광맥 원점 표
+        public int RestoredEntranceStage;     // v16 입구 확장 단계 (월드를 복원했을 때만; 아니면 0)
         public int FileVersion;
         public double Milliseconds;
         public string Message;
@@ -175,6 +176,9 @@ namespace ProjectMine.Save
                         type = (int)veins[i].type,
                     };
             }
+
+            // 입구 확장 단계 (v16) — 파낸 모양은 위 델타가 싣고 여기는 단계 정수만이다. 월드가 없으면(리그) 기본 1단계.
+            file.entranceStage = world != null ? world.EntranceStage : EntranceStages.First;
 
             return file;
         }
@@ -608,6 +612,15 @@ namespace ProjectMine.Save
                 return report;
             }
 
+            // 입구 확장 단계(v16)도 월드를 건드리기 전에 거른다 — Generate 뒤에 발견하면 월드는 이미 새로 만들어져 굴착이 날아간 뒤다.
+            if (!EntranceStages.IsValid(file.entranceStage))
+            {
+                watch.Stop();
+                string message = $"입구 확장 단계가 손상됐다: {file.entranceStage} ({EntranceStages.First}~{EntranceStages.Last} 이어야 한다)";
+                Debug.LogError($"[세이브] 불러오기 거부 — {message}");
+                return new LoadReport { Status = LoadStatus.Corrupt, Path = report.Path, FileVersion = file.version, Message = message };
+            }
+
             // 월드를 건드리기 **전에** 델타를 전부 해독·검증한다. 깨진 델타를 Generate 뒤에 발견하면 월드는 이미
             // 처음 상태로 돌아가 굴착이 날아가고 경제·플레이어만 그대로인 어정쩡한 상태가 된다.
             VoxelDelta.Decoded decoded = null;
@@ -679,6 +692,11 @@ namespace ProjectMine.Save
                     // 치트 광맥 원점 표: 지형(밀도+재질)이 다 복원된 **뒤**에, 인벤·설치물(추출기가 이 표로 광맥을 찾는다)보다 **앞**에서 되살린다.
                     // Generate 가 표를 비웠으므로 저장된 목록으로 다시 세운다 — 재질과 안 맞는 항목은 경고하고 건너뛴다.
                     report.RestoredVeinOverrides = world.RebuildVeinOverrides(ReadVeinOverrides(file));
+
+                    // 입구 확장 단계 (v16): 지형은 위 델타가 이미 복원했다 — **정수만 세운다, 다시 파지 않는다.** 다시 파면(min 이라 멱등이긴 하지만)
+                    // 확장 뒤에 평탄화로 채운 바닥을 도로 깎는다. Generate 가 1 로 되돌려 둔 값을 파일 값으로 다시 세운다.
+                    world.SetEntranceStage(file.entranceStage);
+                    report.RestoredEntranceStage = file.entranceStage;
                 }
 
                 if (player != null)
@@ -751,7 +769,7 @@ namespace ProjectMine.Save
                 report.Milliseconds = watch.Elapsed.TotalMilliseconds;
                 report.Message = "불러왔다";
                 Debug.Log($"[세이브] 불러오기 완료 — 되돌린 표본 {report.RestoredSamples:N0}개, 재질 표본 {report.RestoredMaterialSamples:N0}개, " +
-                          $"치트 광맥 {report.RestoredVeinOverrides}개, {report.Milliseconds:0.0} ms\n        {report.Path}");
+                          $"치트 광맥 {report.RestoredVeinOverrides}개, 입구 {report.RestoredEntranceStage}단계, {report.Milliseconds:0.0} ms\n        {report.Path}");
                 return report;
             }
             catch (Exception e)

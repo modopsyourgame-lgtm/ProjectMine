@@ -4,6 +4,7 @@ using ProjectMine.Economy;
 using ProjectMine.Game;
 using ProjectMine.Items;
 using ProjectMine.Voxel;
+using ProjectMine.World;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.TestTools;
@@ -262,6 +263,7 @@ namespace ProjectMine.Tests
             Debug.Log($"[검증] 치트 꺼짐 / F7 → 반환={f7}, {b.Pickaxes}");
             Assert.IsFalse(f7, "치트가 꺼졌는데 HandleKey(F7) 가 true 를 돌려줬다");
             Assert.IsFalse(b.Pickaxes.HasAny, "치트가 꺼졌는데 곡괭이가 지급됐다");
+            Assert.AreEqual(1, b.World.EntranceStage, "치트가 꺼졌는데 F7 로 광산 입구가 넓어졌다");
 
             // 2 — 티어 전환
             bool digit2 = cheats.HandleKey(Key.Digit2);
@@ -338,5 +340,68 @@ namespace ProjectMine.Tests
             Assert.AreEqual(1, afterSecond, "도구는 단품인데 F8 을 두 번 누르니 더 들어왔다");
             Assert.AreEqual(cheats.machinesPerPress * 2, boxes, "상자 같은 설치물은 누를 때마다 는다");
         }
+
+        // --- I. F7 = 곡괭이 + 광산 입구 3단계 직행 (입구 확장) ---
+
+        /// <summary>문 단면 중심(z=31.5)에서 좌우로 쏴서 잰 폭. 문이 없으면 NaN.</summary>
+        float DoorWidthAt(float x, float y)
+        {
+            var origin = new Vector3(x, y, EntranceStages.CenterZ);
+            if (!VoxelRaycast.Raycast(bootstrap.World, origin, Vector3.back, 6f, out var lo)) return float.NaN;
+            if (!VoxelRaycast.Raycast(bootstrap.World, origin, Vector3.forward, 6f, out var hi)) return float.NaN;
+            return hi.Point.z - lo.Point.z;
+        }
+
+        [UnityTest]
+        public IEnumerator F7_키가_입구를_돈과_순서_없이_3단계까지_파고_두_번_눌러도_안전하다()
+        {
+            var cheats = bootstrap.Cheats;
+            var world = bootstrap.World;
+            Assert.AreEqual(0, bootstrap.Finances.Money, "무대: 돈이 없어도 팔 수 있어야 한다");
+            Assert.AreEqual(1, world.EntranceStage);
+            yield return null;
+
+            Assert.IsTrue(cheats.HandleKey(Key.F7));
+            world.FlushDirtyChunks();
+            float width = DoorWidthAt(16.5f, -3.5f);
+            Debug.Log($"[검증] F7 입구 직행: 단계 {world.EntranceStage}, 소지금 {bootstrap.Finances.Money} (그대로), 문 폭 {width:0.00} (설계 {EntranceStages.DoorWidth(3):0.0})");
+            Assert.AreEqual(3, world.EntranceStage, "F7 이 입구를 3단계로 안 팠다");
+            Assert.AreEqual(0, bootstrap.Finances.Money, "치트가 돈을 가져갔다");
+            Assert.AreEqual(EntranceStages.DoorWidth(3), width, 0.04f, "3단계 문 폭이 아니다");
+            Assert.IsTrue(bootstrap.Pickaxes.Owns(PickaxeTier.Drill), "곡괭이 지급이 사라졌다");
+
+            // 두 번 눌러도 지형이 안 바뀐다
+            var density = (ushort[])world.Field.Density.Clone();
+            int revision = world.Revision;
+            Assert.IsTrue(cheats.HandleKey(Key.F7));
+            Assert.AreEqual(3, world.EntranceStage);
+            Assert.AreEqual(revision, world.Revision, "이미 3단계인데 F7 이 지형을 또 건드렸다");
+            CollectionAssert.AreEqual(density, world.Field.Density);
+        }
+
+        [UnityTest]
+        public IEnumerator F7_입구_직행은_설치물이_막으면_파지_않고_사유를_로그로_남긴다()
+        {
+            var world = bootstrap.World;
+            var yard = bootstrap.Yard;
+            // 문 위 칸의 상자 (지지 칸이 문 맨 윗 표본 행에 걸린다)
+            var above = new Vector3Int(16, -2, (int)SurfaceWorld.LaneZ);
+            CellStage.Room(world, above, new Vector3Int(1, 2, 1));
+            world.FlushDirtyChunks();
+            bootstrap.Inventory.Add(ItemType.StorageBox, 1);
+            Assert.IsNotNull(yard.InstallBox(above), "무대: 문 위 상자");
+            var density = (ushort[])world.Field.Density.Clone();
+            int revision = world.Revision;
+            yield return null;
+
+            LogAssert.Expect(LogType.Log, new System.Text.RegularExpressions.Regex(@"\[치트\] 광산 입구를 3단계로 넓히지 못했다 — 상자가 있어서 입구를 넓힐 수 없다 \(칸 16, -2, 31\)"));
+            Assert.IsTrue(bootstrap.Cheats.HandleKey(Key.F7));
+
+            Assert.AreEqual(1, world.EntranceStage, "설치물이 막는데 F7 이 입구를 팠다");
+            Assert.AreEqual(revision, world.Revision);
+            CollectionAssert.AreEqual(density, world.Field.Density, "거부했는데 지형이 바뀌었다");
+            Assert.IsTrue(bootstrap.Pickaxes.Owns(PickaxeTier.Drill), "입구가 거부돼도 곡괭이는 지급돼야 한다");
+        }
+
     }
 }

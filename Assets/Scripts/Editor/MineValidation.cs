@@ -123,6 +123,9 @@ namespace ProjectMine.EditorTools
             ("strata", BuildStrataScene),
             ("tiers", BuildTiersScene),
             ("entrance", BuildEntranceScene),
+            ("entrance_stage1", () => BuildEntranceStageScene(1)),
+            ("entrance_stage2", () => BuildEntranceStageScene(2)),
+            ("entrance_stage3", () => BuildEntranceStageScene(3)),
         };
 
         /// <summary>
@@ -1044,6 +1047,89 @@ namespace ProjectMine.EditorTools
                 Position = new Vector3(-12f, 1.56f, rampZ),
                 LookAt = new Vector3(8f, -1.5f, rampZ),
                 Caption = "지상 평지(x=-12)에서 광산 입구 쪽을 본 모습 — 지상 박스 바닥(초록)과 광산 지표(흙)가 y=0 에서 이어진다",
+            });
+            return s;
+        }
+
+        // ── 장면: 입구 확장 단계별 (80~82) ──
+
+        /// <summary>
+        /// 입구 확장 1/2/3단계 — 같은 카메라 자리(착지에서 끝 벽을 보는 각도 + 트렌치 위에서 내려다보는 각도 + 스케일 기준 상자 각도)를 단계마다 찍어 비교한다.
+        /// 확장은 상점이 쓰는 것과 같은 코드(<see cref="EntranceExpander.TryExpand"/>, 순서대로)로 판다. 3컷째의 상자는 차량 자리표시자가 아니라
+        /// **명세 크기(VehicleSpec.BodySize) 상자**다 — 문이 그 차량에게 얼마나 큰지 눈으로 보려는 스케일 기준이다 (실제 모델은 나중에 따로 만든다).
+        /// </summary>
+        static TerrainScene BuildEntranceStageScene(int stage)
+        {
+            var s = NewTerrainScene($"entrance_stage{stage}");
+
+            var surfaceGo = new GameObject("SurfaceWorld");
+            surfaceGo.transform.SetParent(s.Root.transform, false);
+            var surface = surfaceGo.AddComponent<SurfaceWorld>();
+            surface.Build(s.World);
+
+            for (int st = EntranceStages.First + 1; st <= stage; st++)
+            {
+                var plan = EntranceExpander.TryExpand(s.World, st, default);
+                if (!plan.Applied) throw new InvalidOperationException($"입구 {st}단계 확장이 거부됐다: {plan.Reason}");
+                Debug.Log($"[검증] 입구 {st}단계({EntranceStages.Name(st)}): 문 {EntranceStages.DoorWidth(st):0.#} x {EntranceStages.DoorHeight(st):0.#}m, " +
+                          $"바뀐 표본 {plan.ChangeCount:N0}개, 깎은 부피 {plan.RemovedVolume:0.0} m³");
+            }
+            s.World.FlushDirtyChunks();
+
+            const float z = 31.5f;
+            string tag = $"입구 {stage}단계({EntranceStages.Name(stage)})";
+            string number = (80 + stage - 1).ToString();
+            float eyeY = EntranceStages.FloorY + EyeHeight;   // 착지면 위 눈높이
+
+            s.Shots.Add(new ShotSpec
+            {
+                File = $"{number}_entrance_stage{stage}_wall.png",
+                Position = new Vector3(11.3f, eyeY, z),
+                LookAt = new Vector3(15.2f, EntranceStages.FloorY + 1.1f, z),
+                Fov = 70f,
+                Caption = $"{tag}: 착지 시작(x=11.3, 눈높이 1.56m)에서 끝 벽(x=15)을 본 모습" +
+                          (stage > 1 ? $" — 문 폭 {EntranceStages.DoorWidth(stage):0.#}m x 높이 {EntranceStages.DoorHeight(stage):0.#}m" : " — 문 없음, 닫힌 벽"),
+            });
+            s.Shots.Add(new ShotSpec
+            {
+                File = $"{number}b_entrance_stage{stage}_above.png",
+                Position = new Vector3(5.0f, 4.5f, z),
+                LookAt = new Vector3(15.3f, -4.2f, z),
+                Fov = 65f,
+                Caption = $"{tag}: 트렌치 위(x=5, 높이 4.5m)에서 경사로·착지·끝 벽을 내려다본 모습",
+            });
+
+            // 스케일 기준 상자: 단계가 맞는 차량의 명세 크기 상자를 문 입구에 세운다 (1단계는 트럭 — 문이 없어 벽 앞에 선다).
+            VehicleKind kind = stage >= 3 ? VehicleKind.LargeTruck : stage == 2 ? VehicleKind.Atv : VehicleKind.LargeTruck;
+            Vector3 body = VehicleSpec.BodySize(kind);                       // (폭, 높이, 길이)
+            float centerX = stage == 1 ? 15f - body.z * 0.5f - 0.05f        // 벽 앞
+                                       : 15f + body.z * 0.5f;               // 문 안쪽으로 한 차체 길이
+            GameObject box = null;
+            s.Shots.Add(new ShotSpec
+            {
+                File = $"{number}c_entrance_stage{stage}_scale.png",
+                // 1단계는 문이 없어 상자(3m)가 끝 벽 바로 앞(x≈12~15)에 서므로 착지 시작(x=11.3)에서는 화면을 다 가린다 — 경사로 중턱(x=6, 눈높이 1.56m)에서 멀리 본다.
+                Position = stage == 1 ? new Vector3(6.0f, -2.222f + EyeHeight, z - 0.4f) : new Vector3(11.3f, eyeY + 0.5f, z - 0.4f),
+                LookAt = stage == 1 ? new Vector3(14.0f, EntranceStages.FloorY + 1.2f, z) : new Vector3(15.5f, EntranceStages.FloorY + 1.2f, z),
+                Fov = 70f,
+                Caption = $"{tag}: {VehicleSpec.DisplayName(kind)} 명세 크기 상자({body.x:0.#} x {body.y:0.#} x {body.z:0.#}m, 폭·높이·길이)를 " +
+                          (stage == 1 ? "끝 벽 앞에 세우고 경사로 중턱(x=6)에서 본 모습 — 문이 없어 들어갈 수 없다" : "문 안에 세운 모습 — 스케일 기준일 뿐 충돌 몸체(폭의 85%)가 아니다"),
+                Prepare = () =>
+                {
+                    box = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    box.name = "ScaleBox";
+                    box.transform.SetParent(s.Root.transform, false);
+                    UnityEngine.Object.DestroyImmediate(box.GetComponent<Collider>());
+                    box.GetComponent<Renderer>().sharedMaterial = surface.CreateUnlitMaterial(VehicleSpec.BodyColor(kind));
+                    box.transform.localScale = body;
+                    // 길이 축(local z)이 +X 를 보도록 yaw 90°, 발바닥 = 착지면
+                    box.transform.SetPositionAndRotation(new Vector3(centerX, EntranceStages.FloorY + body.y * 0.5f, z), Quaternion.Euler(0f, 90f, 0f));
+                },
+                Cleanup = () =>
+                {
+                    if (box != null) UnityEngine.Object.DestroyImmediate(box);
+                    box = null;
+                },
             });
             return s;
         }

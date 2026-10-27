@@ -205,6 +205,46 @@ namespace ProjectMine.Economy
         /// </summary>
         public const int FlattenerPrice = 500;
 
+        /// <summary>
+        /// 광산 입구 확장 2단계(ATV 크기) / 3단계(트럭 크기) 가격 — **임시값**이다 ("가격·밸런스 전체 재조정은 하지 않는다" 지시에 따라 새 상품이라 값이 필요해 잡았다).
+        /// 근거는 진행 순서다: 입구를 넓혀야 차가 들어가므로 차를 사기 전후에 사는 투자로 읽혀야 한다 — 2단계 2,000 은 컨테이너(2,000)와 같은 자리(후반 자동화 라인의 종착지 값),
+        /// 3단계 5,000 은 강철 곡괭이(4,000) 위·대형 추출기(6,000) 아래이면서 소형 트럭(6,000)보다 싸다(2,000 < 5,000 < 6,000).
+        /// 한 번 사면 끝이고 되팔 수 없다 (지형을 판 것이라 인벤 아이템이 아니다). 앞 단계를 먼저 사야 다음 단계를 살 수 있다.
+        /// </summary>
+        public const int EntranceStage2Price = 2000;
+        public const int EntranceStage3Price = 5000;
+
+        /// <summary>입구 확장 단계(2~3)의 가격. 1단계(기본)나 범위 밖이면 0.</summary>
+        public static int EntranceStagePrice(int stage)
+        {
+            switch (stage)
+            {
+                case 2: return EntranceStage2Price;
+                case 3: return EntranceStage3Price;
+                default: return 0;
+            }
+        }
+
+        /// <summary>
+        /// 차량 가격 — **임시값**이다 (밸런스 전체 재조정은 하지 않는다). ATV 2,500 / 소형 트럭 6,000 / 대형 트럭 12,000.
+        /// 수레(400)·컨테이너(2,000)·드릴(20,000) 사이에서 칸 수(15 / 50 / 100)가 늘수록 비싸고, 입구 단계(2,000 / 5,000)와 한 묶음으로 읽히게 잡았다:
+        /// ATV 는 2단계 입구와 같은 자리, 트럭은 3단계 입구 위. 재판매는 다른 장비와 같은 70%.
+        /// </summary>
+        public const int AtvPrice = 2500;
+        public const int SmallTruckPrice = 6000;
+        public const int LargeTruckPrice = 12000;
+
+        public static int VehiclePrice(VehicleKind kind)
+        {
+            switch (kind)
+            {
+                case VehicleKind.Atv: return AtvPrice;
+                case VehicleKind.SmallTruck: return SmallTruckPrice;
+                case VehicleKind.LargeTruck: return LargeTruckPrice;
+                default: return 0;
+            }
+        }
+
         /// <summary>SPEC 7장 장비 판매가 = 구매가의 70%.</summary>
         public static int PickaxeResale(PickaxeTier tier) =>
             Mathf.FloorToInt(PickaxePrice(tier) * EquipmentResaleRate);

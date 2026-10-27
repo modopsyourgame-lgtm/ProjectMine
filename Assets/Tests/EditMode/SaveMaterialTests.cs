@@ -488,18 +488,19 @@ namespace ProjectMine.Tests
         // ── 버전 · 지문 ──────────────────────────────────────────────
 
         [Test]
-        public void 현재_세이브_버전은_15이고_14_이하_파일은_거부한다()
+        public void 현재_세이브_버전은_16이고_15_이하_파일은_거부한다()
         {
-            Assert.AreEqual(15, SaveFormat.CurrentVersion, "B-2 는 세이브 버전을 15 로 올린다");
-            Assert.AreEqual("save01-density.json", SaveFormat.FileName, "파일 이름은 그대로 — B-1 의 v14 저장본은 거부되고 다음 저장이 덮어쓴다");
+            Assert.AreEqual(16, SaveFormat.CurrentVersion, "입구 확장은 세이브 버전을 16 으로 올린다");
+            Assert.AreEqual("save01-density.json", SaveFormat.FileName, "파일 이름은 그대로 — 옛 v14·v15 저장본은 거부되고 다음 저장이 덮어쓴다");
 
             var file = SaveSystem.Capture(world, null, null, null, null, null, null, out _);
-            Assert.AreEqual(15, file.version);
+            Assert.AreEqual(16, file.version);
             string json = JsonUtility.ToJson(file, prettyPrint: true);
             StringAssert.Contains("\"materialDelta\"", json);
             StringAssert.Contains("\"veinOverrides\"", json);
+            StringAssert.Contains("\"entranceStage\"", json);
 
-            foreach (int old in new[] { 14, 13, 1 })
+            foreach (int old in new[] { 15, 14, 13, 1 })
             {
                 file.version = old;
                 File.WriteAllText(tempPath, JsonUtility.ToJson(file, prettyPrint: true));
@@ -509,7 +510,7 @@ namespace ProjectMine.Tests
                 Assert.AreEqual(old, report.FileVersion);
                 Assert.IsNull(loaded);
                 StringAssert.Contains(old.ToString(), report.Message);
-                StringAssert.Contains("15", report.Message);
+                StringAssert.Contains("16", report.Message);
             }
         }
 

@@ -15,6 +15,9 @@ namespace ProjectMine.Tests
             Assert.AreEqual(SaveFormat.CurrentVersion, SaveVersion.Expected);
             Assert.GreaterOrEqual(SaveVersion.Expected, SaveVersion.DensityTerrain, "현재 버전이 B-1 밀도 지형 버전 아래로 내려갈 수 없다");
             Assert.Greater(SaveVersion.DensityTerrain, SaveVersion.UnloaderField);
+            Assert.Greater(SaveVersion.MaterialDelta, SaveVersion.DensityTerrain);
+            Assert.Greater(SaveVersion.EntranceStage, SaveVersion.MaterialDelta);
+            Assert.GreaterOrEqual(SaveVersion.Expected, SaveVersion.EntranceStage, "현재 버전이 입구 단계 버전 아래로 내려갈 수 없다");
         }
     }
 }

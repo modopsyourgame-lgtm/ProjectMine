@@ -10,7 +10,8 @@ namespace ProjectMine.Economy
     /// 상점/은행 거래 로직. UI 와 분리해 뒀기 때문에 씬 없이 테스트할 수 있다.
     ///
     /// SPEC 7장: 이자 없음, 장비 판매가 = 구매가의 70%.
-    /// SPEC 4장: 곡괭이 3티어만 판다. 광산 입구 확장은 1단계 범위 밖이다.
+    /// SPEC 4장: 곡괭이 3티어만 판다 (이후 설치물·장비가 카탈로그에 늘었다).
+    /// 광산 입구 확장(ATV 크기 → 트럭 크기)은 카탈로그 상품이 아니라 별도 행이다 — 아래 "광산 입구 확장" 절.
     /// </summary>
     public class Shop
     {
@@ -347,6 +348,101 @@ namespace ProjectMine.Economy
             rack.Remove(tier);
             finances.Earn(payout);
             return payout;
+        }
+
+        // --- 광산 입구 확장 ---
+        //
+        // 입구 확장(ATV 크기 → 트럭 크기)은 인벤 아이템이 아니라 **지형을 판 것**이라 ShopCatalog.All(전부 "인벤 슬롯 1개를 쓰고 70% 로 팔리는 장비")에 넣지 않는다 —
+        // 그 가정에 기대는 테스트(구매 버튼·재판매·슬롯 수)가 깨지고, 되팔 수도 없다. 별도 행 (ShopView 의 "광산 입구") 과 아래 API 가 이 상품의 전부다.
+        // Economy 는 World 를 모르므로 월드 쪽 판단은 콜백으로 받는다 (CartPlaced 와 같은 방식, GameBootstrap 이 잇는다).
+        // 콜백이 없으면 (콜백 없이 만든 순수 클래스 테스트) 입구는 1단계 그대로고 아무것도 못 산다 — null 에 안전하다.
+
+        /// <summary>지금 입구 단계 (1~3, <c>VoxelWorld.EntranceStage</c>). 콜백이 없으면 1.</summary>
+        public Func<int> EntranceStage { get; set; }
+
+        /// <summary>
+        /// 그 단계를 지금 사면 월드가 거부하는 이유 — **미리보기**다 (지형을 안 판다). 거부가 아니면 null.
+        /// 상점 UI 가 버튼 옆 안내를 그리려고 부른다 (설치물이 있다 / 광맥이 있다 / 인벤이 가득 차서 광석을 받을 수 없다 ...). 콜백이 없으면 null.
+        /// </summary>
+        public Func<int, string> EntranceBlockReason { get; set; }
+
+        /// <summary>
+        /// 그 단계로 입구를 **실제로 판다**. 거부 사유를 돌려주고 (지형·광석 불변), 성공이면 null. 돈은 여기서 안 만진다 — <see cref="TryBuyEntrance(int, out string)"/> 가
+        /// 돈을 확인한 뒤 이걸 부르고, 성공했을 때만 차감한다.
+        /// </summary>
+        public Func<int, string> ExpandEntrance { get; set; }
+
+        /// <summary>입구를 샀을 때 (또는 치트가 팠을 때 <see cref="NotifyEntranceChanged"/>). 열려 있는 상점 UI 가 듣고 새로 그린다.</summary>
+        public event Action EntranceChanged;
+
+        public void NotifyEntranceChanged() => EntranceChanged?.Invoke();
+
+        public int CurrentEntranceStage => EntranceStage != null ? EntranceStage() : EntranceStages.First;
+
+        /// <summary>다음에 살 수 있는 단계 (현재 + 1). 마지막 단계까지 샀으면 0.</summary>
+        public int NextEntranceStage
+        {
+            get
+            {
+                int current = CurrentEntranceStage;
+                return current < EntranceStages.Last ? current + 1 : 0;
+            }
+        }
+
+        public static int EntrancePrice(int stage) => EntranceStages.Price(stage);
+
+        /// <summary>
+        /// 왜 못 사는가 (짧은 문구). 살 수 있으면 null. 순서: 단계 번호 → 이미 보유 → 앞 단계 → **돈** → **월드 사유**.
+        /// 돈을 월드보다 먼저 본다 — 상점이 돈을 확인한 뒤에야 월드에 묻는다 (월드가 거부하면 돈은 안 빠진다).
+        /// </summary>
+        public string EntranceBuyBlock(int stage)
+        {
+            if (!EntranceStages.IsExpandable(stage)) return EntranceUnavailable;
+            int current = CurrentEntranceStage;
+            if (current >= stage) return EntranceOwned;
+            if (stage > current + 1) return EntranceNeedsPrevious;
+            if (finances.Money < EntranceStages.Price(stage)) return EntranceNoMoney;
+            if (ExpandEntrance == null) return EntranceUnavailable;
+            return EntranceBlockReason?.Invoke(stage);
+        }
+
+        public const string EntranceOwned = "보유 중";
+        public const string EntranceNeedsPrevious = "앞 단계 필요";
+        public const string EntranceNoMoney = "돈 부족";
+        public const string EntranceUnavailable = "입구를 넓힐 수 없다";
+
+        public bool CanBuyEntrance(int stage) => EntranceBuyBlock(stage) == null;
+
+        /// <summary>다음 단계를 산다. <see cref="TryBuyEntrance(int, out string)"/> 의 짧은 길.</summary>
+        public bool TryBuyEntrance(out string reason) => TryBuyEntrance(NextEntranceStage, out reason);
+
+        /// <summary>
+        /// 입구를 그 단계로 넓힌다. 순서: 단계·보유·순서 → **돈 확인** → 월드가 판다 (거부하면 사유를 돌려주고 **돈은 안 빠진다**) → 성공하면 **그때** 차감.
+        /// 성공이면 true 와 reason = null, 아니면 false 와 한국어 사유. 광석이 나오면 월드 쪽이 인벤에 넣는다 (굴착·평탄화와 같은 회계).
+        /// </summary>
+        public bool TryBuyEntrance(int stage, out string reason)
+        {
+            reason = null;
+            if (!EntranceStages.IsExpandable(stage)) { reason = EntranceUnavailable; return false; }
+
+            int current = CurrentEntranceStage;
+            if (current >= stage) { reason = EntranceOwned; return false; }
+            if (stage > current + 1) { reason = EntranceNeedsPrevious; return false; }
+
+            int price = EntranceStages.Price(stage);
+            if (finances.Money < price) { reason = EntranceNoMoney; return false; }
+            if (ExpandEntrance == null) { reason = EntranceUnavailable; return false; }
+
+            reason = ExpandEntrance(stage);
+            if (reason != null) return false;   // 월드가 거부했다 — 돈은 아직 안 빠졌다
+
+            if (!finances.TrySpend(price))
+            {
+                // 위에서 확인했고 월드 쪽은 돈을 안 만진다 — 일어날 수 없다. 일어나면 이미 판 지형을 되돌릴 길이 없으니 크게 알린다.
+                UnityEngine.Debug.LogError($"[상점] 입구 {stage}단계를 팠는데 돈이 모자라 차감하지 못했다 (소지금 {finances.Money}, 가격 {price}) — 확인과 차감 사이에 돈이 바뀌었다.");
+            }
+            EntranceChanged?.Invoke();
+            return true;
         }
 
         // --- 대출 ---

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Diagnostics;
+using ProjectMine.World;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
 
@@ -102,6 +103,26 @@ namespace ProjectMine.Voxel
             }
         }
 
+        /// <summary>
+        /// 광산 입구 확장 단계 (1~3, <see cref="EntranceStages"/>). 1 = 사람 크기(기본), 2 = ATV 크기, 3 = 트럭 크기.
+        /// 파낸 **모양**은 밀도 델타가 이미 복원하지만 "몇 단계까지 샀나" 는 밀도로 역추정할 수 없다 (플레이어가 같은 자리를 손으로 파도 모양이 같다) —
+        /// 그래서 치트 광맥 표(<see cref="VeinOverrides"/>)처럼 월드가 따로 들고 세이브가 명시적으로 저장한다 (SaveFile.entranceStage).
+        /// <see cref="Generate"/> 가 1 로 되돌린다 — 새로 만든 처음 상태엔 확장이 없다. 올리는 것은 <see cref="EntranceExpander"/> 와 세이브 불러오기뿐이다.
+        /// **처음 상태 지형(생성 결과·지문)은 이 값과 무관하다** — 확장은 생성 뒤의 일반 편집(= 델타)이다.
+        /// </summary>
+        public int EntranceStage { get; private set; } = EntranceStages.First;
+
+        /// <summary>
+        /// 입구 단계 정수만 세운다 (지형은 안 건드린다). 확장 자체는 <see cref="EntranceExpander"/> 가 하고, 세이브 불러오기는 델타가 이미 복원한 지형 위에
+        /// 이 정수만 세운다 — 다시 파면 그 뒤에 평탄화로 채운 바닥을 도로 깎는다. 범위 밖(1~3 아님)이면 예외.
+        /// </summary>
+        public void SetEntranceStage(int stage)
+        {
+            if (!EntranceStages.IsValid(stage))
+                throw new System.ArgumentOutOfRangeException(nameof(stage), stage, "입구 단계는 1~3 이다");
+            EntranceStage = stage;
+        }
+
         /// <summary>직전 FlushDirtyChunks 에서 실제로 다시 만든 청크 수. 성능 로그용.</summary>
         public int LastRebuiltChunkCount { get; private set; }
 
@@ -133,6 +154,7 @@ namespace ProjectMine.Voxel
             // 새로 만든 처음 상태에는 치트 광맥이 없다. 안 지우면 두 번째 Generate 뒤에 옛 원점이 표에 남아
             // "광맥은 없는데 추출기를 얹을 수 있는" 거짓 조회가 된다 (표를 되살리는 건 세이브 불러오기 — RebuildVeinOverrides).
             veinOverrides.Clear();
+            EntranceStage = EntranceStages.First;   // 같은 이유 — 처음 상태엔 입구 확장이 없다 (불러오기가 파일 값을 다시 세운다)
 
             var sw = Stopwatch.StartNew();
             TerrainGenerator.Generate(Field, seed);

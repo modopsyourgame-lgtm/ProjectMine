@@ -337,6 +337,35 @@ namespace ProjectMine.World
             return false;
         }
 
+        /// <summary>
+        /// 이 칸을 차지한 설치물 이름 — **입구 확장이 지형을 깎기 전에 묻는다** (<see cref="EntranceExpander"/>, 사유 문구에 이름·칸 좌표가 들어간다).
+        /// <see cref="OccupantOf"/> 가 컨베이어를 안 보고 <see cref="IsCellProtected"/> 가 입구 경사로 표면 추종 레일을 일부러 빼는 것과 달리,
+        /// 여기는 **컨베이어와 표면 추종 레일까지 전부** 센다 — 확장이 그 칸의 표본을 깎으면 박스가 받치는 레일이라도 라인이 끊기기 때문이다. 없으면 null.
+        /// </summary>
+        public string BlockingInstallName(Vector3Int cell)
+        {
+            if (Conveyors != null && Conveyors.Has(cell)) return "컨베이어";
+            return OccupantOf(cell);   // 상자·추출기·레버·하역장·판매기·언로더·용광로·주조기·조합기·레일(표면 추종 포함)
+        }
+
+        /// <summary>
+        /// 이 칸이 **차량이 못 지나는 장애물**인가 — 컨베이어 + 모든 설치물 사전 + 레일 (설계: 설치물은 높이와 무관하게 칸 전체 높이의 벽이다, 0.08m 레일도 막는다).
+        /// **입구 경사로 표면 추종 레일(<see cref="RailKind.SurfaceRamp"/>)은 장애물이 아니다** — 경사로는 차량이 지나가는 길이다 (결정으로 기록).
+        /// 설치물이 하나도 없으면 사전 조회 없이 곧바로 false 다 (차량이 서브스텝마다 칸 100~125개를 묻는 비용을 지운다).
+        /// <see cref="IsCellProtected"/> 의 "그 칸에 설치물이 선 칸" 판정(<see cref="HasInstallAt"/>)의 공개판 — 지지 칸·경사 레일 출구는 포함하지 않는다.
+        /// </summary>
+        public bool HasObstacleAt(Vector3Int cell)
+        {
+            if (!HasAnyInstall) return false;
+            return HasInstallAt(cell);
+        }
+
+        /// <summary>설치물(컨베이어·레일 포함)이 하나라도 있는가. <see cref="HasObstacleAt"/> 의 얼리아웃 — 개수 필드 몇 개를 더할 뿐이라 싸다.</summary>
+        public bool HasAnyInstall =>
+            (Conveyors != null && Conveyors.Count > 0) || (Rails != null && Rails.Count > 0) ||
+            boxAt.Count > 0 || extractorCells.Count > 0 || leverAt.Count > 0 || dockAt.Count > 0 ||
+            vendorAt.Count > 0 || unloaderAt.Count > 0 || furnaceAt.Count > 0 || casterAt.Count > 0 || combinerAt.Count > 0;
+
         /// <summary>레일 설치 판정용 — 레일 자신은 RailNetwork 가 이미 보므로 벨트까지만.</summary>
         string RailOccupantOf(Vector3Int cell)
         {

@@ -91,8 +91,8 @@ namespace ProjectMine.Game
 
             Debug.Log($"[GameBootstrap] 시작 — {Finances}, 상환 기한 {GameClock.LoanTermDays}일" +
                       $"({GameClock.LoanTermYears}년), 곡괭이 {Pickaxes}. " +
-                      "E = 상점/사금, TAB = 인벤토리, 1~9 = 핫바, Q = 설치·평탄화 도구 / X = 철거 / R = 방향 회전, F1 = 진단 덤프" +
-                      (debugCheats ? "\n[치트 켜짐] F5 = 소지금 +10,000, F6 = 인벤 채우기, F7 = 곡괭이 전 티어, F8 = 설치물·평탄화 도구, F9 = 테스트 광맥"
+                      "E = 상점/사금(광산 입구 확장 포함), TAB = 인벤토리, 1~9 = 핫바, Q = 설치·평탄화 도구 / X = 철거 / R = 방향 회전, F1 = 진단 덤프" +
+                      (debugCheats ? "\n[치트 켜짐] F5 = 소지금 +10,000, F6 = 인벤 채우기, F7 = 곡괭이 전 티어 + 광산 입구 3단계, F8 = 설치물·평탄화 도구, F9 = 테스트 광맥"
                                    : "\n[치트 꺼짐]"));
         }
 
@@ -264,6 +264,11 @@ namespace ProjectMine.Game
             Cheats.Inventory = Inventory;
             Cheats.Pickaxes = Pickaxes;
             Cheats.World = World;
+
+            // F7 의 입구 확장 (돈·순서 무시하고 3단계까지) — 상점과 같은 설치물 질의·광석 회계를 쓴다. 판 뒤엔 열려 있는 상점 UI 를 새로 그린다.
+            Cheats.Yard = Yard;
+            Cheats.Ore = Miner != null ? Miner.Ore : null;
+            Cheats.EntranceForced = () => Shop?.NotifyEntranceChanged();
 
             // 곡괭이 1/2/3 은 DebugCheats 가 PickaxeRack 을 거쳐 처리한다.
             // PlayerMiner 쪽 경로는 랙을 건너뛰어서 상점 표시와 어긋나므로 켜지 않는다.
@@ -457,6 +462,8 @@ namespace ProjectMine.Game
             // 상점이 "수레가 설치돼 있는가" 를 물을 수 있게 연결한다 — 인벤에 없어도 설치돼 있으면 두 대째를 막는다.
             Shop.CartPlaced = () => Yard != null && Yard.CartPlaced;
 
+            WireEntrance();
+
             Interactor.yard = Yard;
             // 굴착 보호 (B-2): 설치물이 선 칸과 그 아래 지지 바닥은 곡괭이·드릴 구가 깎지 않는다. Yard 는 BuildPlayer 보다 늦게 만들어져 여기서 잇는다.
             if (Miner != null) Miner.Protection = Yard;
@@ -542,6 +549,53 @@ namespace ProjectMine.Game
         }
 
         readonly List<Inventory> nearbyStorages = new List<Inventory>(4);
+
+        // ── 광산 입구 확장 (상점 별도 행) ──
+
+        /// <summary>입구 확장 계획 객체 — 미리보기(상점 UI 를 그릴 때마다)와 실행이 같은 것을 재사용한다 (<see cref="EntranceExpander.Plan"/> 이 매번 처음 상태로 되돌린다).</summary>
+        readonly EntrancePlan entrancePlan = new EntrancePlan();
+
+        /// <summary>설치물 이름 질의 — 메서드 그룹을 질의마다 새로 만들지 않게 한 번만 만든다.</summary>
+        System.Func<Vector3Int, string> installNameAt;
+
+        /// <summary>
+        /// 입구 확장이 읽는 바깥 상태: 광석을 받을 플레이어 인벤, 굴착·평탄화와 **같은** 광석 회계(<c>PlayerMiner.Ore</c>),
+        /// 설치물 질의(보호 칸 + 이름 — 컨베이어·입구 경사로 표면 추종 레일까지). 차량 훅(<c>VehicleAt</c>)은 차량 단계(3단계)가 채운다.
+        /// </summary>
+        EntranceContext EntranceCtx() => new EntranceContext
+        {
+            Inventory = Inventory,
+            Ore = Miner != null ? Miner.Ore : null,
+            Protection = Yard,
+            InstallNameAt = installNameAt,
+        };
+
+        /// <summary>
+        /// 상점의 입구 콜백을 월드·야드에 잇는다 (<c>Shop.CartPlaced</c> 와 같은 방식 — Economy 는 World 를 모른다).
+        /// 판정과 파기는 <see cref="EntranceExpander"/> 가 하고, 돈은 <c>Shop.TryBuyEntrance</c> 가 만진다 (월드가 거부하면 돈은 안 빠진다).
+        /// 구매가 성공하면 <c>Shop.EntranceChanged</c> 로 열려 있는 상점 UI 가 새로 그려진다.
+        /// </summary>
+        void WireEntrance()
+        {
+            if (Shop == null || World == null) return;
+            if (Yard != null) installNameAt = Yard.BlockingInstallName;
+
+            Shop.EntranceStage = () => World.EntranceStage;
+
+            // 미리보기: 지형은 안 건드린다. 계획이 거부면 그 사유, 아니면 null (Plan 이 Ok 면 Reason 을 null 로 둔다).
+            Shop.EntranceBlockReason = stage => EntranceExpander.Plan(World, stage, EntranceCtx(), entrancePlan).Reason;
+
+            // 실행: 계획이 허용이면 곧바로 판다 (Plan → Apply 가 한 호출). 거부 사유 또는 null.
+            Shop.ExpandEntrance = stage =>
+            {
+                var plan = EntranceExpander.TryExpand(World, stage, EntranceCtx(), entrancePlan);
+                if (!plan.Applied) return plan.Reason ?? Shop.EntranceUnavailable;
+
+                Debug.Log($"[입구] {stage}단계({EntranceStages.Name(stage)})로 넓혔다 — 바뀐 표본 {plan.ChangeCount:N0}개, 깎은 부피 {plan.RemovedVolume:0.0} m³, " +
+                          $"광석 {plan.OreItemsGained}개 받음");
+                return null;
+            };
+        }
 
         void SyncPickaxe()
         {

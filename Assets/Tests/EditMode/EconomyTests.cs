@@ -3,6 +3,7 @@ using NUnit.Framework;
 using ProjectMine.Economy;
 using ProjectMine.Items;
 using ProjectMine.Voxel;
+using ProjectMine.World;
 using UnityEngine;
 
 namespace ProjectMine.Tests
@@ -252,6 +253,141 @@ namespace ProjectMine.Tests
             Debug.Log($"[검증] 기한 만료 + 부채 0: 파산={finances.IsBankrupt}, 클리어={finances.IsDebtCleared}");
             Assert.IsFalse(finances.IsBankrupt);
             Assert.IsTrue(finances.IsDebtCleared);
+        }
+
+        // --- 광산 입구 확장 (상점 별도 행: 콜백으로 월드와 이어진다) ---
+
+        /// <summary>월드 쪽 스텁: 입구 단계 · 거부 사유 · 호출 기록. Shop 은 World 를 모르므로 콜백만으로 시험한다.</summary>
+        sealed class EntranceStub
+        {
+            public int Stage = 1;
+            public string Block;                 // 월드가 거부하는 사유 (null = 허용)
+            public int PreviewCalls, ExpandCalls;
+
+            public void Wire(Shop s)
+            {
+                s.EntranceStage = () => Stage;
+                s.EntranceBlockReason = stage => { PreviewCalls++; return Block; };
+                s.ExpandEntrance = stage =>
+                {
+                    ExpandCalls++;
+                    if (Block != null) return Block;
+                    Stage = stage;   // 월드가 파고 단계를 올린다
+                    return null;
+                };
+            }
+        }
+
+        [Test]
+        public void 콜백_없이_만든_상점은_입구가_1단계고_아무것도_못_산다()
+        {
+            finances.Earn(100000);
+            Assert.AreEqual(1, shop.CurrentEntranceStage);
+            Assert.AreEqual(2, shop.NextEntranceStage);
+
+            bool ok = shop.TryBuyEntrance(out string reason);
+            Debug.Log($"[검증] 콜백 없는 상점의 입구 구매: {ok} — \"{reason}\", 소지금 {finances.Money:N0}");
+            Assert.IsFalse(ok);
+            Assert.AreEqual(Shop.EntranceUnavailable, reason);
+            Assert.AreEqual(100000, finances.Money, "살 수 없었는데 돈이 빠졌다");
+            Assert.AreEqual(Shop.EntranceUnavailable, shop.EntranceBuyBlock(2));
+            Assert.IsFalse(shop.CanBuyEntrance(2));
+            Assert.DoesNotThrow(() => shop.NotifyEntranceChanged(), "듣는 쪽이 없어도 알림은 안전해야 한다");
+        }
+
+        [Test]
+        public void 입구_구매는_돈을_먼저_보고_월드가_거부하면_돈이_안_빠진다()
+        {
+            var stub = new EntranceStub();
+            stub.Wire(shop);
+
+            // 돈 부족: 월드는 실행은 물론 미리보기도 안 불린다 (상점이 돈을 확인한 뒤에야 월드에 묻는다)
+            finances.Earn(EntranceStages.Price(2) - 1);
+            Assert.IsFalse(shop.TryBuyEntrance(out string reason));
+            Assert.AreEqual(Shop.EntranceNoMoney, reason);
+            Assert.AreEqual(0, stub.ExpandCalls, "돈이 모자란데 월드가 불렸다");
+            Assert.AreEqual(0, stub.PreviewCalls);
+            Assert.AreEqual(Shop.EntranceNoMoney, shop.EntranceBuyBlock(2));
+
+            // 돈은 되는데 월드가 거부: 사유가 그대로 오고 돈은 안 빠진다
+            finances.Earn(1);
+            stub.Block = "상자가 있어서 입구를 넓힐 수 없다 (칸 16, -2, 31)";
+            int before = finances.Money;
+            Assert.AreEqual(stub.Block, shop.EntranceBuyBlock(2), "미리보기 사유가 월드 사유가 아니다");
+            Assert.IsFalse(shop.TryBuyEntrance(out reason));
+            Debug.Log($"[검증] 월드 거부 → 입구 구매: \"{reason}\", 소지금 {before:N0} → {finances.Money:N0}, 월드 실행 호출 {stub.ExpandCalls}번");
+            Assert.AreEqual(stub.Block, reason);
+            Assert.AreEqual(before, finances.Money, "월드가 거부했는데 돈이 빠졌다");
+            Assert.AreEqual(1, stub.Stage);
+
+            // 월드가 허용하면 그때 차감한다
+            stub.Block = null;
+            Assert.IsTrue(shop.TryBuyEntrance(out reason), reason);
+            Assert.IsNull(reason);
+            Assert.AreEqual(before - EntranceStages.Price(2), finances.Money);
+            Assert.AreEqual(2, stub.Stage);
+        }
+
+        [Test]
+        public void 입구는_다음_단계만_살_수_있고_산_단계는_보유_중이다()
+        {
+            var stub = new EntranceStub();
+            stub.Wire(shop);
+            finances.Earn(100000);
+
+            // 1단계에서 3단계는 못 산다 (앞 단계 필요) — 월드는 안 불린다
+            Assert.AreEqual(Shop.EntranceNeedsPrevious, shop.EntranceBuyBlock(3));
+            Assert.IsFalse(shop.TryBuyEntrance(3, out string reason));
+            Assert.AreEqual(Shop.EntranceNeedsPrevious, reason);
+            Assert.AreEqual(0, stub.ExpandCalls);
+            Assert.AreEqual(100000, finances.Money);
+
+            Assert.IsTrue(shop.TryBuyEntrance(2, out reason), reason);
+            Assert.AreEqual(Shop.EntranceOwned, shop.EntranceBuyBlock(2));
+            Assert.IsFalse(shop.TryBuyEntrance(2, out reason), "산 단계를 또 샀다");
+            Assert.AreEqual(Shop.EntranceOwned, reason);
+            Assert.AreEqual(100000 - EntranceStages.Price(2), finances.Money, "보유 중인데 또 차감됐다");
+
+            Assert.AreEqual(3, shop.NextEntranceStage);
+            Assert.IsTrue(shop.TryBuyEntrance(out reason), reason);   // 짧은 길 = 다음 단계
+            Assert.AreEqual(3, stub.Stage);
+            Assert.AreEqual(0, shop.NextEntranceStage, "마지막 단계까지 샀는데 다음 단계가 남았다");
+            Assert.AreEqual(100000 - EntranceStages.Price(2) - EntranceStages.Price(3), finances.Money);
+
+            Assert.IsFalse(shop.TryBuyEntrance(out reason), "마지막 단계 뒤에 더 샀다");
+            Assert.AreEqual(Shop.EntranceUnavailable, reason);
+            Assert.IsFalse(shop.TryBuyEntrance(1, out reason), "1단계(처음부터 갖고 있다)를 샀다");
+            Assert.IsFalse(shop.TryBuyEntrance(4, out reason), "범위 밖 단계를 샀다");
+        }
+
+        [Test]
+        public void 입구를_사거나_치트가_팠다고_알리면_듣는_쪽이_불린다()
+        {
+            var stub = new EntranceStub();
+            stub.Wire(shop);
+            finances.Earn(100000);
+            int heard = 0;
+            shop.EntranceChanged += () => heard++;
+
+            shop.TryBuyEntrance(out _);
+            Assert.AreEqual(1, heard, "구매가 성공했는데 알림이 안 갔다");
+
+            stub.Block = "광맥이 있어서 입구를 넓힐 수 없다";
+            shop.TryBuyEntrance(out _);
+            Assert.AreEqual(1, heard, "거부됐는데 알림이 갔다");
+
+            shop.NotifyEntranceChanged();   // 치트가 판 경우
+            Assert.AreEqual(2, heard);
+        }
+
+        [Test]
+        public void 입구_가격은_카탈로그_상품이_아니라_PriceTable_한_곳이다()
+        {
+            Assert.AreEqual(PriceTable.EntranceStage2Price, Shop.EntrancePrice(2));
+            Assert.AreEqual(PriceTable.EntranceStage3Price, Shop.EntrancePrice(3));
+            Assert.AreEqual(0, Shop.EntrancePrice(1), "1단계는 처음부터 갖고 있다");
+            foreach (var good in ShopCatalog.All)
+                Assert.IsFalse(good.Kind.ToString().Contains("Entrance"), $"입구 확장이 카탈로그({good.Id})에 들어갔다 — 인벤 아이템이 아니라 별도 행이다");
         }
 
         // --- 게임 내 시간 ---

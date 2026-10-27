@@ -403,5 +403,69 @@ namespace ProjectMine.Tests
             Assert.AreEqual(4, load.RestoredVeinOverrides);
             Assert.AreEqual(4, bootstrap.World.VeinOverrideCount);
         }
+
+        // ── 입구 확장(F7)과 함께 쓰기 ──
+
+        [UnityTest]
+        public IEnumerator F9는_입구_문_자리를_피해_놓이고_6개가_그대로_배치된다()
+        {
+            // 첫 자리 (16,31) 은 끝 벽 1m 뒤라 3단계 문(x 14.5~18.5, y -5~-1.5, z 30~33)의 천장을 걸친다 — 비켜 놓여야 한다.
+            bootstrap.Cheats.HandleKey(Key.F9);
+            yield return null;
+
+            var placed = CollectPlaced();
+            var door = EntranceStages.DigBounds(EntranceStages.Last);
+            var sb = new StringBuilder($"[검증] F9 광맥과 입구 문 (3단계 문 상자 {door.min} ~ {door.max})\n");
+            foreach (var kv in placed)
+            {
+                var box = new Bounds();
+                box.SetMinMax(new Vector3(kv.Key.x, kv.Key.y, kv.Key.z), kv.Key + Vector3.one * VeinDistribution.VeinSize);
+                bool overlap = door.Intersects(box);
+                sb.AppendLine($"        {kv.Value,-11} 원점 {kv.Key} 문과 겹침 {overlap}");
+                Assert.IsFalse(overlap, $"{kv.Key} 의 광맥이 입구 문 상자와 겹친다");
+            }
+            Debug.Log(sb.ToString());
+            Assert.AreEqual(6, placed.Count, "문을 피하느라 광맥 6개가 다 놓이지 못했다");
+        }
+
+        [UnityTest]
+        public IEnumerator F9를_먼저_눌러도_F7이_입구를_판다_F7_뒤에_F9를_눌러도_문이_안_메워진다()
+        {
+            // 순서 1: F9 → F7 (광맥이 먼저 있어도 입구 확장이 "광맥이 있어서" 로 거부되지 않는다)
+            var cheats = bootstrap.Cheats;
+            var world = bootstrap.World;
+            cheats.HandleKey(Key.F9);
+            cheats.HandleKey(Key.F7);
+            world.FlushDirtyChunks();
+            Debug.Log($"[검증] F9 → F7: 입구 {world.EntranceStage}단계, 치트 광맥 {world.VeinOverrideCount}개");
+            Assert.AreEqual(3, world.EntranceStage, "F9 로 광맥이 놓인 뒤 F7 이 입구를 못 팠다");
+            Assert.AreEqual(6, world.VeinOverrideCount);
+            yield return null;
+
+            // 순서 2: 새 월드에서 F7 → F9 (입구를 판 뒤 F9 가 문을 광맥으로 메우지 않는다)
+            world.Generate();
+            Assert.AreEqual(1, world.EntranceStage);
+            Assert.AreEqual(0, world.VeinOverrideCount);
+            cheats.HandleKey(Key.F7);
+            Assert.AreEqual(3, world.EntranceStage);
+            var doorOnly = (ushort[])world.Field.Density.Clone();
+            cheats.HandleKey(Key.F9);
+
+            // 문 상자 안 표본은 F9 가 하나도 안 건드렸다 (F9 는 문 상자 바깥의 표본만 올린다)
+            var door = EntranceStages.DigBounds(EntranceStages.Last);
+            int changedInDoor = 0;
+            for (int j = 0; j < DensityField.SY; j++)
+            for (int k = 0; k < DensityField.SZ; k++)
+            for (int i = 0; i < DensityField.SX; i++)
+            {
+                var c = new Vector3(WorldSettings.SampleCenter(i), WorldSettings.SampleCenterY(j), WorldSettings.SampleCenter(k));
+                if (!door.Contains(c)) continue;
+                int n = DensityField.Index(i, j, k);
+                if (world.Field.Density[n] != doorOnly[n]) changedInDoor++;
+            }
+            Debug.Log($"[검증] F7 → F9: 문 상자 안에서 F9 가 바꾼 표본 {changedInDoor}개, 치트 광맥 {world.VeinOverrideCount}개");
+            Assert.AreEqual(6, world.VeinOverrideCount);
+            Assert.AreEqual(0, changedInDoor, "F9 가 입구 문 안을 광맥으로 메웠다");
+        }
     }
 }

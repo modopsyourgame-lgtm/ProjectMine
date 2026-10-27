@@ -60,6 +60,13 @@ namespace ProjectMine.Save
         public VeinOverrideSave[] veinOverrides = Array.Empty<VeinOverrideSave>();
 
         /// <summary>
+        /// 광산 입구 확장 단계 (v16, 1~3 — <c>VoxelWorld.EntranceStage</c>). 파낸 **모양**은 위 terrainDelta 가 이미 복원하므로 여기는 단계 정수 하나뿐이다:
+        /// "몇 단계까지 샀나" 는 밀도로 역추정할 수 없다 (플레이어가 같은 자리를 손으로 파도 모양이 같다). 불러오기는 지형을 복원한 뒤 이 정수만 세운다 —
+        /// **다시 파지 않는다** (확장 뒤에 평탄화로 채운 바닥을 도로 깎는다). 범위 밖이면 월드를 건드리기 전에 손상된 파일로 거부한다.
+        /// </summary>
+        public int entranceStage = ProjectMine.World.EntranceStages.First;
+
+        /// <summary>
         /// 이 파일을 저장할 때의 "처음 상태 지형" 지문 (16진수 문자열, TerrainGenerator.Fingerprint).
         /// 델타는 그 지형 위의 변화분이라 생성 규칙(광석 덩어리 분포·밀도 규약 등)이 바뀌면 다른 지형 위에 얹힌다 —
         /// 손맛을 조절하느라 규칙을 바꾼 뒤 옛 v14 파일이 조용히 엉뚱한 지형을 만들지 않게 불러올 때 대조한다.
@@ -345,6 +352,9 @@ namespace ProjectMine.Save
         /// 지형 **생성 규칙**(지층·광석 덩어리 분포·밀도 규약)이 바뀌어도 올린다 — 델타는 그 규칙으로 만든 처음 상태와의 차이라서다.
         /// (손맛 조절로 값을 바꾸는 동안에는 올리지 않아도 terrainFingerprint 가 어긋남을 잡는다.)
         ///
+        /// 16 — 입구 확장 + 차량. SaveFile.entranceStage(광산 입구 확장 단계 1~3 — 파낸 모양은 terrainDelta 가 이미 싣는다, 단계 정수만 따로 저장한다).
+        ///     차량 배열(SaveFile.vehicles)은 3단계(차량)에서 같은 16 에 얹는다. 지형 생성 규칙·처음 상태 지문은 14·15 와 같다 — 확장은 생성 뒤의 일반 편집(델타)이다.
+        ///     15 이하 파일은 읽지 않는다(파일 이름 save01-density.json 은 그대로라 v15 저장본은 거부되고 다음 저장이 덮어쓴다).
         /// 15 — B-2. **재질 변화분**이 세이브에 실린다 — SaveFile.materialDelta(처음 상태 재질과 다른 표본, 밀도 델타와 독립된 별도 구간)와
         ///     SaveFile.veinOverrides(치트 광맥 원점 표). 평탄화가 채운 바닥 재질과 F9 치트 광맥이 불러온 뒤에도 남는다. 밀도 델타 형식은 14 와 같다.
         ///     14 이하 파일은 읽지 않는다(파일 이름 save01-density.json 은 그대로라 B-1 의 v14 저장본은 거부되고 다음 저장이 덮어쓴다).
@@ -381,7 +391,7 @@ namespace ProjectMine.Save
         /// 2 — 광산수레(위치 + 인벤 20칸 + 보유 여부) 추가.
         /// 1 — 첫 형식. 플레이어 / 경제 / 인벤 / 곡괭이 / 복셀 델타.
         /// </summary>
-        public const int CurrentVersion = 15;
+        public const int CurrentVersion = 16;
 
         /// <summary>
         /// 슬롯은 하나면 충분하다 (SPEC 10장).
