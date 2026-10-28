@@ -288,8 +288,21 @@ namespace ProjectMine.World
             return null;
         }
 
-        /// <summary>이 칸을 차지한 설치물 이름. 없으면 null. 벨트·상자·추출기·레일 설치 판정이 같이 쓴다.</summary>
-        public string OccupantOf(Vector3Int cell)
+        /// <summary>
+        /// 설치물이 아닌 무언가가 이 칸을 차지하고 있으면 그 이름, 아니면 null — **차량이 선 칸에는 설치물을 놓을 수 없다**는 반대 방향 판정의 훅이다
+        /// (<c>GameBootstrap</c> 이 <see cref="VehicleYard.ExtraOccupantName"/> 를 잇는다, 사유 "ATV가 있는 칸이다"). 차량이 설치물을 장애물로 보는 쪽은
+        /// <see cref="HasObstacleAt"/> 이고 이쪽은 그 역방향이다 — 의존은 VehicleYard → MachineYard 한 방향이라 이 훅이 없으면 MachineYard 는 차량을 모른다.
+        /// <see cref="OccupantOf"/> 와 <see cref="RailOccupantOf"/> 끝에서 부른다 — 설치물 12종·컨베이어·레일의 설치 판정이 전부 둘 중 하나를 거친다.
+        /// 굴착 보호(<see cref="IsCellProtected"/>)·장애물 질의(<see cref="HasObstacleAt"/>)·입구 확장의 이름 질의(<see cref="BlockingInstallName"/>)는 설치물만 본다 —
+        /// 차량은 파지 못하게 막는 대상이 아니고(굴착은 허용, 차는 중력으로 재안착), 입구 확장은 차량을 자기 훅(<c>EntranceContext.VehicleAt</c>)으로 따로 본다.
+        /// </summary>
+        public System.Func<Vector3Int, string> ExtraOccupant { get; set; }
+
+        /// <summary>이 칸을 차지한 설치물 이름. 없으면 null. 벨트·상자·추출기·레일 설치 판정이 같이 쓴다. 마지막에 <see cref="ExtraOccupant"/>(차량)를 본다.</summary>
+        public string OccupantOf(Vector3Int cell) => InstallNameAt(cell) ?? ExtraOccupant?.Invoke(cell);
+
+        /// <summary>이 칸의 설치물 이름 (컨베이어 제외 — <see cref="BlockingInstallName"/> 이 따로 센다). 차량은 안 본다.</summary>
+        string InstallNameAt(Vector3Int cell)
         {
             if (boxAt.TryGetValue(cell, out var box)) return box.DisplayName;   // 상자 / 금고 / 컨테이너
             if (extractorCells.Contains(cell)) return "추출기";
@@ -345,7 +358,7 @@ namespace ProjectMine.World
         public string BlockingInstallName(Vector3Int cell)
         {
             if (Conveyors != null && Conveyors.Has(cell)) return "컨베이어";
-            return OccupantOf(cell);   // 상자·추출기·레버·하역장·판매기·언로더·용광로·주조기·조합기·레일(표면 추종 포함)
+            return InstallNameAt(cell);   // 상자·추출기·레버·하역장·판매기·언로더·용광로·주조기·조합기·레일(표면 추종 포함) — 차량은 입구 확장의 VehicleAt 훅이 따로 본다
         }
 
         /// <summary>
@@ -366,7 +379,7 @@ namespace ProjectMine.World
             boxAt.Count > 0 || extractorCells.Count > 0 || leverAt.Count > 0 || dockAt.Count > 0 ||
             vendorAt.Count > 0 || unloaderAt.Count > 0 || furnaceAt.Count > 0 || casterAt.Count > 0 || combinerAt.Count > 0;
 
-        /// <summary>레일 설치 판정용 — 레일 자신은 RailNetwork 가 이미 보므로 벨트까지만.</summary>
+        /// <summary>레일 설치 판정용 — 레일 자신은 RailNetwork 가 이미 보므로 벨트까지만. 마지막에 <see cref="ExtraOccupant"/>(차량).</summary>
         string RailOccupantOf(Vector3Int cell)
         {
             if (boxAt.TryGetValue(cell, out var box)) return box.DisplayName;
@@ -379,7 +392,7 @@ namespace ProjectMine.World
             if (casterAt.ContainsKey(cell)) return "주조기";
             if (combinerAt.ContainsKey(cell)) return "조합기";
             if (Conveyors != null && Conveyors.Has(cell)) return "컨베이어";
-            return null;
+            return ExtraOccupant?.Invoke(cell);
         }
 
         /// <summary>

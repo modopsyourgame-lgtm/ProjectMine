@@ -52,6 +52,9 @@ namespace ProjectMine.Game
         public PauseMenuController Pause { get; private set; }
         public Minecart Cart { get; private set; }
         public MachineYard Yard { get; private set; }
+
+        /// <summary>자유 주행 차량 3종(ATV·소형 트럭·대형 트럭)의 소유·설치·틱. 실체는 시작할 때 만들어 꺼 둔다 — 놓으면 켠다 (<see cref="BuildVehicles"/>).</summary>
+        public VehicleYard Vehicles { get; private set; }
         public StorageView MachineView { get; private set; }
         public InventoryPanelView InventoryPanel { get; private set; }
         public LeverView LeverView { get; private set; }
@@ -84,6 +87,7 @@ namespace ProjectMine.Game
             BuildPlayer(World, Surface);
             BuildCart(Surface);
             BuildYard(Surface);
+            BuildVehicles(Surface);
             BuildCheats();
             BuildUi();
             WireInteractions();
@@ -92,7 +96,8 @@ namespace ProjectMine.Game
             Debug.Log($"[GameBootstrap] 시작 — {Finances}, 상환 기한 {GameClock.LoanTermDays}일" +
                       $"({GameClock.LoanTermYears}년), 곡괭이 {Pickaxes}. " +
                       "E = 상점/사금(광산 입구 확장 포함), TAB = 인벤토리, 1~9 = 핫바, Q = 설치·평탄화 도구 / X = 철거 / R = 방향 회전, F1 = 진단 덤프" +
-                      (debugCheats ? "\n[치트 켜짐] F5 = 소지금 +10,000, F6 = 인벤 채우기, F7 = 곡괭이 전 티어 + 광산 입구 3단계, F8 = 설치물·평탄화 도구, F9 = 테스트 광맥"
+                      $"\n[차량] 실체 {VehicleSpec.KindCount}개 준비(꺼 둠). ATV 는 상점(구매·70% 재판매)에서 사거나 F8 로 받아 인벤에 든다 — Q 로 조준한 자리에 시선 방향으로 설치, F 탑승/하차(탑승 중 W/A/S/D + 마우스 운전), E 인벤(탑승 중에도, 상점 8m 안에서는 판매 합산), X 철거(내용물 포함 회수), 세이브(v{ProjectMine.Save.SaveFormat.CurrentVersion})" +
+                      (debugCheats ? "\n[치트 켜짐] F5 = 소지금 +10,000, F6 = 인벤 채우기, F7 = 곡괭이 전 티어 + 광산 입구 3단계, F8 = 설치물·평탄화 도구·ATV, F9 = 테스트 광맥"
                                    : "\n[치트 꺼짐]"));
         }
 
@@ -254,6 +259,34 @@ namespace ProjectMine.Game
             Yard.BindConveyors(surface);
         }
 
+        /// <summary>
+        /// 차량 3종. 수레(<see cref="BuildCart"/>)처럼 실체를 시작할 때 만들어 꺼 두고, 놓으면 켠다. 야드는 **GameBootstrap 의 자식**이다 — 청크(<c>VoxelWorld</c>) 아래에 두면
+        /// 청크 재생성에 휩쓸린다. 수레 API 는 건드리지 않고 병렬 경로로 둔다 (의존은 VehicleYard → MachineYard 한 방향, 반대 방향은 <see cref="MachineYard.ExtraOccupant"/> 훅 하나).
+        ///
+        /// 물리 레이어: <see cref="PhysicsLayers.Ensure"/> 가 차량↔플레이어·수레·차량을 끈다. 그 행렬이 플레이어를 통과시키려면 **플레이어 오브젝트가 레이어 8** 이어야 하는데,
+        /// 지금까지는 수레 배선(<c>Minecart.ApplyCollisionIgnore</c>)만 8 을 매겼다 — 수레 배선이 바뀌어도 차량이 플레이어를 막지 않게 여기서도 직접 매긴다 (멱등).
+        /// </summary>
+        void BuildVehicles(SurfaceWorld surface)
+        {
+            PhysicsLayers.Ensure();
+            if (PlayerController != null) PlayerController.gameObject.layer = PhysicsLayers.Player;
+
+            var go = new GameObject("VehicleYard");
+            go.transform.SetParent(transform, false);
+            Vehicles = go.AddComponent<VehicleYard>();
+            Vehicles.world = World;
+            Vehicles.Machines = Yard;                 // 차량이 설치물을 장애물로 본다 (총수 0 이면 모터가 질의 자체를 건너뛴다)
+            Vehicles.PlayerInventory = Inventory;     // 설치가 한 개를 빼고 철거가 한 개 + 내용물을 돌려주는 곳
+            Vehicles.ItemOf = kind => ItemDatabase.ItemOf(kind);   // 종류 → 인벤 아이템 (ATV = 61. 아직 아이템이 없는 트럭은 None → 아이템을 안 다룬다)
+            Vehicles.PlayerBody = PlayerController != null ? PlayerController.GetComponent<CharacterController>() : null;
+
+            Material marker = surface != null ? surface.CreateUnlitMaterial(new Color(0.95f, 0.93f, 0.80f)) : null;   // 앞쪽 표식: 어느 쪽이 앞인지만 알아보면 된다
+            Vehicles.BuildAll(kind => surface != null ? surface.CreateUnlitMaterial(VehicleSpec.BodyColor(kind)) : null, marker);
+
+            // 반대 방향: 차량이 선 칸에는 설치물(컨베이어·레일 포함)을 못 놓는다.
+            if (Yard != null) Yard.ExtraOccupant = Vehicles.ExtraOccupantName;
+        }
+
         void BuildCheats()
         {
             var go = new GameObject("DebugCheats");
@@ -269,6 +302,11 @@ namespace ProjectMine.Game
             Cheats.Yard = Yard;
             Cheats.Ore = Miner != null ? Miner.Ore : null;
             Cheats.EntranceForced = () => Shop?.NotifyEntranceChanged();
+            if (Vehicles != null)
+            {
+                Cheats.VehicleAt = Vehicles.OverlapsBounds;                 // 차가 선 자리는 F7 이 안 파고 F9 광맥도 안 놓는다
+                Cheats.VehiclePlaced = kind => Vehicles.IsPlaced(kind);     // F8 이 "이미 있으면 안 준다" 를 땅에 설치된 차량까지 센다
+            }
 
             // 곡괭이 1/2/3 은 DebugCheats 가 PickaxeRack 을 거쳐 처리한다.
             // PlayerMiner 쪽 경로는 랙을 건너뛰어서 상점 표시와 어긋나므로 켜지 않는다.
@@ -430,6 +468,7 @@ namespace ProjectMine.Game
 
             Pause.cart = Cart;
             Pause.yard = Yard;
+            Pause.vehicles = Vehicles;   // v16 세이브: 설치된 차량의 위치·인벤을 싣고, 불러올 때 먼저 전부 치운다
             Pause.hotbar = Hotbar;
             Pause.inventoryPanel = InventoryPanel;
             Pause.gate = Gate;
@@ -461,10 +500,14 @@ namespace ProjectMine.Game
             Interactor.cartView = CartView;
             // 상점이 "수레가 설치돼 있는가" 를 물을 수 있게 연결한다 — 인벤에 없어도 설치돼 있으면 두 대째를 막는다.
             Shop.CartPlaced = () => Yard != null && Yard.CartPlaced;
+            // 차량도 같다 — 종류당 한 대라 인벤에 있든 땅에 있든 더 못 산다 ("보유 중").
+            Shop.VehiclePlaced = kind => Vehicles != null && Vehicles.IsPlaced(kind);
 
             WireEntrance();
 
             Interactor.yard = Yard;
+            Interactor.vehicles = Vehicles;   // Q 설치 · X 철거 · F 탑승/하차 · E 인벤 · 운전 입력, 그리고 평탄화가 차량 캡슐과 겹치는 자리를 거부하는 것
+            Interactor.BindVehicleHooks();    // 카메라가 차를 따라가고(RiderFollow), 저장이 하차 자리를 적고(DismountSpot), 불러오기가 탑승을 푼다(RiderReleased)
             // 굴착 보호 (B-2): 설치물이 선 칸과 그 아래 지지 바닥은 곡괭이·드릴 구가 깎지 않는다. Yard 는 BuildPlayer 보다 늦게 만들어져 여기서 잇는다.
             if (Miner != null) Miner.Protection = Yard;
             Interactor.inventoryPanel = InventoryPanel;
@@ -489,7 +532,7 @@ namespace ProjectMine.Game
             if (Cart != null && PlayerController != null)
                 Cart.IgnoreCollisionWith(PlayerController.GetComponent<CharacterController>());
 
-            // 타는 동안 / 철거 모드 중엔 굴착이 없다 (Q 설치는 인터랙터가 직접 막는다).
+            // 타는 동안 / 철거 모드 중엔 굴착이 없다 (Q 설치는 인터랙터가 직접 막는다). 차량도 IsRiding 이라 같이 막힌다.
             if (Miner != null && PlayerController != null)
                 Miner.InputLocked = () => PlayerController.IsRiding || (Interactor != null && Interactor.DemolitionMode);
 
@@ -537,6 +580,13 @@ namespace ProjectMine.Game
                     d.y = 0f;
                     if (d.magnitude <= cartShopRange) nearbyStorages.Add(Cart.Inventory);
                 }
+                // 차량 인벤도 같은 식이다 — 상점 문에서 **발 위치 수평 거리** cartShopRange 이내 (차체 가장자리 기준이 아니다). 멀리 세운 차의 광석은 안 팔린다.
+                if (Vehicles != null)
+                {
+                    Vehicles.VehiclesNear(Surface.ShopDoor, cartShopRange, nearbyVehicles);
+                    for (int i = 0; i < nearbyVehicles.Count; i++)
+                        nearbyStorages.Add(nearbyVehicles[i].Inventory);
+                }
                 if (Yard != null)
                     foreach (var box in Yard.BoxesNear(Surface.ShopDoor, cartShopRange))
                         nearbyStorages.Add(box.Inventory);
@@ -549,6 +599,7 @@ namespace ProjectMine.Game
         }
 
         readonly List<Inventory> nearbyStorages = new List<Inventory>(4);
+        readonly List<Vehicle> nearbyVehicles = new List<Vehicle>(VehicleSpec.KindCount);   // 위 람다가 쓰는 재사용 목록 (할당 없이)
 
         // ── 광산 입구 확장 (상점 별도 행) ──
 
@@ -558,9 +609,12 @@ namespace ProjectMine.Game
         /// <summary>설치물 이름 질의 — 메서드 그룹을 질의마다 새로 만들지 않게 한 번만 만든다.</summary>
         System.Func<Vector3Int, string> installNameAt;
 
+        /// <summary>차량 겹침 질의 (<see cref="VehicleYard.OverlapsBounds"/>) — 위와 같은 이유로 한 번만 만든다.</summary>
+        System.Func<Bounds, string> vehicleAt;
+
         /// <summary>
         /// 입구 확장이 읽는 바깥 상태: 광석을 받을 플레이어 인벤, 굴착·평탄화와 **같은** 광석 회계(<c>PlayerMiner.Ore</c>),
-        /// 설치물 질의(보호 칸 + 이름 — 컨베이어·입구 경사로 표면 추종 레일까지). 차량 훅(<c>VehicleAt</c>)은 차량 단계(3단계)가 채운다.
+        /// 설치물 질의(보호 칸 + 이름 — 컨베이어·입구 경사로 표면 추종 레일까지), 차량 훅(<c>VehicleAt</c> — 설치된 차량이 파낼 상자와 겹치면 구매 거부).
         /// </summary>
         EntranceContext EntranceCtx() => new EntranceContext
         {
@@ -568,6 +622,7 @@ namespace ProjectMine.Game
             Ore = Miner != null ? Miner.Ore : null,
             Protection = Yard,
             InstallNameAt = installNameAt,
+            VehicleAt = vehicleAt,
         };
 
         /// <summary>
@@ -579,6 +634,7 @@ namespace ProjectMine.Game
         {
             if (Shop == null || World == null) return;
             if (Yard != null) installNameAt = Yard.BlockingInstallName;
+            if (Vehicles != null) vehicleAt = Vehicles.OverlapsBounds;
 
             Shop.EntranceStage = () => World.EntranceStage;
 

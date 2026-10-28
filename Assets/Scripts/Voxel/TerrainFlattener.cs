@@ -12,7 +12,8 @@ namespace ProjectMine.Voxel
         Protected,      // 설치물이 선 칸 / 그 지지 바닥이 다듬을 범위(바닥 한 칸 아래 ~ 비울 칸 끝)에 걸린다
         RampColumn,     // 입구 경사로 컬럼 — 바닥을 채우면 지형이 경사로 박스를 뚫는다
         StandingSpot,   // 플레이어 캡슐이 채울 자리와 겹친다
-        OutOfMap,       // 광산 발자국 밖(지상) · 맵 위쪽 · 맵 경계를 넘는 표본을 써야 한다
+        VehicleInTheWay, // 설치된 차량의 충돌 캡슐이 채울 자리와 겹친다 — 몸 안에 고체가 생기면 차가 끼거나 껍질을 뚫고 떨어진다 (복구는 ATV 0.6m·트럭 1.0m 까지뿐)
+        OutOfMap,      // 광산 발자국 밖(지상) · 맵 위쪽 · 맵 경계를 넘는 표본을 써야 한다
         Vein,           // 비우는 곳에 광맥이 있다
         Bottom,         // 비우는 곳에 맵 최하단 바닥 암반이 있다
         TierTooLow,     // 비우는 곳에 곡괭이 티어가 모자란 암반층이 있다 (<see cref="FlattenPlan.RefusalMaterial"/> 가 그 재질)
@@ -62,6 +63,12 @@ namespace ProjectMine.Voxel
 
         public IProtectionSource Protection;
         public PlayerCapsule Player;
+
+        /// <summary>
+        /// 설치된 차량들의 충돌 캡슐 (<c>VehicleYard.Capsules</c> — 반지름 r+skin, 발 skin 아래부터 유효 높이). 새로 고체가 되는 자리가 이 캡슐과 겹치면
+        /// <see cref="FlattenRefusal.VehicleInTheWay"/> 로 거부한다. null 이거나 비면 검사하지 않는다 (차량이 없는 리그). 호출자가 재사용하는 목록이라 할당이 없다.
+        /// </summary>
+        public System.Collections.Generic.List<PlayerCapsule> Vehicles;
 
         /// <summary>플레이어 미너에서 곡괭이·인벤·광석 회계·보호를 그대로 가져온 컨텍스트.</summary>
         public static FlattenContext Of(PlayerMiner miner, CharacterController player = null) => new FlattenContext
@@ -281,6 +288,7 @@ namespace ProjectMine.Voxel
         public const string ProtectedReason = "설치물이 있는 칸은 다듬을 수 없다";
         public const string RampColumnReason = "입구 경사로는 다듬을 수 없다";
         public const string StandingSpotReason = "서 있는 자리는 다듬을 수 없다";
+        public const string VehicleInTheWayReason = "차가 있어서 다듬을 수 없다";
         public const string OutOfMapReason = "맵 밖은 다듬을 수 없다";
         public const string VeinReason = "광맥은 다듬을 수 없다";
         public const string BottomReason = "더 깊이 팔 수 없다";
@@ -295,6 +303,7 @@ namespace ProjectMine.Voxel
                 case FlattenRefusal.Protected: return ProtectedReason;
                 case FlattenRefusal.RampColumn: return RampColumnReason;
                 case FlattenRefusal.StandingSpot: return StandingSpotReason;
+                case FlattenRefusal.VehicleInTheWay: return VehicleInTheWayReason;
                 case FlattenRefusal.OutOfMap: return OutOfMapReason;
                 case FlattenRefusal.Vein: return VeinReason;
                 case FlattenRefusal.Bottom: return BottomReason;
@@ -340,6 +349,16 @@ namespace ProjectMine.Voxel
             // 3. 서 있는 자리: 새로 고체가 되는 표본이 서 있는 캡슐과 겹치면 안 된다. 이미 평평한 칸 위에 서 있는 건 늘 괜찮다 (고체가 새로 안 생긴다).
             if (ctx.Player.Present && plan.SolidGainSamples > 0 && OverlapsSolidGain(ctx.Player, plan))
                 return plan.Refuse(FlattenRefusal.StandingSpot);
+
+            // 3b. 차량: 같은 검사를 설치된 차량 캡슐마다. 차는 서 있는 플레이어와 달리 굴러 나올 수 없으니(CC 겹침 복구는 0.6~1.0m 까지뿐, E5) 거부가 유일한 안전장치다.
+            if (ctx.Vehicles != null && plan.SolidGainSamples > 0)
+            {
+                for (int v = 0; v < ctx.Vehicles.Count; v++)
+                {
+                    var capsule = ctx.Vehicles[v];
+                    if (capsule.Present && OverlapsSolidGain(capsule, plan)) return plan.Refuse(FlattenRefusal.VehicleInTheWay);
+                }
+            }
 
             // 4. 맵 경계: 발자국이 광산 밖이거나 맵 높이 밖이거나, 맵 밖 표본을 지금 값과 다르게 써야 한다.
             if (!inMap || plan.OutOfRangeWrite)

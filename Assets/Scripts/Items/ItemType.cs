@@ -9,6 +9,7 @@ namespace ProjectMine.Items
     /// (2d-1) + 16장 주괴 3종·합금 3종·용광로·주조기·조합기 (2d-2) + 17장 다이아몬드·에메랄드·드릴 (2e-1)
     /// + 18장 금고·컨테이너 (2e-2, 저장고 3티어 — 상자 20 뒤의 21·22) + 19장 언로더 (2e-2 후속, 하역장·적재장 옆 56)
     /// — 컨베이어는 8종, 설치물은 3종 늘었다가(2d-2) 그대로다, 곡괭이류는 4종(드릴 포함). + B-2 평탄화 도구(14, 도구 묶음 — 곡괭이 뒤의 빈 값).
+    /// + 3단계 차량 ATV (61, 수레 묶음의 다음 빈 값 — 소형·대형 트럭 62·63 은 4단계).
     ///
     /// **값을 바꾸지 마라.** 세이브가 (int) 로 그대로 쓴다. 광석 1~4 는 예전 파일과 같고, 다이아몬드·에메랄드(5·6)는
     /// 그 뒤를 채운 것(1~9 가 원래 "광석/원자재" 묶음이었다 — WoodPickaxe=10 앞의 남는 자리),
@@ -57,6 +58,10 @@ namespace ProjectMine.Items
 
         Minecart = 60,    // 광산수레 (레일 칸에만 설치, 한 대)
 
+        // 차량 (3단계, SPEC 22장) — 수레 묶음의 다음 빈 값. 종류당 한 대라 개별 데이터가 없다 (Slot{Type,Count} 에는 변형 필드가 없어 종류마다 ItemType 하나다).
+        // 62 = 소형 트럭, 63 = 대형 트럭 은 4단계가 채운다 — 값만 비워 둔다 (VehicleKind 순서와 같다: Atv 0, SmallTruck 1, LargeTruck 2 → 61 + kind).
+        Atv = 61,         // ATV (VehicleKind.Atv) — 인벤 15칸, 폭 2m
+
         // 2d-2 가공품 — 새 블록(70대). 설치물이 아니다, 판매기·상점·상자·수레·정밀 컨베이어에서만 다룬다.
         CopperIngot = 70,
         IronIngot = 71,
@@ -87,6 +92,7 @@ namespace ProjectMine.Items
             ItemType.Rail, ItemType.RailRamp, ItemType.Lever, ItemType.Dock, ItemType.Loader,
             ItemType.Vendor, ItemType.Unloader,
             ItemType.Minecart,
+            ItemType.Atv,
             ItemType.CopperIngot, ItemType.IronIngot, ItemType.GoldIngot,
             ItemType.AlloyCopperIron, ItemType.AlloyCopperGold, ItemType.AlloyIronGold,
             ItemType.Furnace, ItemType.Caster, ItemType.Combiner,
@@ -156,10 +162,13 @@ namespace ProjectMine.Items
         /// </summary>
         public static bool IsFlattener(ItemType type) => type == ItemType.Flattener;
 
+        /// <summary>차량 아이템 (3단계 — ATV 만 등록돼 있다. 소형·대형 트럭 62·63 은 4단계).</summary>
+        public static bool IsVehicle(ItemType type) => type == ItemType.Atv;
+
         public static bool IsPlaceable(ItemType type) =>
             IsStorage(type) || IsExtractor(type) || IsConveyor(type) || IsRail(type)
             || type == ItemType.Lever || IsDock(type) || type == ItemType.Minecart || type == ItemType.Vendor
-            || type == ItemType.Unloader || IsSmelter(type) || IsFlattener(type);
+            || type == ItemType.Unloader || IsSmelter(type) || IsFlattener(type) || IsVehicle(type);
 
         public static bool IsDock(ItemType type) => type == ItemType.Dock || type == ItemType.Loader;
 
@@ -212,6 +221,7 @@ namespace ProjectMine.Items
                 case PlaceableKind.Caster: return ItemType.Caster;
                 case PlaceableKind.Combiner: return ItemType.Combiner;
                 case PlaceableKind.Flattener: return ItemType.Flattener;
+                case PlaceableKind.Vehicle: return ItemOf((VehicleKind)p.Variant);
                 case PlaceableKind.Extractor:
                     switch ((ExtractorTier)p.Variant)
                     {
@@ -245,6 +255,27 @@ namespace ProjectMine.Items
             }
         }
 
+        /// <summary>
+        /// 차량 종류의 인벤 아이템. 3단계는 ATV 만 등록돼 있다 — 소형·대형 트럭(62·63)은 4단계가 채운다. 그 전까지는 <see cref="ItemType.None"/> 이고,
+        /// 아이템이 없는 종류는 상점·핫바·철거 회수가 아이템을 다루지 않는다 (<see cref="VehicleYard.ItemOf"/> 의 규칙).
+        /// </summary>
+        public static ItemType ItemOf(VehicleKind kind)
+        {
+            switch (kind)
+            {
+                case VehicleKind.Atv: return ItemType.Atv;
+                default: return ItemType.None;   // 범위 밖 값, 그리고 아직 아이템이 없는 트럭 — 상자로 뭉개지 않고 아무것도 아님으로 돌려 호출부가 거부하게 한다
+            }
+        }
+
+        /// <summary>차량 아이템이 가리키는 종류. 차량 아이템이 아니면 false.</summary>
+        public static bool TryGetVehicle(ItemType type, out VehicleKind kind)
+        {
+            if (type == ItemType.Atv) { kind = VehicleKind.Atv; return true; }
+            kind = default;
+            return false;
+        }
+
         public static ItemType ItemOf(ExtractorTier tier) => ItemOf(new Placeable(PlaceableKind.Extractor, (int)tier));
         public static ItemType ItemOf(ConveyorKind kind) => ItemOf(new Placeable(PlaceableKind.Conveyor, (int)kind));
         public static ItemType ItemOf(RailKind kind) => ItemOf(new Placeable(PlaceableKind.Rail, (int)kind));
@@ -263,6 +294,7 @@ namespace ProjectMine.Items
             if (type == ItemType.Caster) { placeable = new Placeable(PlaceableKind.Caster); return true; }
             if (type == ItemType.Combiner) { placeable = new Placeable(PlaceableKind.Combiner); return true; }
             if (type == ItemType.Flattener) { placeable = new Placeable(PlaceableKind.Flattener); return true; }
+            if (type == ItemType.Atv) { placeable = new Placeable(PlaceableKind.Vehicle, (int)VehicleKind.Atv); return true; }
             if (IsExtractor(type))
             {
                 placeable = new Placeable(PlaceableKind.Extractor, (int)type - (int)ItemType.ExtractorPortable);
@@ -307,6 +339,7 @@ namespace ProjectMine.Items
                 case ItemType.Vault: return "금고";
                 case ItemType.Container: return "컨테";
                 case ItemType.Minecart: return "수레";
+                case ItemType.Atv: return VehicleSpec.ShortName(VehicleKind.Atv);
                 case ItemType.ExtractorPortable: return "휴대";
                 case ItemType.ExtractorFixed: return "고정";
                 case ItemType.ExtractorLarge: return "대형";
@@ -357,6 +390,7 @@ namespace ProjectMine.Items
                 case ItemType.Vault: return "금고";
                 case ItemType.Container: return "컨테이너";
                 case ItemType.Minecart: return "광산수레";
+                case ItemType.Atv: return VehicleSpec.DisplayName(VehicleKind.Atv);
                 case ItemType.ExtractorPortable: return "휴대용 추출기";
                 case ItemType.ExtractorFixed: return "고정형 추출기";
                 case ItemType.ExtractorLarge: return "대형 추출기";

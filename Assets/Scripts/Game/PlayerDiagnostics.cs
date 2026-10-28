@@ -103,7 +103,7 @@ namespace ProjectMine.Game
 
             // 캡슐이 점유하는 높이 구간과 머리 위 여유
             Vector3 headTop = feet + Vector3.up * (capsuleHeight - capsuleRadius);
-            bool roof = Physics.SphereCast(headTop, capsuleRadius * 0.9f, Vector3.up, out var roofHit, 1.5f, ~0, QueryTriggerInteraction.Ignore);
+            bool roof = Physics.SphereCast(headTop, capsuleRadius * 0.9f, Vector3.up, out var roofHit, 1.5f, controller.GroundQueryMask, QueryTriggerInteraction.Ignore);
             sb.AppendLine($"  점유 높이    y {feet.y:0.00} ~ {feet.y + capsuleHeight:0.00} ({capsuleHeight:0.00}m)");
             sb.AppendLine(roof
                 ? $"  머리 위 여유 {roofHit.distance:0.00}m (캡슐 위쪽에서 위로 구 스윕, 천장 {roofHit.collider.gameObject.name})"
@@ -299,7 +299,7 @@ namespace ProjectMine.Game
                 Vector3 top = probeFeet + Vector3.up * (capsuleHeight - capsuleRadius);
 
                 int hits = Physics.OverlapCapsuleNonAlloc(bottom, top, capsuleRadius * 0.98f,
-                                                          OverlapBuffer, ~0, QueryTriggerInteraction.Ignore);
+                                                          OverlapBuffer, controller.GroundQueryMask, QueryTriggerInteraction.Ignore);
                 var names = new List<string>();
                 for (int h = 0; h < hits; h++)
                 {
@@ -344,7 +344,7 @@ namespace ProjectMine.Game
             Vector3 top = feet + Vector3.up * (capsuleHeight - capsuleRadius - 0.02f);
 
             if (Physics.CapsuleCast(bottom, top, capsuleRadius * 0.98f, dir, out var hit,
-                                    maxDistance, ~0, QueryTriggerInteraction.Ignore))
+                                    maxDistance, controller.GroundQueryMask, QueryTriggerInteraction.Ignore))
             {
                 sb.AppendLine($"  {hit.distance:0.00}m 앞에서 막힘 → {hit.collider.gameObject.name}");
                 sb.AppendLine($"    부딪힌 지점 ({hit.point.x:0.00}, {hit.point.y:0.00}, {hit.point.z:0.00}), " +
@@ -362,7 +362,7 @@ namespace ProjectMine.Game
         bool HasForeignCollider(Vector3 point, out string names)
         {
             int hits = Physics.OverlapSphereNonAlloc(point, ColliderProbeRadius,
-                                                     OverlapBuffer, ~0, QueryTriggerInteraction.Ignore);
+                                                     OverlapBuffer, controller.GroundQueryMask, QueryTriggerInteraction.Ignore);
             var found = new List<string>();
             for (int i = 0; i < hits; i++)
             {

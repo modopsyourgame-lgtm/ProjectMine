@@ -499,6 +499,7 @@ namespace ProjectMine.Tests
             StringAssert.Contains("\"materialDelta\"", json);
             StringAssert.Contains("\"veinOverrides\"", json);
             StringAssert.Contains("\"entranceStage\"", json);
+            StringAssert.Contains("\"vehicles\"", json);   // 3단계 차량 배열도 같은 16 (비어 있어도 필드는 실린다)
 
             foreach (int old in new[] { 15, 14, 13, 1 })
             {

@@ -43,6 +43,8 @@ namespace ProjectMine.Save
         public int RestoredMaterialSamples;   // v15 재질 구간
         public int RestoredVeinOverrides;     // v15 치트 광맥 원점 표
         public int RestoredEntranceStage;     // v16 입구 확장 단계 (월드를 복원했을 때만; 아니면 0)
+        public int RestoredVehicles;          // v16 땅에 다시 세운 차량 수
+        public int ReturnedVehicles;          // v16 놓을 수 없어 차량 아이템 + 내용물을 인벤으로 돌린 차량 수
         public int FileVersion;
         public double Milliseconds;
         public string Message;
@@ -77,12 +79,16 @@ namespace ProjectMine.Save
 
         // --- 저장 ---
 
-        /// <summary>지금 상태를 SaveFile 로 뜬다. 파일로 쓰지는 않는다.</summary>
+        /// <summary>
+        /// 지금 상태를 SaveFile 로 뜬다. 파일로 쓰지는 않는다.
+        /// <paramref name="vehicles"/> (v16)는 위치 인자 맨 뒤의 선택 인자다 — 기존 호출(테스트 81곳 포함)이 한 줄도 안 바뀌게 hotbar 뒤에 붙였다. 없으면 차량을 안 싣는다.
+        /// </summary>
         public static SaveFile Capture(VoxelWorld world, Transform player, FirstPersonController controller,
                                        Inventory inventory, Finances finances, PickaxeRack rack, GameClock clock,
                                        out VoxelDelta.EncodeResult delta,
                                        Minecart cart = null,
-                                       MachineYard yard = null, Hotbar hotbar = null)
+                                       MachineYard yard = null, Hotbar hotbar = null,
+                                       VehicleYard vehicles = null)
         {
             var file = new SaveFile
             {
@@ -93,6 +99,9 @@ namespace ProjectMine.Save
             if (player != null)
             {
                 Vector3 p = player.position;
+                // 차량을 타고 있었다면 플레이어 위치는 그 차량의 하차 자리로 적는다 — 탑승 상태는 저장하지 않으므로 불러오면 내린 채 서고,
+                // 좌석 좌표(차 몸 한가운데)에 서는 일이 없게 한다. 하차 자리 훅이 없거나 자리를 못 찾으면 플레이어의 현재 위치 그대로다.
+                if (vehicles != null && vehicles.TryGetRiderSavePosition(out var dismountSpot)) p = dismountSpot;
                 file.player.posX = p.x;
                 file.player.posY = p.y;
                 file.player.posZ = p.z;
@@ -151,6 +160,8 @@ namespace ProjectMine.Save
                 file.minecart.slotCounts = cartCounts;
             }
 
+            CaptureVehicles(file, vehicles);
+
             delta = world != null
                 ? VoxelDelta.Encode(world)
                 : new VoxelDelta.EncodeResult { Bytes = Array.Empty<byte>(), MaterialBytes = Array.Empty<byte>() };
@@ -181,6 +192,42 @@ namespace ProjectMine.Save
             file.entranceStage = world != null ? world.EntranceStage : EntranceStages.First;
 
             return file;
+        }
+
+        /// <summary>
+        /// 땅에 설치된 차량만 (발 위치 · yaw · 인벤). 인벤에 든 차량은 플레이어 인벤 배열에 아이템으로 실린다. 종류 순서(ATV, 소형, 대형)로 써서 같은 상태는 같은 파일이다.
+        /// 달리는 중에 저장해도 그 프레임의 위치가 그대로 찍힌다 — 속도는 저장하지 않으므로 불러오면 선 채다.
+        /// </summary>
+        static void CaptureVehicles(SaveFile file, VehicleYard vehicles)
+        {
+            if (vehicles == null) return;   // file.vehicles 는 빈 배열 그대로
+
+            var list = new List<VehicleSave>(VehicleSpec.KindCount);
+            for (int i = 0; i < VehicleSpec.KindCount; i++)
+            {
+                var v = vehicles.Get((VehicleKind)i);
+                if (v == null || !v.IsPlaced) continue;
+
+                Vector3 foot = v.Foot;
+                int n = v.Inventory.SlotCount;
+                var types = new int[n];
+                var counts = new int[n];
+                for (int s = 0; s < n; s++)
+                {
+                    var slot = v.Inventory.GetSlot(s);
+                    types[s] = (int)slot.Type;
+                    counts[s] = slot.Count;
+                }
+                list.Add(new VehicleSave
+                {
+                    kind = i,
+                    posX = foot.x, posY = foot.y, posZ = foot.z,
+                    yaw = v.HeadingDeg,
+                    slotTypes = types,
+                    slotCounts = counts,
+                });
+            }
+            file.vehicles = list.ToArray();
         }
 
         /// <summary>
@@ -457,14 +504,15 @@ namespace ProjectMine.Save
         public static SaveReport Save(VoxelWorld world, Transform player, FirstPersonController controller,
                                       Inventory inventory, Finances finances, PickaxeRack rack, GameClock clock,
                                       string path = null, Minecart cart = null,
-                                      MachineYard yard = null, Hotbar hotbar = null)
+                                      MachineYard yard = null, Hotbar hotbar = null,
+                                      VehicleYard vehicles = null)
         {
             path ??= DefaultPath;
             var watch = Stopwatch.StartNew();
             try
             {
                 var file = Capture(world, player, controller, inventory, finances, rack, clock, out var delta,
-                                   cart, yard, hotbar);
+                                   cart, yard, hotbar, vehicles);
                 string json = JsonUtility.ToJson(file, prettyPrint: true);
 
                 string dir = Path.GetDirectoryName(path);
@@ -583,6 +631,88 @@ namespace ProjectMine.Save
             return list;
         }
 
+        /// <summary>
+        /// 파일의 차량 항목 중 쓸 수 있는 것 (종류 순서는 파일 그대로). 월드를 건드리기 **전에** 거른다 — 종류가 범위 밖이거나(<see cref="VehicleSpec.IsValid"/>) 같은 종류가 둘이면
+        /// 그 항목만 건너뛰고 경고한다 (같은 종류를 둘 다 복원하면 두 번째가 "이미 설치됨" 으로 실패해 없는 차량을 환수하는 복제가 된다).
+        /// 위치가 NaN/무한 같은 손상은 여기서 거르지 않는다 — 종류는 알아볼 수 있으니 복원 단계에서 "놓을 수 없음" 으로 보고 차량을 인벤으로 돌린다.
+        /// </summary>
+        static List<VehicleSave> ReadVehicles(SaveFile file)
+        {
+            var list = new List<VehicleSave>(VehicleSpec.KindCount);
+            if (file.vehicles == null) return list;
+
+            var seen = new HashSet<int>();
+            foreach (var s in file.vehicles)
+            {
+                if (s == null) continue;
+                if (!VehicleSpec.IsValid(s.kind))
+                {
+                    Debug.LogWarning($"[세이브] 차량 종류 {s.kind} 은 범위 밖이다 (0~{VehicleSpec.KindCount - 1}) — 그 차량은 건너뛴다");
+                    continue;
+                }
+                if (!seen.Add(s.kind))
+                {
+                    Debug.LogWarning($"[세이브] 차량 종류 {s.kind}({VehicleSpec.DisplayName((VehicleKind)s.kind)})가 파일에 둘 이상이다 — 첫 번째만 쓰고 나머지는 건너뛴다 (종류당 한 대)");
+                    continue;
+                }
+                list.Add(s);
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// 차량 복원. 월드의 차량을 **항상 먼저 전부 치우고**(파일에 차량이 없어도 — 저장 후에 꺼낸 차량이 남으면 안 된다) 파일의 것을 하나씩 세운다.
+        /// 놓을 수 없으면(벽에 묻힘 · 바닥 없음 · 설치물 칸 · 다른 차량 · 위치 손상) 차량 아이템과 안에 든 것을 인벤으로 돌린다 — 산 물건은 사라지지 않는다 (수레 복원 선례).
+        /// </summary>
+        static void RestoreVehicles(VehicleYard vehicles, List<VehicleSave> entries, Inventory inventory, ref LoadReport report)
+        {
+            vehicles.Clear();
+
+            foreach (var s in entries)
+            {
+                var kind = (VehicleKind)s.kind;
+                var foot = new Vector3(s.posX, s.posY, s.posZ);
+                string reason = null;
+                bool seated = false;
+                if (!float.IsFinite(foot.x) || !float.IsFinite(foot.y) || !float.IsFinite(foot.z) || !float.IsFinite(s.yaw))
+                    reason = "위치가 손상됐다";
+                else
+                    seated = vehicles.Restore(kind, foot, s.yaw, s.slotTypes ?? Array.Empty<int>(), s.slotCounts ?? Array.Empty<int>(), out reason);
+
+                if (seated) { report.RestoredVehicles++; continue; }
+
+                ReturnVehicleToInventory(kind, s, inventory, reason);
+                report.ReturnedVehicles++;
+            }
+        }
+
+        /// <summary>놓을 수 없는 차량을 인벤으로 돌린다: 차량 아이템 한 개 + 안에 든 것 (그 차량의 칸 수로 만든 <see cref="Inventory"/> 에 풀어서). 자리가 모자라면 몇 개가 사라졌는지 경고에 남긴다.</summary>
+        static void ReturnVehicleToInventory(VehicleKind kind, VehicleSave s, Inventory inventory, string reason)
+        {
+            string name = VehicleSpec.DisplayName(kind);
+            var foot = new Vector3(s.posX, s.posY, s.posZ);
+            if (inventory == null)
+            {
+                Debug.LogWarning($"[세이브] {name}을(를) {foot:0.0} 에 놓을 수 없다 ({reason}) — 돌려줄 인벤이 없어 사라진다");
+                return;
+            }
+
+            var item = ItemDatabase.ItemOf(kind);
+            int back = item != ItemType.None ? inventory.Add(item, 1) : 0;
+
+            var tmp = new Inventory(VehicleSpec.SlotCount(kind));
+            tmp.Restore(s.slotTypes, s.slotCounts);
+            int moved = 0, lost = 0;
+            foreach (var slot in tmp.Contents())
+            {
+                int n = inventory.Add(slot.Type, slot.Count);
+                moved += n;
+                lost += slot.Count - n;
+            }
+            Debug.LogWarning($"[세이브] {name}을(를) {foot:0.0} 에 놓을 수 없다 ({reason}) — 차량{(back == 1 ? "" : "(아이템이 없거나 자리 없음, 사라짐)")}과 내용물 {moved}개를 인벤으로 돌렸다"
+                             + (lost > 0 ? $" (자리가 없어 {lost}개는 사라졌다)" : ""));
+        }
+
         static LoadReport FingerprintMismatch(LoadReport report, SaveFile file)
         {
             string message = "지형 생성 규칙이 이 파일을 저장할 때와 달라서 읽을 수 없다 (지형 지문 불일치)";
@@ -597,11 +727,16 @@ namespace ProjectMine.Save
         ///
         /// 월드는 저장된 시드로 **다시 생성한 뒤** 델타를 얹는다.
         /// 지금 화면에 있는 월드에 그냥 덮어쓰면, 저장 후에 판 자리가 남아 있게 된다.
+        ///
+        /// **복원 순서(규칙)**: 지형 → 광맥 표 → 입구 단계 → 플레이어 → 경제 → 인벤 → 설치물 → 핫바 → 수레 → **차량(맨 마지막)**.
+        /// 차량은 지형 콜라이더가 있어야 설 바닥이 있고, 설치물이 있어야 "설치물은 장애물" 칸 검사가 맞으며, 플레이어 위치가 정해진 뒤라야 탑승/하차를 정리할 수 있다.
+        /// <paramref name="vehicles"/> 가 있으면 파일에 차량이 없어도 월드의 차량을 **항상 먼저 전부 치운다** (저장 후에 꺼낸 차량이 불러온 월드에 남으면 안 된다).
         /// </summary>
         public static LoadReport Load(VoxelWorld world, Transform player, FirstPersonController controller,
                                       Inventory inventory, Finances finances, PickaxeRack rack, GameClock clock,
                                       string path = null, Minecart cart = null,
-                                      MachineYard yard = null, Hotbar hotbar = null)
+                                      MachineYard yard = null, Hotbar hotbar = null,
+                                      VehicleYard vehicles = null)
         {
             var watch = Stopwatch.StartNew();
             var report = Read(out var file, path);
@@ -664,6 +799,9 @@ namespace ProjectMine.Save
                 }
             }
 
+            // 차량 항목(v16)도 월드를 건드리기 전에 거른다: 종류가 범위 밖이거나 같은 종류가 둘이면 그 항목만 건너뛰고 경고한다 (상자 티어 범위 검사와 같은 패턴 — 파일 전체를 거부하지 않는다).
+            var vehicleEntries = ReadVehicles(file);
+
             try
             {
                 if (world != null)
@@ -698,6 +836,9 @@ namespace ProjectMine.Save
                     world.SetEntranceStage(file.entranceStage);
                     report.RestoredEntranceStage = file.entranceStage;
                 }
+
+                // 차를 타고 있었다면 먼저 내린다 — 탑승 중에는 플레이어 CC 가 꺼져 있어 아래 위치 대입이 먹히지 않는다. 일으켜 세우는 쪽은 RiderReleased 구독자(인터랙터)다.
+                vehicles?.ReleaseRiders();
 
                 if (player != null)
                 {
@@ -765,11 +906,20 @@ namespace ProjectMine.Save
                     }
                 }
 
+                // 차량: 맨 마지막. 지형 콜라이더·설치물·플레이어 위치가 다 정해진 뒤에, 월드의 차량을 항상 전부 치우고 파일의 것을 다시 세운다.
+                if (vehicles != null)
+                {
+                    Physics.SyncTransforms();   // Generate 가 방금 만든 지형 콜라이더를 아래 설치 판정 질의가 보게 한다
+                    RestoreVehicles(vehicles, vehicleEntries, inventory, ref report);
+                }
+
                 watch.Stop();
                 report.Milliseconds = watch.Elapsed.TotalMilliseconds;
                 report.Message = "불러왔다";
                 Debug.Log($"[세이브] 불러오기 완료 — 되돌린 표본 {report.RestoredSamples:N0}개, 재질 표본 {report.RestoredMaterialSamples:N0}개, " +
-                          $"치트 광맥 {report.RestoredVeinOverrides}개, 입구 {report.RestoredEntranceStage}단계, {report.Milliseconds:0.0} ms\n        {report.Path}");
+                          $"치트 광맥 {report.RestoredVeinOverrides}개, 입구 {report.RestoredEntranceStage}단계, 차량 {report.RestoredVehicles}대" +
+                          (report.ReturnedVehicles > 0 ? $"(인벤으로 환수 {report.ReturnedVehicles}대)" : "") +
+                          $", {report.Milliseconds:0.0} ms\n        {report.Path}");
                 return report;
             }
             catch (Exception e)

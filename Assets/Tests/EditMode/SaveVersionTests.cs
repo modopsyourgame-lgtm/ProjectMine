@@ -18,6 +18,8 @@ namespace ProjectMine.Tests
             Assert.Greater(SaveVersion.MaterialDelta, SaveVersion.DensityTerrain);
             Assert.Greater(SaveVersion.EntranceStage, SaveVersion.MaterialDelta);
             Assert.GreaterOrEqual(SaveVersion.Expected, SaveVersion.EntranceStage, "현재 버전이 입구 단계 버전 아래로 내려갈 수 없다");
+            Assert.GreaterOrEqual(SaveVersion.Expected, SaveVersion.Vehicles, "현재 버전이 차량 배열 버전 아래로 내려갈 수 없다");
+            Assert.AreEqual(SaveVersion.EntranceStage, SaveVersion.Vehicles, "차량 배열은 입구 단계와 같은 16 에 얹혔다");
         }
     }
 }

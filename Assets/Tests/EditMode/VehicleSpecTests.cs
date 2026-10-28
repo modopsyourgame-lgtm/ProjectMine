@@ -245,6 +245,89 @@ namespace ProjectMine.Tests
             }
         }
 
+        // ── 모터 파라미터 = 명세 표 (VehicleMotorParams.For) ──
+
+        [Test]
+        public void 모터_파라미터는_명세_표에서_채운다_종류마다()
+        {
+            foreach (var kind in Kinds)
+            {
+                var p = VehicleMotorParams.For(kind);
+                Assert.AreEqual(VehicleSpec.ControllerRadius(kind), p.Radius, Eps, $"{kind}: 반지름");
+                Assert.AreEqual(VehicleSpec.ControllerHeight(kind), p.Height, Eps, $"{kind}: CC 높이");
+                Assert.AreEqual(VehicleSpec.SkinWidth(kind), p.SkinWidth, Eps, $"{kind}: skin");
+                Assert.AreEqual(VehicleSpec.MaxSpeed(kind), p.MaxSpeed, Eps, $"{kind}: 최대 속도");
+                Assert.AreEqual(VehicleSpec.Acceleration(kind), p.Accel, Eps, $"{kind}: 가속");
+                Assert.AreEqual(VehicleSpec.TurnRate(kind), p.MaxTurnDegPerSec, Eps, $"{kind}: 선회");
+                Assert.AreEqual(VehicleSpec.ReverseSpeedRatio, p.ReverseRatio, Eps, $"{kind}: 후진 비율");
+                Assert.AreEqual(VehicleSpec.MaxStepHeight, p.StepMax, Eps, $"{kind}: 넘는 턱");
+                Assert.AreEqual(VehicleSpec.MaxSlopeDegrees, p.ClimbLimitDeg, Eps, $"{kind}: 보증 오르막");
+                // 모터가 쓰는 유효 폭·높이는 명세의 충돌 유효 폭·높이와 같아야 한다 — 입구 문 여유 계산이 이 값으로 되어 있다.
+                Assert.AreEqual(VehicleSpec.EffectiveWidth(kind), p.EffectiveWidth, Eps, $"{kind}: 유효 폭");
+                Assert.AreEqual(VehicleSpec.EffectiveHeight(kind), p.EffectiveHeight, Eps, $"{kind}: 유효 높이");
+            }
+        }
+
+        [Test]
+        public void 모터_cc_slopeLimit_은_보증_오르막_40도에_허용_3도를_더한_43도다()
+        {
+            // 측정 E1b: CC 는 slopeLimit 바로 위 각도부터 막는다. 43 이면 40° 는 오르고 44° 부터 막힌다. 보증 각도(명세)와 CC 값이 어긋나면 안 된다.
+            foreach (var kind in Kinds)
+            {
+                var p = VehicleMotorParams.For(kind);
+                Assert.AreEqual(40f, VehicleSpec.MaxSlopeDegrees, Eps);
+                Assert.AreEqual(VehicleSpec.MaxSlopeDegrees + p.ClimbToleranceDeg, p.SlopeLimitDeg, Eps, $"{kind}: cc.slopeLimit");
+                Assert.AreEqual(43f, p.SlopeLimitDeg, Eps, $"{kind}: cc.slopeLimit 43");
+                Assert.Less(p.SlopeLimitDeg, 44f, $"{kind}: 44° 는 막혀야 한다");
+                Assert.Greater(p.SlopeLimitDeg, 29.05f, $"{kind}: 입구 경사로 29.05° 는 오른다");
+            }
+        }
+
+        [Test]
+        public void 모터_보조_기능은_모두_켜져_있고_공통_상수는_측정값이다()
+        {
+            foreach (var kind in Kinds)
+            {
+                var p = VehicleMotorParams.For(kind);
+                Assert.IsTrue(p.MatchSlope && p.Snap && p.DynamicStep && p.LedgeAssist && p.SideDamping && p.SnapRayFallback, $"{kind}: 보조 기능");
+                Assert.IsFalse(p.EnforceClimb, $"{kind}: 접촉 법선 되돌림은 턱 올라서기와 충돌해 꺼 둔다 (측정 E2)");
+                Assert.AreEqual(0.3f, p.BaseStepMax, Eps, "평소 stepOffset 상한");
+                Assert.AreEqual(1.2f, p.LedgeStepOffset, Eps, "턱 올라서기 stepOffset");
+                Assert.AreEqual(0.05f, p.MaxStepSeconds, Eps, "dt 상한");
+                Assert.AreEqual(0.5f, p.SubstepMeters, Eps, "서브스텝 길이(칸 절반)");
+                Assert.AreEqual(-22f, p.Gravity, Eps);
+                Assert.AreEqual(-40f, p.TerminalVelocity, Eps);
+                Assert.AreEqual(p.Radius + 1f, p.StepLookAhead, Eps, "앞보기 = r + 1.0");
+            }
+        }
+
+        [Test]
+        public void 차량_레이어_상수는_수레_플레이어_상수와_같은_번호다()
+        {
+            Assert.AreEqual(Minecart.PlayerLayer, PhysicsLayers.Player);
+            Assert.AreEqual(Minecart.CartLayer, PhysicsLayers.Cart);
+            Assert.AreEqual(8, PhysicsLayers.Player);
+            Assert.AreEqual(9, PhysicsLayers.Cart);
+            Assert.AreEqual(10, PhysicsLayers.Vehicle);
+            Assert.AreEqual(0, PhysicsLayers.Default);
+        }
+
+        [Test]
+        public void 모터_파라미터는_명세_표를_읽고_턱_보조의_작은_단은_넘는_턱_한계보다_충분히_작다()
+        {
+            // 3d: 사람이 드릴로 판 굴 바닥의 가파른 홈(0.3~0.8m)을 넘으려고 모터가 앞 윗면 높이를 못 쟀을 때 쓰는 작은 단(SmallAssistStep)을 뒀다.
+            // 높이를 증명하지 못한 채 쓰므로 CC 가 stepOffset + 0.1~0.2m 까지 오른다(E2)는 점을 감안해도 넘는 턱 한계(1.0m)를 못 넘어야 한다.
+            foreach (var kind in Kinds)
+            {
+                var p = VehicleMotorParams.For(kind);
+                Assert.AreEqual(VehicleSpec.MaxStepHeight, p.StepMax, Eps, $"{kind}: 넘는 턱 한계는 명세 표 값이다");
+                Assert.AreEqual(VehicleSpec.MaxSlopeDegrees, p.ClimbLimitDeg, Eps, $"{kind}: 보증 오르막은 명세 표 값이다");
+                Assert.Greater(p.SmallAssistStep, p.BaseStepMax + 0.05f, $"{kind}: 작은 단은 평소 stepOffset 보다 커야 의미가 있다");
+                Assert.LessOrEqual(p.SmallAssistStep + 0.2f, p.StepMax, $"{kind}: 작은 단 + CC 여유(0.2m)가 넘는 턱 한계를 넘지 않는다");
+                Assert.Greater(p.LedgeStepOffset, p.StepMax, $"{kind}: 큰 단은 한계 높이 턱을 확실히 오르게 한계보다 크다");
+            }
+        }
+
         [Test]
         public void 이름_약자_색은_종류마다_다르다()
         {

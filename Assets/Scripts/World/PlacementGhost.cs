@@ -192,6 +192,29 @@ namespace ProjectMine.World
             Draw(cube, allowed ? okPlate : blockedPlate, foot + new Vector3(0f, Minecart.BodyOffsetY, 0f) + shake, Quaternion.identity, Minecart.BodySize);
         }
 
+        /// <summary>차량 고스트가 그린 상자의 중심(흔들림 포함) · 방향(yaw, 도) · 크기. 테스트가 본다.</summary>
+        public Vector3 VehicleCenter { get; private set; }
+        public float VehicleYaw { get; private set; }
+        public Vector3 VehicleSize { get; private set; }
+
+        /// <summary>
+        /// 차량 고스트 (3단계) — 명세 크기 상자(<see cref="VehicleSpec.BodySize"/>)를 **차체 방향(yaw)으로 돌려** 그린다. 칸 상자와 달리 칸에 정렬되지 않고 조준한 점에 놓이므로
+        /// 중심(<paramref name="center"/>)을 그대로 받는다 — 설치되는 실물과 같은 자리·방향이라 고스트가 초록인데 Q 가 거부하는 일이 없다 (판정은 <c>VehicleYard.CanInstall</c> 하나).
+        /// 철거 하이라이트는 같은 함수에 실제 위치·방향을 주고 <c>allowed:false</c> 로 부른다. GameObject 도 할당도 없다.
+        /// </summary>
+        public void ShowVehicle(Vector3 center, float yawDeg, Vector3 size, bool allowed, string reason, Vector3 shake = default)
+        {
+            Visible = true;
+            Cell = new Vector3Int(Mathf.FloorToInt(center.x), Mathf.FloorToInt(center.y), Mathf.FloorToInt(center.z));
+            Allowed = allowed;
+            Reason = reason;
+            VehicleCenter = center + shake;   // 실제로 그린 중심 (철거 예약의 흔들림 포함)
+            VehicleYaw = yawDeg;
+            VehicleSize = size;
+            if (!Begin()) return;
+            Draw(cube, allowed ? okPlate : blockedPlate, center + shake, Quaternion.Euler(0f, yawDeg, 0f), size);
+        }
+
         /// <summary>저장고 미리보기. 티어마다 실물 몸통 크기(StorageSpec.BodySize) 그대로다 — 상자·금고·컨테이너가 고스트에서도 갈린다.</summary>
         public void ShowBox(Vector3Int cell, bool allowed, string reason, Vector3 shake = default,
                             StorageTier tier = StorageTier.Box)

@@ -126,6 +126,9 @@ namespace ProjectMine.EditorTools
             ("entrance_stage1", () => BuildEntranceStageScene(1)),
             ("entrance_stage2", () => BuildEntranceStageScene(2)),
             ("entrance_stage3", () => BuildEntranceStageScene(3)),
+            ("vehicle_door", BuildVehicleDoorScene),
+            ("vehicle_tunnel", BuildVehicleTunnelScene),
+            ("vehicle_surface", BuildVehicleSurfaceScene),
         };
 
         /// <summary>
@@ -1130,6 +1133,197 @@ namespace ProjectMine.EditorTools
                     if (box != null) UnityEngine.Object.DestroyImmediate(box);
                     box = null;
                 },
+            });
+            return s;
+        }
+
+        // ── 장면: 차량 (83~85) ──
+
+        /// <summary>장면에 SurfaceWorld(지상 박스·경사로·상점·머티리얼 공장)를 붙인다. 차량 몸통 머티리얼이 여기서 나온다.</summary>
+        static SurfaceWorld AddSurface(TerrainScene s)
+        {
+            var surfaceGo = new GameObject("SurfaceWorld");
+            surfaceGo.transform.SetParent(s.Root.transform, false);
+            var surface = surfaceGo.AddComponent<SurfaceWorld>();
+            surface.Build(s.World);
+            return surface;
+        }
+
+        /// <summary>
+        /// 진짜 <see cref="Vehicle"/>(명세 크기 상자 자리표시자 + 앞 표식)을 이 장면에 세운다. 게임이 쓰는 것과 같은 머티리얼 공장(<see cref="SurfaceWorld.CreateUnlitMaterial"/>)과 몸통 색을 쓴다.
+        /// 배치모드(에디터, 재생 아님)라 물리 틱은 돌지 않는다 — 발 위치와 방향을 직접 놓는다. foot 은 CharacterController 원점(지면 + skin)이다.
+        /// </summary>
+        static Vehicle SpawnVehicle(TerrainScene s, SurfaceWorld surface, VehicleKind kind, Vector3 foot, float yawDeg)
+        {
+            var go = new GameObject("VehicleYard_" + kind);
+            go.transform.SetParent(s.Root.transform, false);
+            var yard = go.AddComponent<VehicleYard>();
+            yard.enabled = false;
+            yard.world = s.World;
+            var marker = surface.CreateUnlitMaterial(new Color(0.95f, 0.93f, 0.80f));
+            var v = yard.Build(kind, surface.CreateUnlitMaterial(VehicleSpec.BodyColor(kind)), marker);
+            v.gameObject.SetActive(true);
+            v.transform.SetPositionAndRotation(foot, Quaternion.Euler(0f, yawDeg, 0f));
+            return v;
+        }
+
+        /// <summary>
+        /// 입구 2단계 문(2.2 x 2.2m)과 **진짜 ATV**(차체 상자 2.0 x 1.6 x 2.0m). 문 폭 여유는 한쪽 0.1m, 문 위 여유는 0.6m — 충돌 몸체(폭의 85%)는 그보다 작아 실제로는 지난다.
+        /// 컷 a: 문 앞에 선 모습(착지에서 비스듬히) / b: 문틀 안으로 들어간 모습(정면) / c: 트렌치 위에서 내려다본 모습.
+        /// </summary>
+        static TerrainScene BuildVehicleDoorScene()
+        {
+            var s = NewTerrainScene("vehicle_door");
+            var surface = AddSurface(s);
+            var plan = EntranceExpander.TryExpand(s.World, 2, default);
+            if (!plan.Applied) throw new InvalidOperationException($"입구 2단계 확장이 거부됐다: {plan.Reason}");
+            s.World.FlushDirtyChunks();
+
+            const float z = 31.5f;
+            float floor = EntranceStages.FloorY;
+            float skin = VehicleSpec.SkinWidth(VehicleKind.Atv);
+            var atv = SpawnVehicle(s, surface, VehicleKind.Atv, new Vector3(13.9f, floor + skin, z), 90f);
+            Vector3 body = VehicleSpec.BodySize(VehicleKind.Atv);
+            string size = $"ATV 차체 {body.x:0.#} x {body.y:0.#} x {body.z:0.#}m(폭·높이·길이), 2단계 문 {EntranceStages.DoorWidth(2):0.#} x {EntranceStages.DoorHeight(2):0.#}m";
+
+            s.Shots.Add(new ShotSpec
+            {
+                File = "83_vehicle_door_front.png",
+                Position = new Vector3(9.4f, floor + EyeHeight, 30.55f),
+                LookAt = new Vector3(14.6f, floor + 0.9f, 31.6f),
+                Fov = 70f,
+                Caption = $"입구 2단계 문 앞에 선 ATV — 착지(x=9.4, 눈높이)에서 비스듬히. {size}",
+            });
+            s.Shots.Add(new ShotSpec
+            {
+                File = "83b_vehicle_door_inside.png",
+                Position = new Vector3(10.8f, floor + EyeHeight, z),
+                LookAt = new Vector3(16.6f, floor + 0.9f, z),
+                Fov = 55f,
+                Prepare = () => atv.transform.position = new Vector3(16.6f, floor + skin, z),
+                Caption = $"문틀 안(차체 x 15.6~17.6)으로 들어간 ATV — 착지(x=10.8)에서 정면. {size}",
+            });
+            s.Shots.Add(new ShotSpec
+            {
+                File = "83c_vehicle_door_above.png",
+                Position = new Vector3(6.2f, 4.2f, 28.4f),
+                LookAt = new Vector3(15.2f, floor + 0.6f, 31.5f),
+                Fov = 62f,
+                Prepare = () => atv.transform.position = new Vector3(13.4f, floor + skin, z),
+                Caption = $"트렌치 위(x=6.2, 높이 4.2m)에서 내려다본 문 앞 ATV (x=13.4). {size}",
+            });
+            return s;
+        }
+
+        /// <summary>
+        /// 사람이 드릴로 판 것과 같은 모양의 경사 갱도(37도, 드릴 구 r=1.6 을 1.5m 간격으로 이어 팜 — 진짜 PlayerMiner 가 한 구를 다 파고 조준점이 물러난 만큼 앞으로 나가는 간격)와 그 안의 **진짜 ATV**.
+        /// 차체 상자는 월드 up 직립(충돌 몸체가 직립 캡슐이라) 그대로 경사에 놓이므로 앞뒤 모서리가 바닥을 파고들거나 뜰 수 있다 — 그 모습을 숨기지 않고 찍는다.
+        /// 컷 a: 위쪽(지상 쪽)에서 ATV 앞면을 본 모습(굴 단면 대 차체 폭) / b: 굴을 축 평면으로 반쯤 잘라 옆에서 본 단면.
+        /// </summary>
+        static TerrainScene BuildVehicleTunnelScene()
+        {
+            var s = NewTerrainScene("vehicle_tunnel");
+            var w = s.World;
+            var surface = AddSurface(s);
+
+            const float angle = 37f, z = 18f, x0 = 14f, length = 26f, r = 1.6f;
+            float sin = Mathf.Sin(angle * Mathf.Deg2Rad), cos = Mathf.Cos(angle * Mathf.Deg2Rad);
+            Vector3 dir = new Vector3(cos, -sin, 0f);
+            Vector3 eye0 = new Vector3(x0, 1.2f, z);
+
+            int cleared = ClearVeins(w, new Vector3(x0 - 2f, -22f, z - 3.5f), new Vector3(x0 + 26f, 2f, z + 3.5f));
+            var stats = new DigStats();
+            int spheres = 0;
+            for (float t = 1.5f; t <= length; t += 1.5f)
+            {
+                Dig(w, eye0 + dir * t, r, PickaxeTier.Drill, null, stats);
+                spheres++;
+            }
+            w.FlushDirtyChunks();
+            Debug.Log($"[검증] 차량 갱도 장면: {angle:0}도 경사, 드릴 구 {spheres}개(r={r}, 간격 1.5m), 광맥 표본 {cleared}개를 모암으로 되돌림, 틱 {stats.Calls}회, 깎은 부피 {stats.Removed:0.0}m³");
+
+            // ATV 자리: 갱도 한가운데(축 방향 거리 14m) 바닥. 게임의 설치 계획(VehicleYard.FootFor)과 같은 식으로 발을 구한다.
+            Vector3 axisPoint = eye0 + dir * 14f;
+            if (!VoxelRaycast.Raycast(w, axisPoint, Vector3.down, 6f, out var floorHit))
+                throw new InvalidOperationException($"갱도 바닥을 못 찾았다 ({axisPoint})");
+            // 밀도 레이캐스트의 법선은 표본 기울기라 거칠다 — 갱도 평균 기울기(축에 수직인 면)로 대신한다
+            Vector3 foot = VehicleYard.FootFor(VehicleKind.Atv, floorHit.Point, new Vector3(sin, cos, 0f));
+            SpawnVehicle(s, surface, VehicleKind.Atv, foot, 270f);   // 위쪽(−x)을 본다
+            Debug.Log($"[검증] 차량 갱도 장면: ATV 발 {foot:0.00} (바닥 점 {floorHit.Point:0.00}, 축 기울기 {angle:0}도), 깊이 {-foot.y:0.0}m");
+            Vector3 bodyCenter = foot + Vector3.up * Vehicle.BodyCenterOffsetY(VehicleKind.Atv);
+
+            Vector3 upAxis = eye0 + dir * 7f;   // 같은 축 위, ATV 보다 위쪽
+            s.Shots.Add(new ShotSpec
+            {
+                File = "84_vehicle_tunnel_front.png",
+                Position = upAxis + Vector3.up * 0.2f,
+                LookAt = bodyCenter,
+                Fov = 62f,
+                Caption = $"{angle:0}도 드릴 갱도(지름 약 3.1m) 안의 ATV — 위쪽에서 앞면을 본 모습. 차체 상자 폭 {VehicleSpec.BodyWidth(VehicleKind.Atv):0.#}m, 상자는 직립(경사 {angle:0}도 바닥)",
+            });
+
+            int cutSamples = 0;
+            s.Shots.Add(new ShotSpec
+            {
+                File = "84b_vehicle_tunnel_side.png",
+                Position = new Vector3(foot.x, bodyCenter.y + 0.4f, z - 9.5f),
+                LookAt = bodyCenter,
+                Fov = 48f,
+                Prepare = () =>
+                {
+                    // 축 평면(z)을 기준으로 가까운 쪽 반을 잘라 낸다 — 단면이 보이게. 표본 중심이 z 보다 작은 것만.
+                    var f = w.Field;
+                    int i0 = Mathf.Max(0, WorldSettings.SampleIndexOf(foot.x - 11f)), i1 = Mathf.Min(DensityField.SX - 1, WorldSettings.SampleIndexOf(foot.x + 11f));
+                    int j0 = Mathf.Max(0, WorldSettings.SampleIndexOfY(foot.y - 8f)), j1 = Mathf.Min(DensityField.SY - 1, WorldSettings.SampleIndexOfY(foot.y + 9f));
+                    int k0 = Mathf.Max(0, WorldSettings.SampleIndexOf(z - 11f)), k1 = Mathf.Min(DensityField.SZ - 1, WorldSettings.SampleIndexOf(z) - 1);
+                    for (int j = j0; j <= j1; j++)
+                    for (int k = k0; k <= k1; k++)
+                    for (int i = i0; i <= i1; i++)
+                    {
+                        int n = DensityField.Index(i, j, k);
+                        if (f.Density[n] != 0) { f.Density[n] = 0; cutSamples++; }
+                    }
+                    w.MarkDirtyRange(i0, j0, k0, i1, j1, k1);
+                    w.FlushDirtyChunks();
+                    Debug.Log($"[검증] 차량 갱도 단면: 축 평면 앞쪽 표본 {cutSamples:N0}개를 잘라 냈다");
+                },
+                Caption = $"{angle:0}도 갱도를 축 평면으로 반 잘라 옆에서 본 단면 — ATV 차체 상자(길이 {VehicleSpec.BodyLength(VehicleKind.Atv):0.#}m x 높이 {VehicleSpec.BodyHeight(VehicleKind.Atv):0.#}m)가 경사 바닥과 맺는 관계",
+            });
+            return s;
+        }
+
+        /// <summary>
+        /// 지상(입구 앞 평지)에 선 진짜 ATV 전경. 같은 카메라 높이(눈높이 1.56m)에서 앞쪽 3/4 과 뒤쪽 3/4 두 각도 — 입구 경사로 쪽과 크기를 견준다.
+        /// </summary>
+        static TerrainScene BuildVehicleSurfaceScene()
+        {
+            var s = NewTerrainScene("vehicle_surface");
+            var surface = AddSurface(s);
+            s.World.FlushDirtyChunks();
+
+            float skin = VehicleSpec.SkinWidth(VehicleKind.Atv);
+            Vector3 foot = new Vector3(-4.2f, skin, 27.6f);
+            const float yaw = 35f;
+            SpawnVehicle(s, surface, VehicleKind.Atv, foot, yaw);
+            Vector3 bodyCenter = foot + Vector3.up * Vehicle.BodyCenterOffsetY(VehicleKind.Atv);
+            Vector3 body = VehicleSpec.BodySize(VehicleKind.Atv);
+            string size = $"ATV 차체 {body.x:0.#} x {body.y:0.#} x {body.z:0.#}m, 초록 몸통 + 앞쪽 연노랑 표식";
+
+            s.Shots.Add(new ShotSpec
+            {
+                File = "85_vehicle_surface_front.png",
+                Position = new Vector3(-10.5f, EyeHeight, 21.5f),
+                LookAt = bodyCenter,
+                Fov = 62f,
+                Caption = $"지상 평지의 ATV — 앞쪽 3/4 (눈높이 1.56m, 약 8m 거리). {size}",
+            });
+            s.Shots.Add(new ShotSpec
+            {
+                File = "85b_vehicle_surface_rear.png",
+                Position = new Vector3(1.8f, EyeHeight, 32.5f),
+                LookAt = bodyCenter,
+                Fov = 62f,
+                Caption = $"같은 ATV 를 입구 쪽에서 본 뒤쪽 3/4 (눈높이 1.56m, 약 7m 거리) — 입구 경사로가 곁에 보인다. {size}",
             });
             return s;
         }

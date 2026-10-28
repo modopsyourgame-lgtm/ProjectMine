@@ -162,6 +162,12 @@ namespace ProjectMine.Economy
         public Func<bool> CartPlaced { get; set; }
 
         /// <summary>
+        /// 이 종류의 차량이 땅에 설치돼 있는가 (3단계). 차량 실체는 VehicleYard 가 쥐고 있고 Economy 는 World 를 모르므로 <see cref="CartPlaced"/> 와 같은 방식의 콜백이다.
+        /// 종류당 한 대 — 인벤에 있든 설치돼 있든 더 못 산다. 콜백이 없으면(순수 클래스 테스트) 설치된 차량이 없는 것으로 본다.
+        /// </summary>
+        public Func<VehicleKind, bool> VehiclePlaced { get; set; }
+
+        /// <summary>
         /// 이 상품에 대응하는 인벤 아이템. 수레도 아이템이다(레일 칸에 설치하는 설치물).
         /// 산 것은 인벤에 들어가고(핫바에 같은 종류가 있으면 그 칸으로), 되파는 것은 인벤에서 빠진다.
         /// </summary>
@@ -183,11 +189,12 @@ namespace ProjectMine.Economy
                 case ShopGoodKind.Combiner: return ItemType.Combiner;
                 case ShopGoodKind.Minecart: return ItemType.Minecart;
                 case ShopGoodKind.Flattener: return ItemType.Flattener;
+                case ShopGoodKind.Vehicle: return ItemDatabase.ItemOf((VehicleKind)good.Variant);
                 default: return ItemType.None;
             }
         }
 
-        /// <summary>지금 몇 개 갖고 있는가 (인벤 기준). 곡괭이는 0 또는 1, 수레는 인벤 + 설치된 것 (0 또는 1).</summary>
+        /// <summary>지금 몇 개 갖고 있는가 (인벤 기준). 곡괭이는 0 또는 1, 수레·차량은 인벤 + 설치된 것 (0 또는 1).</summary>
         public int OwnedCount(in ShopGood good)
         {
             switch (good.Kind)
@@ -196,6 +203,10 @@ namespace ProjectMine.Economy
                     return rack.Owns((PickaxeTier)good.Variant) ? 1 : 0;
                 case ShopGoodKind.Minecart:
                     return inventory.TotalCount(ItemType.Minecart) + (CartPlaced != null && CartPlaced() ? 1 : 0);
+                case ShopGoodKind.Vehicle:
+                    // 수레와 같은 "한 대뿐" — 인벤에 든 것 + 땅에 설치된 것. 아이템이 아직 없는 종류(None)는 인벤에 셀 것이 없다.
+                    return (ItemOf(good) != ItemType.None ? inventory.TotalCount(ItemOf(good)) : 0)
+                           + (VehiclePlaced != null && VehiclePlaced((VehicleKind)good.Variant) ? 1 : 0);
                 case ShopGoodKind.Extractor:
                 case ShopGoodKind.StorageBox:
                 case ShopGoodKind.Conveyor:
@@ -264,6 +275,7 @@ namespace ProjectMine.Economy
                         delivered = rack.Add((PickaxeTier)good.Variant);
                         break;
                     case ShopGoodKind.Minecart:
+                    case ShopGoodKind.Vehicle:
                     case ShopGoodKind.Extractor:
                     case ShopGoodKind.StorageBox:
                     case ShopGoodKind.Conveyor:
@@ -295,9 +307,20 @@ namespace ProjectMine.Economy
             return bought;
         }
 
-        /// <summary>팔 수 있는가. 수레는 **인벤에 든 것만** — 설치된 수레는 철거 모드로 걷어 인벤으로 되돌린 뒤에 판다.</summary>
-        public bool CanSell(in ShopGood good) =>
-            good.Kind == ShopGoodKind.Minecart ? inventory.TotalCount(ItemType.Minecart) > 0 : OwnedCount(good) > 0;
+        /// <summary>
+        /// 팔 수 있는가. 수레·차량은 **인벤에 든 것만** — 설치된 것은 철거 모드(X)로 걷어 (차량은 내용물까지) 인벤으로 되돌린 뒤에 판다.
+        /// 땅에 놓인 차량이 소리 없이 사라지면 안 된다.
+        /// </summary>
+        public bool CanSell(in ShopGood good)
+        {
+            if (good.Kind == ShopGoodKind.Minecart) return inventory.TotalCount(ItemType.Minecart) > 0;
+            if (good.Kind == ShopGoodKind.Vehicle)
+            {
+                var item = ItemOf(good);
+                return item != ItemType.None && inventory.TotalCount(item) > 0;
+            }
+            return OwnedCount(good) > 0;
+        }
 
         /// <summary>
         /// SPEC 7장 장비 판매가 = 구매가의 70%. 받은 금액을 돌려준다.
@@ -316,6 +339,7 @@ namespace ProjectMine.Economy
                     if (!rack.Remove((PickaxeTier)good.Variant)) return 0;
                     break;
                 case ShopGoodKind.Minecart:
+                case ShopGoodKind.Vehicle:
                 case ShopGoodKind.Extractor:
                 case ShopGoodKind.StorageBox:
                 case ShopGoodKind.Conveyor:

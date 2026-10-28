@@ -116,9 +116,10 @@ namespace ProjectMine.Tests
         const int FlattenClear = TerrainFlattener.FlattenClearHeight;
 
         FlattenContext Ctx(PickaxeTier tier = PickaxeTier.Wood, bool hasPickaxe = true, Inventory inv = null, OreCollector ore = null,
-                           IProtectionSource protection = null, PlayerCapsule player = default, float speed = 0f) => new FlattenContext
+                           IProtectionSource protection = null, PlayerCapsule player = default, float speed = 0f,
+                           List<PlayerCapsule> vehicles = null) => new FlattenContext
         {
-            Tier = tier, HasPickaxe = hasPickaxe, Inventory = inv, Ore = ore, Protection = protection, Player = player, WorkSpeed = speed,
+            Tier = tier, HasPickaxe = hasPickaxe, Inventory = inv, Ore = ore, Protection = protection, Player = player, WorkSpeed = speed, Vehicles = vehicles,
         };
 
         bool IsClear(Vector3Int cell) => PlacementGround.IsClear(F, cell);
@@ -729,6 +730,81 @@ namespace ProjectMine.Tests
             Assert.IsTrue(TerrainFlattener.Plan(world, Site, Ctx(player: default)).Ok);
         }
 
+        /// <summary>차량 충돌 캡슐 (VehicleYard.CapsuleOf 와 같은 모양: 반지름 r+skin = E/2, 발 skin 아래부터 유효 높이). foot 은 차량 발(CC 원점)이 아니라 이 캡슐의 발바닥이다.</summary>
+        static PlayerCapsule VehicleCapsule(VehicleKind kind, Vector3 capsuleFoot) =>
+            PlayerCapsule.At(capsuleFoot, VehicleSpec.EffectiveWidth(kind) * 0.5f, VehicleSpec.EffectiveHeight(kind));
+
+        [Test]
+        public void 차량_캡슐이_채울_자리와_겹치면_거부하고_옆이나_새_바닥_평면_위면_허용한다()
+        {
+            StagePit(Site);   // 바닥은 y=-10, 채우면 y=-8
+            var density = (ushort[])F.Density.Clone();
+            var material = (byte[])F.Material.Clone();
+
+            // 구덩이 바닥에 ATV 가 서 있다 — 채울 자리 한가운데
+            var inPit = new List<PlayerCapsule> { VehicleCapsule(VehicleKind.Atv, new Vector3(20.5f, -10f, 20.5f)) };
+            var plan = TerrainFlattener.Plan(world, Site, Ctx(vehicles: inPit));
+            Assert.AreEqual(FlattenRefusal.VehicleInTheWay, plan.Refusal);
+            Assert.AreEqual("차가 있어서 다듬을 수 없다", plan.Reason);
+            Assert.AreEqual(TerrainFlattener.VehicleInTheWayReason, TerrainFlattener.ReasonOf(FlattenRefusal.VehicleInTheWay));
+            Assert.AreEqual(0, plan.ChangeCount, "거부된 계획은 변경이 0 이다 (원자성)");
+
+            // 거부는 지형을 하나도 안 바꾼다 (TryFlatten 이 곧바로 적용하는 길도)
+            var tried = TerrainFlattener.TryFlatten(world, Site, Ctx(vehicles: inPit));
+            Assert.IsFalse(tried.Applied);
+            Assert.IsTrue(SameArrays(density, F.Density) && material.SequenceEqual(F.Material), "거부했는데 지형이 바뀌었다");
+
+            // 옆에 충분히 떨어져 서 있다 (캡슐 반지름 0.85 가 칸 [20,21] 에 안 닿는다)
+            var beside = new List<PlayerCapsule> { VehicleCapsule(VehicleKind.Atv, new Vector3(22.5f, -10f, 20.5f)) };
+            Assert.IsTrue(TerrainFlattener.Plan(world, Site, Ctx(vehicles: beside)).Ok, "옆에 서 있는 차까지 막으면 안 된다");
+
+            // 새 바닥 평면(y=-8)에 정확히 닿아 서 있다 (허용), 0.3m 파묻혀 있다 (거부)
+            var onFloor = new List<PlayerCapsule> { VehicleCapsule(VehicleKind.Atv, new Vector3(20.5f, -8f, 20.5f)) };
+            Assert.IsTrue(TerrainFlattener.Plan(world, Site, Ctx(vehicles: onFloor)).Ok, "새 바닥 평면에 정확히 선 건 겹침이 아니다");
+            var sunk = new List<PlayerCapsule> { VehicleCapsule(VehicleKind.Atv, new Vector3(20.5f, -8.3f, 20.5f)) };
+            Assert.AreEqual(FlattenRefusal.VehicleInTheWay, TerrainFlattener.Plan(world, Site, Ctx(vehicles: sunk)).Refusal);
+
+            // 트럭은 더 크다 — 같은 자리에서 ATV 는 안 닿고 트럭은 닿는다 (반지름 0.85 vs 1.275, 칸 끝 21 에서 1.2 떨어진 중심)
+            var atvNear = new List<PlayerCapsule> { VehicleCapsule(VehicleKind.Atv, new Vector3(22.2f, -10f, 20.5f)) };
+            var truckNear = new List<PlayerCapsule> { VehicleCapsule(VehicleKind.SmallTruck, new Vector3(22.2f, -10f, 20.5f)) };
+            Assert.IsTrue(TerrainFlattener.Plan(world, Site, Ctx(vehicles: atvNear)).Ok, "ATV 반지름 0.85: 칸 끝에서 1.2 떨어진 차는 안 닿는다");
+            Assert.AreEqual(FlattenRefusal.VehicleInTheWay, TerrainFlattener.Plan(world, Site, Ctx(vehicles: truckNear)).Refusal, "트럭 반지름 1.275 는 닿는다");
+
+            // 차량이 여럿이면 하나만 겹쳐도 거부, 비었거나 null 이거나 Present=false 면 검사하지 않는다
+            var two = new List<PlayerCapsule> { VehicleCapsule(VehicleKind.Atv, new Vector3(26.5f, -10f, 20.5f)), VehicleCapsule(VehicleKind.SmallTruck, new Vector3(20.5f, -10f, 20.5f)) };
+            Assert.AreEqual(FlattenRefusal.VehicleInTheWay, TerrainFlattener.Plan(world, Site, Ctx(vehicles: two)).Refusal);
+            Assert.IsTrue(TerrainFlattener.Plan(world, Site, Ctx(vehicles: new List<PlayerCapsule>())).Ok, "빈 목록");
+            Assert.IsTrue(TerrainFlattener.Plan(world, Site, Ctx(vehicles: null)).Ok, "null 목록");
+            var absent = new List<PlayerCapsule> { default };
+            Assert.IsTrue(TerrainFlattener.Plan(world, Site, Ctx(vehicles: absent)).Ok, "Present=false 는 건너뛴다");
+
+            // 우선순위: 서 있는 플레이어가 먼저다 (둘 다 겹쳐도 사유는 서 있는 자리)
+            var both = Ctx(player: PlayerCapsule.At(new Vector3(20.5f, -10f, 20.5f), 0.35f, 1.7f), vehicles: inPit);
+            Assert.AreEqual(FlattenRefusal.StandingSpot, TerrainFlattener.Plan(world, Site, both).Refusal);
+        }
+
+        [Test]
+        public void 차량이_이미_평평한_칸_위에_서_있으면_평탄화는_허용이고_차량_목록이_있어도_계획은_할당이_없다()
+        {
+            // 평평한 칸 위의 차: 고체가 새로 안 생기니 겹침을 볼 일이 없다
+            FillCells(Site, Above(Site, 2), 0);
+            var onFlat = new List<PlayerCapsule> { VehicleCapsule(VehicleKind.Atv, new Vector3(20.5f, -8f, 20.5f)) };
+            var flat = TerrainFlattener.Plan(world, Site, Ctx(vehicles: onFlat));
+            Assert.IsTrue(flat.AlreadyFlat, flat.Reason);
+
+            // 구덩이 + 차량 목록으로 거부되는 계획을 반복해도 할당이 없다
+            StagePit(Site);
+            var inPit = new List<PlayerCapsule> { VehicleCapsule(VehicleKind.Atv, new Vector3(20.5f, -10f, 20.5f)) };
+            var plan = new FlattenPlan();
+            var ctx = Ctx(PickaxeTier.Iron, inv: new Inventory(), ore: new OreCollector(), protection: new NoAllocProtection(), vehicles: inPit);
+            for (int i = 0; i < 200; i++) TerrainFlattener.Plan(world, Site, ctx, plan);
+            long before = System.GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 2000; i++) TerrainFlattener.Plan(world, Site, ctx, plan);
+            long allocated = System.GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.AreEqual(FlattenRefusal.VehicleInTheWay, plan.Refusal);
+            Assert.Less(allocated, 1024, "차량 캡슐 검사가 프레임마다 할당한다");
+        }
+
         [Test]
         public void 이미_평평한_칸_위에_서_있는_건_괜찮고_한_열만_홈이_있어도_바닥_높이에_서_있으면_된다()
         {
@@ -1202,6 +1278,7 @@ namespace ProjectMine.Tests
             var texts = new[]
             {
                 TerrainFlattener.ReasonOf(FlattenRefusal.Protected), TerrainFlattener.ReasonOf(FlattenRefusal.RampColumn), TerrainFlattener.ReasonOf(FlattenRefusal.StandingSpot),
+                TerrainFlattener.ReasonOf(FlattenRefusal.VehicleInTheWay),
                 TerrainFlattener.ReasonOf(FlattenRefusal.OutOfMap), TerrainFlattener.ReasonOf(FlattenRefusal.Vein), TerrainFlattener.ReasonOf(FlattenRefusal.Bottom),
                 TerrainFlattener.ReasonOf(FlattenRefusal.TierTooLow, BlockType.BedrockA), TerrainFlattener.ReasonOf(FlattenRefusal.NoPickaxe), TerrainFlattener.ReasonOf(FlattenRefusal.InventoryFull),
             };

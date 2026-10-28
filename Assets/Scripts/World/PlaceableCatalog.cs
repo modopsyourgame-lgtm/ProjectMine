@@ -27,6 +27,7 @@ namespace ProjectMine.World
         Minecart,  // 레일 칸에만, 한 대 (SPEC 4-1)
         Unloader,  // 언로더 (2e-2 후속, SPEC 19장) — 붙은 저장고 → 앞쪽 컨베이어. 방향이 있다(R 로 돌린다)
         Flattener, // 평탄화 도구 (B-2) — 놓는 게 아니라 Q 로 쓴다: 조준 칸의 바닥을 채우고 위를 비운다. 소모하지 않는다. 지형 판정은 TerrainFlattener 가 한다
+        Vehicle,   // 차량 (3단계, SPEC 22장) — Variant = VehicleKind (ATV / 소형 트럭 / 대형 트럭). 칸이 아니라 조준한 점에 놓는다(VehicleYard), 종류당 한 대. 판정은 VehicleYard.CanInstall
     }
 
     /// <summary>
@@ -39,7 +40,7 @@ namespace ProjectMine.World
     {
         public readonly PlaceableKind Kind;
 
-        /// <summary>ExtractorTier / StorageTier 의 값. 변종이 없는 종류는 0.</summary>
+        /// <summary>ExtractorTier / StorageTier / VehicleKind 의 값. 변종이 없는 종류는 0.</summary>
         public readonly int Variant;
 
         public Placeable(PlaceableKind kind, int variant = 0)
@@ -56,6 +57,7 @@ namespace ProjectMine.World
             PlaceableKind.Conveyor => $"Conveyor_{(ConveyorKind)Variant}",
             PlaceableKind.Rail => $"Rail_{(RailKind)Variant}",
             PlaceableKind.Dock => $"Dock_{(DockMode)Variant}",
+            PlaceableKind.Vehicle => $"Vehicle_{(VehicleKind)Variant}",   // 같은 Kind 에 변종이 여럿(차량 3종)이면 이 줄이 없을 때 키가 충돌한다
             _ => Kind.ToString(),
         };
 
@@ -75,6 +77,7 @@ namespace ProjectMine.World
             PlaceableKind.Minecart => "광산수레",
             PlaceableKind.Unloader => "언로더",
             PlaceableKind.Flattener => "평탄화 도구",
+            PlaceableKind.Vehicle => VehicleSpec.DisplayName((VehicleKind)Variant),
             _ => Kind.ToString(),
         };
 
@@ -94,6 +97,7 @@ namespace ProjectMine.World
             PlaceableKind.Minecart => "수레",
             PlaceableKind.Unloader => "언로더",
             PlaceableKind.Flattener => "평탄화 도구",
+            PlaceableKind.Vehicle => "차량",
             _ => Kind.ToString(),
         };
 
@@ -155,6 +159,9 @@ namespace ProjectMine.World
             new Placeable(PlaceableKind.Minecart),
 
             new Placeable(PlaceableKind.Flattener),
+
+            // 차량 — 3단계는 ATV 만 등록한다 (소형·대형 트럭은 4단계가 두 줄을 더한다).
+            new Placeable(PlaceableKind.Vehicle, (int)VehicleKind.Atv),
         };
 
         /// <summary>

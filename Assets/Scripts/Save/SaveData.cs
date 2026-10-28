@@ -67,6 +67,12 @@ namespace ProjectMine.Save
         public int entranceStage = ProjectMine.World.EntranceStages.First;
 
         /// <summary>
+        /// 땅에 **설치된** 차량들 (v16, 종류당 한 대라 많아야 3개 — 현재 ATV 만 만들어진다). 인벤에 든 차량은 InventorySave 의 ItemType 61~63 한 개로 실리므로 여기 없다.
+        /// 불러오기는 이 배열을 복원하기 전에 월드의 차량을 항상 전부 치운다 — 파일에 차량이 없으면 저장 후에 꺼낸 차량이 불러온 월드에 남지 않는다.
+        /// </summary>
+        public VehicleSave[] vehicles = Array.Empty<VehicleSave>();
+
+        /// <summary>
         /// 이 파일을 저장할 때의 "처음 상태 지형" 지문 (16진수 문자열, TerrainGenerator.Fingerprint).
         /// 델타는 그 지형 위의 변화분이라 생성 규칙(광석 덩어리 분포·밀도 규약 등)이 바뀌면 다른 지형 위에 얹힌다 —
         /// 손맛을 조절하느라 규칙을 바꾼 뒤 옛 v14 파일이 조용히 엉뚱한 지형을 만들지 않게 불러올 때 대조한다.
@@ -145,6 +151,27 @@ namespace ProjectMine.Save
 
         /// <summary>설치된 레일 칸(입구 경사로면 표면 칸 키). 달리던 중이면 저장 시점 발 위치의 칸.</summary>
         public int cellX, cellY, cellZ;
+
+        public int[] slotTypes = Array.Empty<int>();
+        public int[] slotCounts = Array.Empty<int>();
+    }
+
+    /// <summary>
+    /// 땅에 설치된 차량 한 대 (v16). 수레와 달리 레일이 없는 자유 주행이라 **위치와 방향을 직접** 저장한다 — 발 위치(CharacterController 원점)와 차체 방향(yaw, 도).
+    /// pitch/roll 은 없다 (직립 캡슐이라 차체는 기울지 않는다). 인벤은 그 차량의 칸 수(<c>VehicleSpec.SlotCount</c>)만큼의 평행 배열이다.
+    /// 필드 이름에 <c>tier</c>/<c>facing</c>/<c>filterItem</c> 을 쓰지 않는다 — 다른 저장고·언로더 세이브 테스트가 JSON 전체를 문자열 치환해 그 이름을 찾는다.
+    /// 탑승 상태·속도는 저장하지 않는다 — 불러오면 서 있는 차이고, 타고 있던 사람은 내린 상태다.
+    /// </summary>
+    [Serializable]
+    public class VehicleSave
+    {
+        /// <summary>VehicleKind (0 ATV / 1 소형 트럭 / 2 대형 트럭). 범위 밖이면 불러올 때 그 차량만 건너뛰고 경고한다.</summary>
+        public int kind;
+
+        public float posX, posY, posZ;
+
+        /// <summary>차체 방향 (도, 0~360 또는 모터의 HeadingDeg 그대로).</summary>
+        public float yaw;
 
         public int[] slotTypes = Array.Empty<int>();
         public int[] slotCounts = Array.Empty<int>();
@@ -353,7 +380,9 @@ namespace ProjectMine.Save
         /// (손맛 조절로 값을 바꾸는 동안에는 올리지 않아도 terrainFingerprint 가 어긋남을 잡는다.)
         ///
         /// 16 — 입구 확장 + 차량. SaveFile.entranceStage(광산 입구 확장 단계 1~3 — 파낸 모양은 terrainDelta 가 이미 싣는다, 단계 정수만 따로 저장한다).
-        ///     차량 배열(SaveFile.vehicles)은 3단계(차량)에서 같은 16 에 얹는다. 지형 생성 규칙·처음 상태 지문은 14·15 와 같다 — 확장은 생성 뒤의 일반 편집(델타)이다.
+        ///     SaveFile.vehicles(땅에 설치된 차량 — VehicleSave{kind, 발 위치, yaw, 인벤 평행 배열})를 같은 16 에 얹었다 (3단계). 인벤에 든 차량은 InventorySave 의 ItemType 61(ATV)~63 한 개다.
+        ///     불러오기는 항상 월드의 차량을 전부 치운 뒤 파일의 차량을 놓고, 놓을 수 없으면(벽·바닥 없음·설치물·다른 차량) 차량 아이템과 내용물을 인벤으로 돌린다.
+        ///     지형 생성 규칙·처음 상태 지문은 14·15 와 같다 — 확장은 생성 뒤의 일반 편집(델타)이다.
         ///     15 이하 파일은 읽지 않는다(파일 이름 save01-density.json 은 그대로라 v15 저장본은 거부되고 다음 저장이 덮어쓴다).
         /// 15 — B-2. **재질 변화분**이 세이브에 실린다 — SaveFile.materialDelta(처음 상태 재질과 다른 표본, 밀도 델타와 독립된 별도 구간)와
         ///     SaveFile.veinOverrides(치트 광맥 원점 표). 평탄화가 채운 바닥 재질과 F9 치트 광맥이 불러온 뒤에도 남는다. 밀도 델타 형식은 14 와 같다.

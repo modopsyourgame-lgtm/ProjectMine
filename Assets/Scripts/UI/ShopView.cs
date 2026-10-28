@@ -26,7 +26,12 @@ namespace ProjectMine.UI
         // B-2 에서 28 -> 27: 평탄화 도구 1행이 "곡괭이" 구획에 늘어 1048 + 28 = 1076 이 될 판이었다(패널 1060 초과). 패널을 1080 까지 올리면
         // 화면 위·아래 여백이 0 이 되고 이 자리가 마지막이다(아래 주석) — 행 30개가 1px 씩 줄어 ContentHeight 가 1046 (패널 1060 안, 여유 14px)이다.
         // Text 가 세로 Overflow 라 글자는 안 잘리고 버튼(RowHeight-4)만 24→23px 가 된다.
-        const float RowHeight = 27f;
+        // 3단계(차량)에서 27 -> 24: "차량" 구획이 새로 생겼다(제목 28 + 간격 4 + ATV 1행). 27 이면 오른쪽 열이 60 + 제목 6x28 + 행 31x27 + 간격 6x4 + 16 = 1105px 로 1080 천장을 넘는다.
+        // 25 로도 ATV 만이면 1043px 라 들어가지만 4단계가 소형·대형 트럭 2행을 더하면 1093px 로 다시 넘는다 — 24 로 한 번에 줄여 두면 트럭 3종이 다 들어간 상태가
+        // 60 + 168 + 33x24 + 24 + 16 = 1060px 로 패널(1060) 안에 딱 맞고 4단계가 레이아웃을 또 건드리지 않는다. 열을 나누는 쪽(왼쪽 열 빈 자리 ≈ 460px)은 라벨 폭이 268px 뿐이라
+        // 행 문구(이름 + 가격 + 칸 수 + 상태)가 안 들어가고, ShopCatalog.All 을 도는 구매 버튼 레이캐스트·행 폭 단언(왼쪽 열 전용 행 빌더가 따로 필요)이 얽혀 기각했다.
+        // 버튼은 RowHeight-4 = 20px, 라벨은 24px 이다 (글자 20pt 는 Overflow 라 안 잘린다).
+        const float RowHeight = 24f;
         const float SectionTitleHeight = 28f;
         const float SectionGap = 4f;
         const float ColumnWidth = 560f;
@@ -80,6 +85,7 @@ namespace ProjectMine.UI
         // 2e-2 후속에서 언로더 1행(28px)이 늘어 ContentHeight 가 1080 이 될 판이었다 — 행·간격을 더 줄이는 대신 "광산수레" 구획(상품 1개가
         // 제목 28 + 간격 4 를 통째로 먹었다)을 "레일" 구획으로 합쳤다(ShopCatalog.SectionTitle): 1052 + 28 - 32 = 1048.
         // B-2: 평탄화 도구 1행(+28 = 1076)은 RowHeight 28 -> 27 로 받았다 (60 + 제목 5x28 + 행 30x27 + 간격 5x4 + 16 = 1046).
+        // 3단계: "차량" 구획(제목 + ATV 1행)이 늘어 RowHeight 27 -> 24 (60 + 제목 6x28 + 행 31x24 + 간격 6x4 + 16 = 1012). 4단계 트럭 2행까지 더해도 1060 이다 — 이 패널 높이 안.
         const float PanelHeight = 1060f;
 
         /// <summary>상점이 사는 것 = 광석 전부(ItemDatabase.Ores) — Shop.SellEverything 이 도는 목록과 같은 것이다.</summary>
@@ -380,11 +386,12 @@ namespace ProjectMine.UI
 
             foreach (var item in SellableItems)
             {
-                // 상점 앞에 수레를 세워 뒀으면 그 안의 것까지 센다. 실제로 파는 개수와 표시가 같아야 한다.
+                // 상점 앞에 수레·상자·차량을 세워 뒀으면 그 안의 것까지 센다. 실제로 파는 개수와 표시가 같아야 한다.
+                // 출처를 나누지 않으니 라벨도 출처 중립이어야 거짓이 아니다 (차량 인벤분이 '수레' 로 보이던 것을 고쳤다).
                 int count = shop.CountAvailable(item);
                 int mine = inventory.TotalCount(item);
                 int unit = PriceTable.SellPrice(item);
-                string fromCart = count > mine ? $"  (수레 {count - mine})" : "";
+                string fromCart = count > mine ? $"  (근처 {count - mine})" : "";
                 // 문구가 길면 오른쪽 -1 버튼 밑으로 흘러 들어간다 (Text 가 Overflow 라 잘리지 않는다).
                 sellLabels[item].text =
                     $"{ItemDatabase.DisplayName(item),-4}{count,4}개 x{unit,3} = {count * unit,6:N0}{fromCart}";
@@ -422,6 +429,8 @@ namespace ProjectMine.UI
                     ShopGoodKind.Combiner => $"초당 {FurnaceSpec.CombineRate:0.#}개 조합",
                     ShopGoodKind.Unloader => $"초당 {Unloader.ItemsPerSecond:0.#}개 · 저장고 → 벨트",
                     ShopGoodKind.Flattener => "칸 바닥 채움 · 위 비움",
+                    // 차량: 인벤 칸 수와 차체 폭만 짧게 — 라벨 폭(592px) 안에 가격·상태까지 들어가야 한다. 속도·가속은 상점에서 안 보여 준다(임시값이라 자주 바뀐다).
+                    ShopGoodKind.Vehicle => $"{VehicleSpec.SlotCount((VehicleKind)good.Variant)}칸 · 폭 {VehicleSpec.BodyWidth((VehicleKind)good.Variant):0.#}m",
                     _ => "",
                 };
 

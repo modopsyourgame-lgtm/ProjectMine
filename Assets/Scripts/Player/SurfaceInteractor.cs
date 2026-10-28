@@ -38,6 +38,20 @@ namespace ProjectMine.Player
         public StorageView machineView;
         public VoxelWorld world;
 
+        [Header("차량")]
+        /// <summary>
+        /// 차량 야드 (GameBootstrap 이 넣는다). Q 설치 · X 철거 · F 탑승/하차 · E 인벤 · 운전 입력이 전부 이걸 거친다 — 수레 분기는 안 건드리고 **병렬 경로**로 둔다
+        /// (수레 API 를 쓰는 테스트가 약 270곳이다). 평탄화가 차량 캡슐과 겹치는 자리를 거부하게 하는 데도 쓴다(<see cref="FlattenContextNow"/>).
+        /// </summary>
+        public VehicleYard vehicles;
+
+        readonly System.Collections.Generic.List<PlayerCapsule> vehicleCapsules = new System.Collections.Generic.List<PlayerCapsule>(VehicleSpec.KindCount);
+
+        /// <summary>인벤 뷰(<see cref="machineView"/>)가 지금 보여 주는 차량 (뷰가 닫혔으면 null). 철거·하차가 이 뷰를 같이 닫는다.</summary>
+        public Vehicle OpenVehicle => machineView != null && machineView.IsOpen ? openVehicle : null;
+
+        Vehicle openVehicle;
+
         [Header("2c 레일")]
         /// <summary>입구 경사로 조준(콜라이더 하나에만 레이캐스트)에 쓴다. GameBootstrap 이 넣어준다.</summary>
         public SurfaceWorld surface;
@@ -114,13 +128,18 @@ namespace ProjectMine.Player
             bool ePressed = keyboard != null && keyboard.eKey.wasPressedThisFrame;
             bool fPressed = keyboard != null && keyboard.fKey.wasPressedThisFrame;
 
+            EnsureRideConsistent();   // 탄 차량이 사라졌으면(불러오기·낙하) 탑승 상태가 고착되지 않게 푼다
+
             // ESC 는 PauseMenuController 가 전부 처리한다 (상점이 열려 있으면 그쪽에서 SetShopOpen(false) 를 부른다).
             // 여기서도 ESC 를 보면 스크립트 실행 순서에 따라 상점이 닫히고 같은 프레임에 메뉴가 열린다.
             if (ePressed) HandleInteract();
-            // F 는 레버를 거치지 않는 수레 탑승·하차 전용이다 — 타고 있든 아니든, 리딩 분기보다 먼저 처리해서
+            // F 는 레버를 거치지 않는 수레·차량 탑승·하차 전용이다 — 타고 있든 아니든, 리딩 분기보다 먼저 처리해서
             // 같은 프레임에 탄 뒤 바로 W/S 가 먹게 한다(아래 riding 분기가 이어서 돈다).
             if (fPressed) HandleRideToggle();
             if (keyboard != null && keyboard.tabKey.wasPressedThisFrame) ToggleInventory();
+
+            // 차량 운전 입력 — 모달·ESC 메뉴가 열려 있으면 0 이다(아래 ModalOpen 분기가 return 하기 **전에** 와야 한다: 조향이 얼어붙은 채 계속 달리면 안 된다).
+            if (RidingVehicle != null) UpdateVehicleInput(ReadDriveKeys(keyboard));
 
             // 패널이 열려 있으면 게임 쪽 입력은 전부 죽는다.
             // 안 그러면 인벤을 보면서 Q 로 벨트를 깔고 숫자키가 칸을 바꾼다.
@@ -154,19 +173,31 @@ namespace ProjectMine.Player
                 SetDemolitionMode(false);
                 if (ghost != null) ghost.Hide();
                 if (hud != null) hud.HideHold();
-                explicitNoticeUntil = -1f;
 
-                if (cart != null)
+                var drivenVehicle = RidingVehicle;
+                if (drivenVehicle != null)
                 {
-                    float steer = 0f;
-                    if (keyboard != null)
-                    {
-                        if (keyboard.wKey.isPressed) steer += 1f;
-                        if (keyboard.sKey.isPressed) steer -= 1f;
-                    }
-                    cart.ManualSteer = steer;
+                    // 차량: 입력은 위에서 이미 Vehicle.Input 에 넣었다. 안내는 W/A/S/D(수레는 W/S 만 쓴다 — 그 문구는 그대로다).
+                    // 방금 낸 사유(낙하 구제 등)는 붙잡아 둔 시간 동안 상시 운전 안내가 덮지 않는다 — 덮으면 사용자는 아무 이유도 못 읽는다.
+                    // (탑승을 시작할 때 낡은 사유는 지운다: BeginVehicleRide)
+                    bool noticeHeld = explicitNoticeFrame == Time.frameCount || Time.unscaledTime < explicitNoticeUntil;
+                    if (hud != null && !noticeHeld) hud.ShowBlocker(drivenVehicle.Blocked ? VehicleDriveBlockedHint : VehicleDriveHint);
                 }
-                if (hud != null) hud.ShowBlocker("[W/S] 운전");
+                else
+                {
+                    explicitNoticeUntil = -1f;
+                    if (cart != null)
+                    {
+                        float steer = 0f;
+                        if (keyboard != null)
+                        {
+                            if (keyboard.wKey.isPressed) steer += 1f;
+                            if (keyboard.sKey.isPressed) steer -= 1f;
+                        }
+                        cart.ManualSteer = steer;
+                    }
+                    if (hud != null) hud.ShowBlocker("[W/S] 운전");
+                }
 
                 HandleHotbarWheel();
                 UpdateCrosshair();
@@ -235,6 +266,9 @@ namespace ProjectMine.Player
             // 상시 안내가 덮어쓰지 않는다 — 같은 프레임에 덮이면 테스트도 사람도 그 사유를 읽을 수 없다.
             if (explicitNoticeFrame == Time.frameCount) return;
 
+            // 상시 힌트 위에 붙잡아 두는 사유(하차 직후 · 낙하 구제) — 모달이 열리면 위에서 말한 것처럼 지워진다(HideWorldPrompts).
+            if (!ModalOpen && Time.unscaledTime < noticeOverHintsUntil) return;
+
             // 철거 모드는 무엇보다 먼저다 — Q 도 굴착도 죽어 있으니 설치 안내·파괴 불가 사유를 보여줘 봐야 거짓말이다.
             // 방금 좌클릭한 결과("3개 철거") 는 explicitNoticeUntil 동안 그대로 남는다 — 다른 안내와 같은 규칙이다.
             if (DemolitionMode)
@@ -301,11 +335,18 @@ namespace ProjectMine.Player
 
             if (NearShop) return "[E] 상점";
 
-            // F(탑승)는 3m 안이거나 조준 중이면 뜬다 — E(수레 인벤)보다 범위가 넓다(조준은 사거리까지).
+            // F(탑승)는 3m 안이거나 조준 중이면 뜬다 — E(수레·차량 인벤)보다 범위가 넓다(조준은 사거리까지).
             // 둘 다 뜨는 자리(3m 안)에선 같이 보여준다 — F 를 누르면 실제로 탈 수 있어야 하는 힌트다.
+            // 수레와 차량 중 무엇을 가리키는지는 **F·E 가 실제로 고르는 함수와 같은 것**(PickRideTarget)이 정한다 — 힌트가 거짓말하지 않게.
+            var rideTarget = PickRideTarget(out var rideVehicle, out _);
+            if (rideTarget == RideTarget.Vehicle)
+            {
+                if (!rideVehicle.InRange(transform.position) || rideVehicle.IsMoving) return VehicleRideOnlyHint;   // E 는 3m 안이고 서 있을 때만 먹는다
+                return VehicleInteractHints[(int)rideVehicle.Kind];
+            }
             bool cartPlaced = yard.CartPlaced && cart != null;
             bool cartNear = cartPlaced && cart.InRange(transform.position);
-            if (cartPlaced && (cartNear || AimHitsCart()))
+            if (rideTarget == RideTarget.Cart)
                 return cart.IsTraveling ? null : cartNear ? "[E] 수레   [F] 탑승" : "[F] 탑승";
 
             var nearest = PickNearbyPlaceable();
@@ -403,12 +444,13 @@ namespace ProjectMine.Player
         /// Q/X 가 띄우는 사유. 같은 프레임의 UpdateBlockerNotice 가 덮어쓰지 않도록 프레임을 기억하고,
         /// 상시 안내가 할 말이 없는 동안은 <see cref="noticeHoldSeconds"/> 만큼 남겨 둔다 (다른 안내가 생기면 그것이 대신한다).
         /// </summary>
-        void Notice(string message)
+        void Notice(string message, bool overHints = false)
         {
             if (hud == null) return;
             hud.ShowBlocker(message);
             explicitNoticeFrame = Time.frameCount;
             explicitNoticeUntil = Time.unscaledTime + noticeHoldSeconds;
+            noticeOverHintsUntil = overHints ? explicitNoticeUntil : -1f;
         }
 
         [Tooltip("Q/X 를 눌렀을 때의 거부 사유를 상시 안내가 지우지 않고 남겨 두는 시간(초). 다른 안내가 생기면 그것이 대신한다.")]
@@ -416,6 +458,12 @@ namespace ProjectMine.Player
 
         int explicitNoticeFrame = -1;
         float explicitNoticeUntil = -1f;
+
+        /// <summary>
+        /// 이 시각까지는 **상시 힌트("[E] ATV   [F] 탑승" 등)도 사유를 덮지 못한다**. 보통 사유는 상시 안내가 할 말이 생기면 그것에 자리를 내주는데(<see cref="ShowStanding"/>),
+        /// 하차 직후(좁아서 차 안에 내렸다)·낙하 구제(월드 밖으로 떨어져 되돌렸다)는 차 곁이라 곧바로 차량 힌트가 떠서 사유가 1프레임 만에 사라진다 — 이 둘만 힌트 위에 붙잡아 둔다.
+        /// </summary>
+        float noticeOverHintsUntil = -1f;
 
         /// <summary>
         /// 설치물을 들고 있을 때 조준 칸이 쓸 수 있는 자리인지, 어느 방향으로 놓이는지 알려준다.
@@ -462,6 +510,8 @@ namespace ProjectMine.Player
         {
             // 수레는 한 대뿐이라 설치돼 있으면 "상점에서 사라" 가 거짓말이다 (상점은 "보유 중" 으로 거부한다) — 걷으라고 안내한다
             if (pick.Kind == PlaceableKind.Minecart && yard != null && yard.CartPlaced) return MachineYard.CartOnlyOneReason;
+            // 차량도 같다 — 종류마다 한 대뿐이라 이미 땅에 있으면 "상점에서 사라" 가 거짓말이다
+            if (pick.Kind == PlaceableKind.Vehicle && vehicles != null && vehicles.IsPlaced((VehicleKind)pick.Variant)) return VehicleYard.OnlyOneReason;
             var item = ItemDatabase.ItemOf(pick);
             bool elsewhere = playerInventory != null && playerInventory.TotalCount(item) > 0;
             return elsewhere ? "핫바 칸이 0개" : "재고 없음";
@@ -497,6 +547,17 @@ namespace ProjectMine.Player
             /// <summary>추출기가 붙을 광맥 원점.</summary>
             public Vector3Int VeinOrigin;
             public Voxel.BlockType VeinType;
+
+            /// <summary>
+            /// 차량이 놓일 자리 — 조준이 맞힌 점·법선과 방향(시선 yaw, 도). 칸이 아니라 **점**에 놓이므로(<c>VehicleYard.FootFor</c>) <see cref="Cell"/> 만으로는 모자란다.
+            /// 구조체 필드라 할당이 없다 (<see cref="TryGetPlan"/> 은 프레임당 2~3번 불린다).
+            /// </summary>
+            public Vector3 VehiclePoint;
+            public Vector3 VehicleNormal;
+            public float VehicleYaw;
+
+            /// <summary>조준 점이 어디서 왔는가 (지형 · 지상 평면 · 입구 경사로) — 세 곳 모두 차량을 놓을 수 있다.</summary>
+            public AimSource VehicleSource;
 
             /// <summary>
             /// 평탄화 도구일 때 조준 칸의 계획. **재사용 객체**(<see cref="aimFlattenPlan"/>)라 프레임마다 새로 안 만든다 — 다음 <see cref="TryGetPlan"/> 이 덮어쓰니
@@ -665,6 +726,28 @@ namespace ProjectMine.Player
                     PlanFlatten(ref plan);
                     return true;
 
+                case PlaceableKind.Vehicle:
+                {
+                    // 칸이 아니라 조준한 **점**에 놓는다 — 지형 · 지상 평면 · 입구 경사로 어느 쪽이든 TryGetAim 이 점·법선을 준다. 방향은 시선.
+                    // (default 로 새면 차량이 상자 설치로 가 버린다 — 이 case 가 없으면 InstallBox 가 불린다.)
+                    if (vehicles == null || !TryGetAim(out var aim))
+                    {
+                        plan.Allowed = false;
+                        plan.Reason = vehicles == null ? "차량 야드가 없다" : AimReason;
+                        return true;
+                    }
+                    plan.HasCell = true;
+                    plan.Cell = aim.Cell;
+                    plan.VehiclePoint = aim.Point;
+                    plan.VehicleNormal = aim.Normal;
+                    plan.VehicleSource = aim.Source;
+                    plan.VehicleYaw = transform.eulerAngles.y;
+                    bool ok = vehicles.CanInstall((VehicleKind)pick.Variant, aim.Point, aim.Normal, plan.VehicleYaw, out string why);
+                    plan.Allowed = ok && plan.Stock > 0;
+                    plan.Reason = ok ? null : why;
+                    return true;
+                }
+
                 default:   // 상자
                 {
                     if (!TryGetAimCell(out plan.Cell))
@@ -768,6 +851,14 @@ namespace ProjectMine.Player
                                       plan.Flatten != null ? FillDepthOf(plan.Flatten, plan.Cell) : 0f,
                                       plan.Flatten != null && plan.Flatten.HeadroomLimited);
                     break;
+                case PlaceableKind.Vehicle:
+                {
+                    // 실물과 같은 자리·방향: 발 = FootFor(점, 법선), 상자 중심 = 발 + BodyCenterOffsetY — Vehicle.BuildBody 가 상자를 놓는 높이다.
+                    var kind = (VehicleKind)plan.Pick.Variant;
+                    Vector3 center = VehicleYard.FootFor(kind, plan.VehiclePoint, plan.VehicleNormal) + Vector3.up * Vehicle.BodyCenterOffsetY(kind);
+                    ghost.ShowVehicle(center, plan.VehicleYaw, VehicleSpec.BodySize(kind), plan.Allowed, reason);
+                    break;
+                }
                 default:
                     ghost.ShowBox(plan.Cell, plan.Allowed, reason, tier: (StorageTier)plan.Pick.Variant);
                     break;
@@ -986,6 +1077,11 @@ namespace ProjectMine.Player
             // 때까지 다른 곳엔 손이 안 닿는다는 SPEC 14장 규칙 그대로). 위 IsOpen 검사가 이미 닫기는 처리했다.
             if (controller != null && controller.IsRiding)
             {
+                // 차량을 타고 있으면 **그 차량의** 인벤이다 (수레와 같은 규칙). 열기 직전 운전 입력을 0 으로 내린다 — 인벤을 보는 사이에는
+                // 운전 입력을 안 읽으므로(모달) 남은 조향으로 계속 달리면 안 된다. 차는 마찰로 서서히 선다. 탑승은 유지된다.
+                var drivenVehicle = RidingVehicle;
+                if (drivenVehicle != null) { OpenVehicleInventory(drivenVehicle); return; }
+
                 // 인벤을 보는 동안은 riding 분기(아래)가 안 돌아 W/S 를 안 읽는다 — 열기 직전 조향이 남아
                 // 인벤을 보는 사이에도 계속 움직이지 않게 0 으로 내린다(레버 자동 주행이면 자동이 이어받는다).
                 if (cart != null && cart.gameObject.activeSelf) { cart.ManualSteer = 0f; SetCartOpen(true); }
@@ -1019,11 +1115,27 @@ namespace ProjectMine.Player
 
             if (NearShop) { SetShopOpen(true); return; }
 
-            // 달리는 수레는 열 수 없다 — 주행이 끝나면 다시. 설치돼 있고 손닿는 거리(3m)일 때만 — 멀리서 달리는 수레가
-            // 옆 상자·추출기 E 까지 막으면 안 되고, 철거돼 꺼진 수레가 마지막 자리에서 빈 인벤을 열어도 안 된다.
-            bool cartNear = yard != null && yard.CartPlaced && cart.InRange(transform.position);
-            if (cartNear && cart.IsTraveling) { Notice(MachineYard.CartTravelingReason); return; }
-            if (cartNear) { SetCartOpen(true); return; }
+            // 수레 · 차량 인벤. 둘 중 무엇인지는 F·힌트가 고르는 것과 **같은 함수**(PickRideTarget — 조준한 쪽, 아니면 가까운 쪽)가 정한다.
+            // 차량은 차체 가장자리 3m 안이어야 열리고(안 닿으면 아무것도 안 열려 아래 근처 설치물로 넘어간다 — 힌트도 "[F] 탑승" 뿐이다),
+            // 달리는 차량(> 0.5 m/s)은 거부 안내다. 상점 6m 는 위에서 이미 먼저 먹었다.
+            var rideTarget = PickRideTarget(out var rideVehicle, out _);
+            if (rideTarget == RideTarget.Vehicle)
+            {
+                if (rideVehicle.InRange(transform.position))
+                {
+                    if (rideVehicle.IsMoving) { Notice(MovingVehicleReason(rideVehicle)); return; }
+                    OpenVehicleInventory(rideVehicle);
+                    return;
+                }
+            }
+            else
+            {
+                // 달리는 수레는 열 수 없다 — 주행이 끝나면 다시. 설치돼 있고 손닿는 거리(3m)일 때만 — 멀리서 달리는 수레가
+                // 옆 상자·추출기 E 까지 막으면 안 되고, 철거돼 꺼진 수레가 마지막 자리에서 빈 인벤을 열어도 안 된다.
+                bool cartNear = yard != null && yard.CartPlaced && cart.InRange(transform.position);
+                if (cartNear && cart.IsTraveling) { Notice(MachineYard.CartTravelingReason); return; }
+                if (cartNear) { SetCartOpen(true); return; }
+            }
 
             // 2a: 가까운 추출기나 상자를 연다 (2c: 레버·하역장도 — 가장 가까운 것이 레버인데 아무 일도 없으면 안 된다)
             if (yard == null) return;
@@ -1086,15 +1198,74 @@ namespace ProjectMine.Player
         /// 보면 레이는 수레 칸 경계 밖(0.79m 뒤)에 닿는다. 그 칸의 레일이 수레 대신 뽑히면 안 되므로 X 는 이걸로 수레를 먼저 찾는다.
         /// 몸통은 레일 축을 따라 도는데, 축과 무관한 정사각 AABB(긴 변)로 감싼다 — 몇 cm 너그러운 쪽이 낫다.
         /// </summary>
-        public bool AimHitsCart()
+        public bool AimHitsCart() => !float.IsPositiveInfinity(AimCartDistance());
+
+        /// <summary><see cref="AimHitsCart"/> 의 거리판 — 조준선이 수레 몸통을 맞히는 거리 (못 맞히면 +무한). 차량과 어느 쪽이 더 가까운지 견줄 때 쓴다.</summary>
+        float AimCartDistance()
         {
-            if (yard == null || !yard.CartPlaced || miner == null || miner.cam == null) return false;
+            if (yard == null || !yard.CartPlaced || miner == null || miner.cam == null) return float.PositiveInfinity;
             var cam = miner.cam.transform;
             float limit = miner.HasTarget ? Mathf.Min(miner.reach, miner.TargetDistance + 0.5f) : miner.reach;
             float side = Mathf.Max(Minecart.BodySize.x, Minecart.BodySize.z);
             var box = new Bounds(yard.Cart.transform.position + Vector3.up * Minecart.BodyOffsetY,
                                  new Vector3(side, Minecart.BodySize.y, side));
-            return box.IntersectRay(new Ray(cam.position, cam.forward), out float dist) && dist <= limit;
+            return box.IntersectRay(new Ray(cam.position, cam.forward), out float dist) && dist <= limit ? dist : float.PositiveInfinity;
+        }
+
+        /// <summary>
+        /// 조준선(굴착 사거리, 블록에 맞았으면 거기까지)이 맞히는 가장 가까운 설치된 차량과 그 거리. 못 맞히면 null. 차량 몸통에는 지형 레이가 안 닿으므로
+        /// 차량 자신의 판정(<see cref="Vehicle.Raycast"/> — CharacterController 캡슐, 못 맞히면 눈에 보이는 상자)을 쓴다. 한계 거리는 수레(<see cref="AimCartDistance"/>)와 같은 식이다.
+        /// </summary>
+        Vehicle AimedVehicle(out float distance)
+        {
+            distance = float.PositiveInfinity;
+            if (vehicles == null || miner == null || miner.cam == null) return null;
+            var cam = miner.cam.transform;
+            float limit = miner.HasTarget ? Mathf.Min(miner.reach, miner.TargetDistance + 0.5f) : miner.reach;
+            var v = vehicles.RaycastNearest(new Ray(cam.position, cam.forward), limit, out var hit);
+            if (v != null) distance = hit.distance;
+            return v;
+        }
+
+        // ── 수레 · 차량 고르기 (F · E · 힌트가 같은 함수를 쓴다) ──
+
+        enum RideTarget { None, Cart, Vehicle }
+
+        /// <summary>
+        /// F(탑승) · E(인벤) · 화면 힌트가 **같이 쓰는** 대상 고르기. 수레와 차량 중:
+        /// ① 조준선이 맞힌 것이 있으면 그중 거리가 가까운 쪽 (<paramref name="aimed"/> = true — 멀어도 조준했으면 그쪽이다. 3m 밖이라 못 타면 사유를 알린다)
+        /// ② 없으면 손닿는 범위 안에서 더 가까운 쪽 (수레: 발 위치 수평 3m, 차량: 차체 가장자리 수평 3m).
+        /// 둘 다 없으면 None. 이 함수가 힌트와 동작의 유일한 근거다 — 힌트가 "[E] ATV" 라고 하는데 E 가 수레를 여는 일이 없다.
+        /// </summary>
+        RideTarget PickRideTarget(out Vehicle vehicle, out bool aimed)
+        {
+            vehicle = null;
+            aimed = false;
+            bool cartPlaced = yard != null && yard.CartPlaced && cart != null;
+
+            float cartAim = cartPlaced ? AimCartDistance() : float.PositiveInfinity;
+            Vehicle aimedVehicle = AimedVehicle(out float vehicleAim);
+            if (!float.IsPositiveInfinity(cartAim) || aimedVehicle != null)
+            {
+                aimed = true;
+                if (aimedVehicle != null && vehicleAim <= cartAim) { vehicle = aimedVehicle; return RideTarget.Vehicle; }
+                return RideTarget.Cart;
+            }
+
+            Vector3 here = transform.position;
+            float cartNear = float.PositiveInfinity;
+            if (cartPlaced && cart.InRange(here))
+            {
+                Vector3 d = cart.transform.position - here;
+                d.y = 0f;
+                cartNear = d.magnitude;
+            }
+            Vehicle nearVehicle = vehicles != null ? vehicles.NearestInRange(here) : null;
+            float vehicleNear = nearVehicle != null ? nearVehicle.EdgeDistance(here) : float.PositiveInfinity;
+
+            if (nearVehicle != null && vehicleNear < cartNear) { vehicle = nearVehicle; return RideTarget.Vehicle; }
+            if (!float.IsPositiveInfinity(cartNear)) return RideTarget.Cart;
+            return RideTarget.None;
         }
 
         /// <summary>
@@ -1194,6 +1365,11 @@ namespace ProjectMine.Player
 
                 case PlaceableKind.Flattener:
                     UseFlattener(plan);   // 소모하지 않는다 — heldSlot 을 안 쓴다
+                    break;
+
+                case PlaceableKind.Vehicle:
+                    // 핫바 칸에서 아이템 한 개를 소비하고 조준한 점에 시선 방향으로 놓는다. 판정은 plan 이 이미 끝냈다(같은 CanInstall).
+                    vehicles.Install((VehicleKind)plan.Pick.Variant, plan.VehiclePoint, plan.VehicleNormal, plan.VehicleYaw, heldSlot);
                     break;
 
                 default:   // 저장고 (상자·금고·컨테이너 — 변종이 티어)
@@ -1428,7 +1604,7 @@ namespace ProjectMine.Player
         // 다시 보는 것으로 충분하다고 판단했다(9절 "안 만든 것"). Q 홀드의 보간은 그대로다(placeSeed 등, 아래).
 
         /// <summary>철거 대상 종류. 하이라이트·안내·실제 철거가 모두 이 하나로 나뉜다.</summary>
-        public enum RemovalKind { Cart, Conveyor, Rail, Extractor, Box, Lever, Dock, Vendor, Furnace, Caster, Combiner, Unloader }
+        public enum RemovalKind { Cart, Conveyor, Rail, Extractor, Box, Lever, Dock, Vendor, Furnace, Caster, Combiner, Unloader, Vehicle }
 
         /// <summary>
         /// 철거 대상 하나. Cell 은 늘 있다(칸이 곧 자리인 물건들의 정체성 — 수레는 서 있는 레일 칸). Object 는
@@ -1502,6 +1678,7 @@ namespace ProjectMine.Player
             if (on)
             {
                 ReleasePlaceHold();
+                noticeOverHintsUntil = -1f;   // 철거 상태 안내가 하차·낙하 사유에 가려지지 않게
             }
             else
             {
@@ -1521,10 +1698,21 @@ namespace ProjectMine.Player
             target = default;
             if (yard == null) return false;
 
-            if (yard.CartPlaced && yard.CartRailCell(out var underCart)
-                && ((TryGetAimCell(out var cartAim) && cartAim == underCart) || AimHitsCart()))
+            // 차량: 조준선이 차량(CC 캡슐 · 보이는 상자)을 맞히면 수레보다 앞이다 — 둘이 겹쳐 조준되면 레이 거리가 짧은 쪽. 차 뒤 바닥 칸의 레일·벨트가 대신 뽑히지 않게
+            // (수레를 맨 앞에 둔 이유와 같다) 컨베이어·레일보다도 먼저 본다. Object 가 Vehicle 이라 SameAs 가 참조로 비교한다.
+            Vehicle aimedVehicle = AimedVehicle(out float vehicleDistance);
+            bool cartAimed = yard.CartPlaced && yard.CartRailCell(out var underCart)
+                             && ((TryGetAimCell(out var cartAim) && cartAim == underCart) || AimHitsCart());
+            if (aimedVehicle != null && !(cartAimed && AimCartDistance() < vehicleDistance))
             {
-                target = new RemovalTarget(RemovalKind.Cart, underCart, null, ItemDatabase.DisplayName(ItemType.Minecart));
+                target = new RemovalTarget(RemovalKind.Vehicle, VehicleCellOf(aimedVehicle), aimedVehicle, aimedVehicle.DisplayName);
+                return true;
+            }
+
+            if (cartAimed)
+            {
+                yard.CartRailCell(out var cartCell);
+                target = new RemovalTarget(RemovalKind.Cart, cartCell, null, ItemDatabase.DisplayName(ItemType.Minecart));
                 return true;
             }
 
@@ -1688,6 +1876,20 @@ namespace ProjectMine.Player
                     if (cartView != null && cartView.IsOpen) SetCartOpen(false);
                     return true;
 
+                case RemovalKind.Vehicle:
+                {
+                    // 1초 지연 동안 상태가 바뀐다(탑승 · 주행 · 인벤 변화) — **실행 시점에 다시 검증**한다. 설치된 그 차량이 아니면 "가득 찼다" 같은 엉뚱한 안내가 나가지 않게 따로 가른다.
+                    if (vehicles == null || !(target.Object is Vehicle vehicle) || !vehicle.IsPlaced)
+                    {
+                        if (notifyOnFail) Notice(VehicleYard.NotPlacedReason);
+                        return false;
+                    }
+                    if (!vehicles.CanRemove(vehicle.Kind, out string vehicleWhy)) { if (notifyOnFail) Notice(vehicleWhy ?? FullInventoryReason); return false; }
+                    if (!vehicles.Remove(vehicle.Kind)) { if (notifyOnFail) Notice(FullInventoryReason); return false; }
+                    if (OpenVehicle == vehicle) SetMachineOpen(false, null);   // 걷힌 차의 인벤을 보여 주는 창이 남지 않게
+                    return true;
+                }
+
                 case RemovalKind.Conveyor:
                     return TryRemoveConveyorAt(target.Cell, out _, notifyOnFail);
 
@@ -1807,6 +2009,12 @@ namespace ProjectMine.Player
         {
             switch (target.Kind)
             {
+                case RemovalKind.Vehicle:
+                    // 차량의 실제 위치·방향 그대로 (수레는 레일 중심에 그리지만 차량은 자유 주행이라 서 있는 자리가 곧 자리다)
+                    if (target.Object is Vehicle shown && shown.IsPlaced)
+                        ghost.ShowVehicle(shown.Foot + Vector3.up * Vehicle.BodyCenterOffsetY(shown.Kind), shown.transform.eulerAngles.y,
+                                          VehicleSpec.BodySize(shown.Kind), false, target.DisplayName, shake);
+                    return;
                 case RemovalKind.Cart:
                     if (yard.Rails != null && yard.Rails.TryGet(target.Cell, out var cartPiece))
                         ghost.ShowCart(target.Cell, RailNetwork.CenterPoint(cartPiece), false, target.DisplayName, shake);
@@ -1971,12 +2179,13 @@ namespace ProjectMine.Player
 
         CharacterController body;
 
-        /// <summary>평탄화가 읽는 바깥 상태 — 곡괭이 · 인벤 · 광석 회계(굴착과 같은 인스턴스) · 설치물 보호 · 서 있는 플레이어 캡슐.</summary>
+        /// <summary>평탄화가 읽는 바깥 상태 — 곡괭이 · 인벤 · 광석 회계(굴착과 같은 인스턴스) · 설치물 보호 · 서 있는 플레이어 캡슐 · 설치된 차량 캡슐들.</summary>
         FlattenContext FlattenContextNow()
         {
             if (body == null && controller != null) body = controller.GetComponent<CharacterController>();
             var ctx = FlattenContext.Of(miner, body);
             if (ctx.Protection == null) ctx.Protection = yard;   // 미너에 아직 안 이어진 리그에서도 설치물 칸은 지킨다
+            if (vehicles != null) { vehicles.Capsules(vehicleCapsules); ctx.Vehicles = vehicleCapsules; }   // 차 몸 안에 고체를 채우지 않는다
             return ctx;
         }
 
@@ -2302,6 +2511,7 @@ namespace ProjectMine.Player
             hud.HideBlocker();
             hud.HideHold();
             explicitNoticeUntil = -1f;   // 모달 위에 누른 사유가 남지 않게
+            noticeOverHintsUntil = -1f;
         }
 
         /// <summary>
@@ -2321,6 +2531,7 @@ namespace ProjectMine.Player
         {
             if (machineView == null) return;
 
+            openVehicle = null;   // 차량 인벤을 보여 주는 쪽(OpenVehicleInventory)이 열린 뒤에 다시 적는다 — 다른 걸 열거나 닫으면 차량 묶음이 풀린다
             if (open)
             {
                 if (contents == null || playerInventory == null) return;
@@ -2666,10 +2877,27 @@ namespace ProjectMine.Player
         /// </summary>
         public void HandleRideToggle()
         {
-            if (controller == null || cart == null || yard == null) return;
-            if (controller.IsRiding) { DismountCart(); return; }
+            if (controller == null || yard == null) return;
+            if (controller.IsRiding)
+            {
+                var drivenVehicle = RidingVehicle;
+                if (drivenVehicle != null) { DismountVehicle(drivenVehicle); return; }
+                if (controller.IsRidingVehicle) { ReleaseVehicleRide(); return; }   // 차를 탔다고 믿는데 차가 사라졌다 — F 가 고착을 푼다 (EnsureRideConsistent 와 같은 안전장치)
+                if (cart != null) DismountCart();
+                return;
+            }
             if (ModalOpen) return;
 
+            // 수레와 차량 중 무엇을 가리키는가 — 힌트·E 와 같은 함수. 차량이 이기면 차량 경로, 아니면 아래 수레 경로가 예전 그대로 돈다.
+            if (PickRideTarget(out var rideVehicle, out _) == RideTarget.Vehicle)
+            {
+                string vehicleBlocked = VehicleRideBlockedReason(rideVehicle);
+                if (vehicleBlocked != null) { Notice(vehicleBlocked); return; }
+                BeginVehicleRide(rideVehicle);
+                return;
+            }
+
+            if (cart == null) return;
             string blocked = RideBlockedReason();
             if (blocked != null)
             {
@@ -2680,6 +2908,162 @@ namespace ProjectMine.Player
 
             if (!yard.BeginManualRide(controller, out string why)) { Notice(why ?? "탈 수 없다"); return; }
             controller.BeginRide(cart.transform.position);
+        }
+
+        // ── 차량 탑승 · 하차 · 운전 · 인벤 ────────────────────────────────────────
+        //
+        // 수레 경로(RideBlockedReason · DismountCart · BeginManualRide)는 그대로 두고 차량은 병렬로 둔다.
+        // 수레가 "레일 위의 점" 이라면 차량은 자유 주행하는 CharacterController 다 — 탑승 동안 플레이어 CC 는 꺼 두고(FirstPersonController.BeginVehicleRide),
+        // 카메라는 차량이 움직인 직후(VehicleYard.Step → RiderFollow)에 좌석으로 옮긴다. 마우스는 시선(플레이어 루트 yaw)이고 차체 방향은 별개다(조향 S3, VehicleMotor).
+
+        const string VehicleDriveHint = "[W/A/S/D] 운전   [F] 하차";
+        const string VehicleDriveBlockedHint = "[W/A/S/D] 운전   [F] 하차   (막혔다)";
+        const string VehicleRideOnlyHint = "[F] 탑승";
+        static readonly string[] VehicleInteractHints = BuildVehicleInteractHints();
+
+        static string[] BuildVehicleInteractHints()
+        {
+            var hints = new string[VehicleSpec.KindCount];
+            for (int i = 0; i < hints.Length; i++) hints[i] = $"[E] {VehicleSpec.DisplayName((VehicleKind)i)}   [F] 탑승";
+            return hints;
+        }
+
+        /// <summary>지금 플레이어가 타고 있는 차량 (수레를 타고 있거나 안 탔으면 null).</summary>
+        public Vehicle RidingVehicle => controller != null && controller.IsRidingVehicle && vehicles != null ? vehicles.Ridden : null;
+
+        /// <summary>차량 칸 — 발 위치의 정수 칸 (철거 대상의 정체성 칸. 대상 비교는 Object 참조가 한다).</summary>
+        static Vector3Int VehicleCellOf(Vehicle v) => Vector3Int.FloorToInt(v.Foot);
+
+        /// <summary>달리는 차량의 E 거부 문구.</summary>
+        static string MovingVehicleReason(Vehicle v) => $"{Korean.Subject(v.DisplayName)} {VehicleYard.MovingReason}";
+
+        /// <summary>
+        /// 이 차량에 지금 탈 수 없는 이유 (탈 수 있으면 null). 차체 가장자리 3m 밖이 거의 전부다 — 서 있든 달리든 탈 수는 있다(달리는 차는 타는 순간 운전자가 받는다).
+        /// </summary>
+        string VehicleRideBlockedReason(Vehicle v)
+        {
+            if (v == null || !v.IsPlaced) return VehicleYard.NotPlacedReason;
+            if (controller == null || !v.InRange(transform.position)) return $"{Korean.Subject(v.DisplayName)} {Vehicle.InteractRange:0}m 밖이다";
+            return null;
+        }
+
+        void BeginVehicleRide(Vehicle v)
+        {
+            if (DemolitionMode) SetDemolitionMode(false);
+            v.Input = default;
+            v.IsRidden = true;
+            controller.BeginVehicleRide(v.Foot, v.EyeHeight);
+            v.Wake();
+
+            // 타기 전에 누른 사유("철거 모드 해제", 설치 거부 …)는 운전 안내 위에 남지 않게 지운다 — 탄 뒤에 나온 사유만 운전 안내를 이긴다 (Update 의 riding 분기).
+            explicitNoticeFrame = -1;
+            explicitNoticeUntil = -1f;
+            noticeOverHintsUntil = -1f;
+        }
+
+        /// <summary>
+        /// 운전 입력 한 번 — 키(x = D−A, y = W−S)를 시선 yaw 와 묶어 <see cref="Vehicle.Input"/> 에 넣는다. **모달이 열려 있으면 0** 이다(상점·인벤·ESC 메뉴 — 조향이 얼어붙은 채 계속 달리지 않게.
+        /// 차는 마찰로 서서히 선다). 키보드를 읽는 접착부(<see cref="Update"/>)와 분리해 둔 이음매라 테스트가 키보드 없이 부른다.
+        /// </summary>
+        public void UpdateVehicleInput(Vector2 keys)
+        {
+            var v = RidingVehicle;
+            if (v == null) return;
+            if (ModalOpen) keys = Vector2.zero;
+            if (keys.sqrMagnitude > 1f) keys.Normalize();
+            v.Input = new VehicleInput { Move = keys, LookYawDeg = controller.transform.eulerAngles.y };
+        }
+
+        static Vector2 ReadDriveKeys(Keyboard keyboard)
+        {
+            if (keyboard == null) return Vector2.zero;
+            Vector2 keys = Vector2.zero;
+            if (keyboard.wKey.isPressed) keys.y += 1f;
+            if (keyboard.sKey.isPressed) keys.y -= 1f;
+            if (keyboard.dKey.isPressed) keys.x += 1f;
+            if (keyboard.aKey.isPressed) keys.x -= 1f;
+            return keys;
+        }
+
+        /// <summary>
+        /// 차량을 타고 있다면 안전하게 내릴 자리를 찾아 내린다. 달리는 중이어도 즉시 멈추고 내린다(수레와 같은 규칙).
+        /// **자리가 없어도 거부하지 않는다** — 하차 후보가 전부 막히면 차 안(좌석 자리, <see cref="VehicleYard.CrampedDismountFoot"/>)에 내려 주고 안내한다.
+        /// 거부하면 탑승 중에는 굴착·철거(X)·Q 가 전부 막혀 있어 수직 드릴 갱도 바닥 같은 좁은 곳에서 영원히 못 내리는 소프트락이 된다(플레이어는 차량을 통과하므로 차 안에 서도 해롭지 않다).
+        /// 위치를 옮긴 **뒤에** 서기 판정을 한다(<see cref="FirstPersonController.EndVehicleRide"/>, H9). 열려 있던 그 차량의 인벤 창은 같이 닫는다.
+        /// </summary>
+        void DismountVehicle(Vehicle v)
+        {
+            bool roomy = TryFindDismountSpot(v, out Vector3 foot);
+            if (!roomy) foot = VehicleYard.CrampedDismountFoot(v);
+            v.Halt();
+            v.IsRidden = false;
+            if (OpenVehicle == v) SetMachineOpen(false, null);
+            controller.EndVehicleRide(foot);
+            if (!roomy) Notice(VehicleYard.CrampedDismountNotice, overHints: true);
+        }
+
+        bool TryFindDismountSpot(Vehicle v, out Vector3 foot) =>
+            vehicles.TryFindDismountSpot(v, controller.radius, controller.standHeight, out foot);
+
+        /// <summary>
+        /// 탑승 상태가 차량과 어긋났으면 푼다 (H7): 플레이어는 차에 탔다고(<see cref="FirstPersonController.IsRidingVehicle"/>) 믿는데 그 차량이 없다 —
+        /// 철거(탑승 중엔 막혀 있다) · 세이브 불러오기(<see cref="VehicleYard.ReleaseRiders"/> 가 먼저 풀지만 이중 안전) · 비활성화. 안 풀면 플레이어 CC 가 꺼진 채 영원히 못 내린다.
+        /// 있는 자리에 내린다(좌석 위치). 매 프레임 <see cref="Update"/> 가 부르고, F 를 눌러도 부른다. public — 테스트가 Update 없이 부른다.
+        /// </summary>
+        public bool EnsureRideConsistent()
+        {
+            if (controller == null || !controller.IsRidingVehicle) return false;
+            if (vehicles != null && vehicles.Ridden != null) return false;
+            ReleaseVehicleRide();
+            return true;
+        }
+
+        void ReleaseVehicleRide()
+        {
+            if (OpenVehicle != null) SetMachineOpen(false, null);
+            controller.EndVehicleRide(controller.transform.position);
+        }
+
+        /// <summary>
+        /// 차량 관련 훅을 야드에 건다 (GameBootstrap 이 부른다; 자기 야드를 따로 만드는 테스트 리그도 부르면 된다):
+        /// 카메라 따라가기(<see cref="VehicleYard.RiderFollow"/>) · 저장 시 하차 자리(<see cref="VehicleYard.DismountSpot"/>) · 불러오기 때 탑승 해제(<see cref="VehicleYard.RiderReleased"/>).
+        /// </summary>
+        public void BindVehicleHooks()
+        {
+            if (vehicles == null) return;
+            vehicles.RiderFollow = v => { if (controller != null) controller.OnVehicleMoved(v.Foot); };
+            vehicles.DismountSpot = FindDismountSpotForSave;
+            vehicles.RiderReleased -= OnVehicleRiderReleased;
+            vehicles.RiderReleased += OnVehicleRiderReleased;
+            vehicles.FellOutOfWorld -= OnVehicleFellOutOfWorld;
+            vehicles.FellOutOfWorld += OnVehicleFellOutOfWorld;
+        }
+
+        /// <summary>차량이 월드 밖으로 떨어져 마지막 지면으로 되돌려졌다 (<see cref="VehicleYard.FellOutOfWorld"/>) — 타고 있었든 아니든 알린다.</summary>
+        void OnVehicleFellOutOfWorld(Vehicle v) => Notice(VehicleYard.FellNotice, overHints: true);
+
+        /// <summary>저장이 부르는 하차 자리 훅. **플레이어가 실제로 그 차량을 타고 있을 때만** 자리를 준다 (차량 쪽 플래그만 선 어긋난 상태에서는 플레이어 위치를 그대로 적는다).</summary>
+        bool FindDismountSpotForSave(Vehicle v, out Vector3 foot)
+        {
+            foot = default;
+            return controller != null && controller.IsRidingVehicle && v != null && v == RidingVehicle && TryFindDismountSpot(v, out foot);
+        }
+
+        /// <summary>세이브 불러오기가 탄 차량을 치우기 전에 탑승을 풀었다 — 플레이어 CC 를 켜 둔 채 일으켜 세운다 (이어서 불러오기가 위치를 옮긴다).</summary>
+        void OnVehicleRiderReleased(Vehicle v)
+        {
+            if (controller == null || !controller.IsRidingVehicle) return;
+            if (OpenVehicle == v) SetMachineOpen(false, null);
+            controller.EndVehicleRide(controller.transform.position);
+        }
+
+        /// <summary>차량 인벤을 연다 — 기계 창(<see cref="machineView"/>)을 그 차량 인벤에 다시 묶는다(새 모달 · ESC 매핑 0개). 열기 직전 운전 입력을 0 으로 내린다.</summary>
+        public void OpenVehicleInventory(Vehicle v)
+        {
+            if (v == null || machineView == null) return;
+            v.Input = default;
+            SetMachineOpen(true, v.Inventory, v.DisplayName, allowPut: true);
+            if (machineView.IsOpen) openVehicle = v;
         }
 
         /// <summary>

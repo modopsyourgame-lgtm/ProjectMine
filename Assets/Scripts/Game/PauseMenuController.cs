@@ -52,8 +52,17 @@ namespace ProjectMine.Game
         public Minecart cart;
         public MachineYard yard;
 
+        /// <summary>자유 주행 차량 (v16 세이브 — 설치된 차량의 위치·인벤을 싣고 불러올 때 먼저 전부 치운다). 없으면 차량을 안 다룬다.</summary>
+        public VehicleYard vehicles;
+
         /// <summary>핫바 구성도 저장 대상이다.</summary>
         public Hotbar hotbar;
+
+        /// <summary>
+        /// 저장 파일 경로. null 이면 기본 경로(<see cref="SaveSystem.DefaultPath"/>) — 게임은 늘 이쪽이다. 테스트가 ESC 메뉴 저장/불러오기·하루 자동 저장을
+        /// 진짜 세이브 파일을 덮어쓰지 않고 돌릴 수 있게 주입한다.
+        /// </summary>
+        public string savePath;
 
         /// <summary>불러온 뒤 곡괭이 장착 상태를 미너에 다시 물려주기 위한 콜백.</summary>
         public System.Action AfterLoad;
@@ -207,7 +216,7 @@ namespace ProjectMine.Game
         public SaveReport DoSave()
         {
             var report = SaveSystem.Save(world, player, controller, inventory, finances, pickaxes, clock,
-                                          null, cart, yard, hotbar);
+                                          savePath, cart, yard, hotbar, vehicles);
             if (view != null)
             {
                 view.ShowStatus(report.Ok
@@ -215,7 +224,7 @@ namespace ProjectMine.Game
                       (report.ChangedMaterialSamples > 0 ? $", 바뀐 재질 표본 {report.ChangedMaterialSamples:N0}개" : "") +
                       $", {report.Bytes / 1024f:0.0} KB"
                     : report.Message);
-                view.SetLoadAvailable(SaveSystem.Exists());
+                view.SetLoadAvailable(SaveSystem.Exists(savePath));
             }
             return report;
         }
@@ -223,7 +232,7 @@ namespace ProjectMine.Game
         public LoadReport DoLoad()
         {
             var report = SaveSystem.Load(world, player, controller, inventory, finances, pickaxes, clock,
-                                          null, cart, yard, hotbar);
+                                          savePath, cart, yard, hotbar, vehicles);
 
             if (report.Ok)
             {
@@ -255,7 +264,7 @@ namespace ProjectMine.Game
         {
             LastAutoSaveDay = day;
             var report = SaveSystem.Save(world, player, controller, inventory, finances, pickaxes, clock,
-                                          null, cart, yard, hotbar);
+                                          savePath, cart, yard, hotbar, vehicles);
             Debug.Log($"[세이브] 자동 저장 ({(clock != null ? clock.FormatDate() : $"{day}일차")}) — " +
                       $"{(report.Ok ? $"{report.Bytes:N0} 바이트" : report.Message)}");
         }

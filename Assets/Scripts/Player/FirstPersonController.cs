@@ -68,10 +68,18 @@ namespace ProjectMine.Player
         [Tooltip("탈 때 수레 발에서 플레이어 발까지의 높이. 수레 몸통(0.7) 위에 엎드려 앉은 눈높이가 된다.")]
         public float rideSeatHeight = 0.35f;
 
-        bool proneBeforeRide;
+        /// <summary>
+        /// 차량(<c>Vehicle</c>)에 타고 있는가 — <see cref="IsRiding"/> 의 한 갈래다 (수레에 타면 false). 차량을 타는 동안 플레이어 CharacterController 는 **꺼져 있다**
+        /// (<see cref="BeginRide"/> 의 disableBody) — 3m 짜리 차 위치를 따라 매 프레임 껐다 켜는 비용과 충돌 무시 재설정 문제가 없다. <see cref="EndVehicleRide"/> 가 켠다.
+        /// </summary>
+        public bool IsRidingVehicle { get; private set; }
 
-        /// <summary>발바닥에서 눈까지의 높이 (m).</summary>
-        public float EyeHeight => (prone ? proneHeight : standHeight) - eyeOffset;
+        bool proneBeforeRide;
+        float rideSeat;   // 이번 탑승의 좌석 높이 (OnCartMoved 가 쓴다). 수레는 rideSeatHeight, 차량은 0.
+        float rideEye;    // > 0 이면 이번 탑승 동안 카메라를 발 기준 이 높이에 둔다 (차량 운전석 눈높이). 0 이면 자세(서기/엎드림)가 정한다.
+
+        /// <summary>발바닥에서 눈까지의 높이 (m). 차량을 타는 동안은 운전석 눈높이다.</summary>
+        public float EyeHeight => rideEye > 0f ? rideEye : (prone ? proneHeight : standHeight) - eyeOffset;
 
         /// <summary>
         /// 카메라를 연결하고 눈높이를 즉시 반영한다.
@@ -116,21 +124,46 @@ namespace ProjectMine.Player
         /// 위치는 수레가 프레임마다 OnCartMoved 로 넣어 준다 — CharacterController 를 잠시 끄고 대입한다
         /// (켜진 채 position 을 쓰면 먹지 않는다).
         /// </summary>
-        public void BeginRide(Vector3 cartFoot)
+        public void BeginRide(Vector3 cartFoot) => BeginRide(cartFoot, -1f, 0f, true, false);
+
+        /// <summary>
+        /// 탑승의 일반형 — 수레(<c>BeginRide(cartFoot)</c>)와 차량이 같이 쓴다. 기본값(위 한 줄 짜리)이 수레의 옛 동작이다.
+        /// <paramref name="seatHeight"/>: 좌석에서 발까지의 높이 (음수면 <see cref="rideSeatHeight"/>). <paramref name="eyeHeight"/>: 0 보다 크면 탑승 동안 카메라를 발 기준 이 높이에 둔다
+        /// (차량 운전석 — 서기·엎드림 자세가 아니라 차가 눈높이를 정한다). <paramref name="forceProne"/>: 엎드린 키로 줄이는가 (수레: 2블록 갱도 천장에 머리가 안 닿게. 차량: 아니오 — 몸은 차 안이다).
+        /// <paramref name="disableBody"/>: 탑승 동안 CharacterController 를 끄는가 (차량. <see cref="EndVehicleRide"/> 가 켠다).
+        /// </summary>
+        public void BeginRide(Vector3 seatFoot, float seatHeight, float eyeHeight, bool forceProne, bool disableBody)
         {
             if (IsRiding) return;
             IsRiding = true;
+            IsRidingVehicle = disableBody;
             proneBeforeRide = prone;
-            prone = true;
-            ApplyHeight(proneHeight);
+            rideSeat = seatHeight >= 0f ? seatHeight : rideSeatHeight;
+            rideEye = eyeHeight;
+            if (forceProne) prone = true;
+            ApplyHeight(forceProne ? proneHeight : (appliedHeight > 0f ? appliedHeight : standHeight));
             verticalVelocity = 0f;
-            OnCartMoved(cartFoot);
+            OnCartMoved(seatFoot);
+            if (disableBody) controller.enabled = false;   // 위치를 놓은 뒤에 끈다 — 꺼진 채 transform.position 대입은 CC 가 되돌리지 않는다
+        }
+
+        /// <summary>
+        /// 차량에 탄다 — 발을 차량 발 위치에 두고(좌석 높이 0) 카메라를 운전석 눈높이(<paramref name="eyeHeight"/>, 발 기준)에 둔다. 엎드림은 안 건드리고 CharacterController 는 끈다.
+        /// 위치는 차량이 움직일 때마다 <see cref="OnVehicleMoved"/> 로 받는다.
+        /// </summary>
+        public void BeginVehicleRide(Vector3 vehicleFoot, float eyeHeight) => BeginRide(vehicleFoot, 0f, eyeHeight, false, true);
+
+        /// <summary>차량이 움직였다 — 플레이어(카메라)를 새 좌석 위치로 옮긴다. CharacterController 가 꺼져 있어 그냥 대입한다.</summary>
+        public void OnVehicleMoved(Vector3 vehicleFoot)
+        {
+            if (!IsRidingVehicle) return;
+            transform.position = vehicleFoot + Vector3.up * rideSeat;
         }
 
         public void OnCartMoved(Vector3 foot)
         {
             if (!IsRiding) return;
-            Vector3 target = foot + Vector3.up * rideSeatHeight;
+            Vector3 target = foot + Vector3.up * rideSeat;
             bool wasEnabled = controller.enabled;
             controller.enabled = false;
             transform.position = target;
@@ -142,11 +175,29 @@ namespace ProjectMine.Player
         {
             if (!IsRiding) return;
             IsRiding = false;
+            IsRidingVehicle = false;
+            rideEye = 0f;   // 운전석 눈높이를 풀면 카메라는 자세가 정한 높이로 돌아온다 (아래 어느 분기든 ApplyHeight 가 다시 단다)
             if (!proneBeforeRide && HasHeadroom())
             {
                 prone = false;
                 ApplyHeight(standHeight);
             }
+            else ApplyHeight(appliedHeight > 0f ? appliedHeight : standHeight);
+        }
+
+        /// <summary>
+        /// 차량에서 내린다 — <paramref name="foot"/> 에 세운다. **순서가 중요하다 (H9):** 먼저 발을 옮기고(꺼 둔 CharacterController 를 켠다) **그 자리에서** 서기 판정(<see cref="OnRideEnded"/> 의 헤드룸)을 한다.
+        /// 좌석 위치에서 판정하면 차량 캡슐이 곁에 있어 못 서고 엎드린 채 내린다. 차량을 타고 있지 않으면 아무 일도 안 한다.
+        /// </summary>
+        public void EndVehicleRide(Vector3 foot)
+        {
+            if (!IsRidingVehicle) return;
+            controller.enabled = false;
+            transform.position = foot;
+            controller.enabled = true;
+            Physics.SyncTransforms();
+            verticalVelocity = 0f;
+            OnRideEnded();
         }
 
         /// <summary>
@@ -317,7 +368,9 @@ namespace ProjectMine.Player
 
         /// <summary>
         /// 플레이어가 실제로 부딪히는 레이어만 담은 질의 마스크. 물리 질의(SphereCast 등)는 레이어 충돌 행렬을 안 본다 —
-        /// 그냥 ~0 으로 쏘면 플레이어와 충돌하지 않게 해 둔 광산수레(Minecart.IgnoreCollisionWith 가 레이어 쌍을 끈다)를 지면으로 잘못 잡는다.
+        /// 그냥 ~0 으로 쏘면 플레이어와 충돌하지 않게 해 둔 광산수레(Minecart.IgnoreCollisionWith 가 레이어 쌍을 끈다)와 차량(레이어 10, PhysicsLayers.Ensure 가 끈다)을 지면·천장으로 잘못 잡는다.
+        /// 접지 붙이기뿐 아니라 머리 위 여유(<see cref="MeasureCeilingRoom"/>)·일어서기 헤드룸(<see cref="HasHeadroom"/>)도 이 마스크로 쏜다 —
+        /// 안 그러면 3m 차량 캡슐이 곁에 서 있는 것만으로 일어서기·stepOffset 이 막힌다.
         /// </summary>
         public int GroundQueryMask
         {
@@ -417,7 +470,7 @@ namespace ProjectMine.Player
             float height = controller.height;
             Vector3 headCenter = transform.position + Vector3.up * (height - radius);
             const float probe = 0.6f;
-            return Physics.SphereCast(headCenter, radius * 0.9f, Vector3.up, out var hit, probe, ~0, QueryTriggerInteraction.Ignore)
+            return Physics.SphereCast(headCenter, radius * 0.9f, Vector3.up, out var hit, probe, GroundQueryMask, QueryTriggerInteraction.Ignore)
                 ? hit.distance
                 : probe;
         }
@@ -446,7 +499,7 @@ namespace ProjectMine.Player
             Vector3 top = feet + Vector3.up * (standHeight - r);
             if (top.y < bottom.y) top = bottom;
 
-            int count = Physics.OverlapCapsuleNonAlloc(bottom, top, r, HeadroomHits, ~0, QueryTriggerInteraction.Ignore);
+            int count = Physics.OverlapCapsuleNonAlloc(bottom, top, r, HeadroomHits, GroundQueryMask, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < count; i++)
             {
                 var c = HeadroomHits[i];
@@ -464,7 +517,8 @@ namespace ProjectMine.Player
 
             // transform 원점은 발바닥이다. 카메라는 캡슐 중심(height/2)이 아니라
             // 정수리 바로 아래(height - eyeOffset)에 둬야 시야가 눈높이가 된다.
-            if (cam != null) cam.transform.localPosition = new Vector3(0f, height - eyeOffset, 0f);
+            // 차량을 타는 동안은 운전석 눈높이(rideEye)가 대신한다 — 몸은 차 안이라 서기·엎드림 키와 무관하다.
+            if (cam != null) cam.transform.localPosition = new Vector3(0f, rideEye > 0f ? rideEye : height - eyeOffset, 0f);
         }
     }
 }
