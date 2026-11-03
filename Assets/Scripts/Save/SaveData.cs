@@ -67,7 +67,7 @@ namespace ProjectMine.Save
         public int entranceStage = ProjectMine.World.EntranceStages.First;
 
         /// <summary>
-        /// 땅에 **설치된** 차량들 (v16, 종류당 한 대라 많아야 3개 — 현재 ATV 만 만들어진다). 인벤에 든 차량은 InventorySave 의 ItemType 61~63 한 개로 실리므로 여기 없다.
+        /// 땅에 **설치된** 차량들 (v16, 종류당 한 대라 많아야 3개 — ATV·소형 트럭·대형 트럭). 인벤에 든 차량은 InventorySave 의 ItemType 61~63 한 개로 실리므로 여기 없다.
         /// 불러오기는 이 배열을 복원하기 전에 월드의 차량을 항상 전부 치운다 — 파일에 차량이 없으면 저장 후에 꺼낸 차량이 불러온 월드에 남지 않는다.
         /// </summary>
         public VehicleSave[] vehicles = Array.Empty<VehicleSave>();

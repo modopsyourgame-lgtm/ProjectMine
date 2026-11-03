@@ -197,6 +197,8 @@ namespace ProjectMine.Save
         /// <summary>
         /// 땅에 설치된 차량만 (발 위치 · yaw · 인벤). 인벤에 든 차량은 플레이어 인벤 배열에 아이템으로 실린다. 종류 순서(ATV, 소형, 대형)로 써서 같은 상태는 같은 파일이다.
         /// 달리는 중에 저장해도 그 프레임의 위치가 그대로 찍힌다 — 속도는 저장하지 않으므로 불러오면 선 채다.
+        /// **단 공중이면**(낙하·큰 점프 중) 마지막으로 땅에 닿았던 자리를 찍는다(<see cref="VehicleYard.SaveFootOf"/>) — 공중 좌표를 찍으면 불러올 때 "바닥이 필요하다" 로 거부돼
+        /// 트럭 내용물(최대 10,000개)이 플레이어 인벤(1,800개)으로 환수되며 넘친 만큼 사라진다. 자동 저장은 아무 때나 걸린다.
         /// </summary>
         static void CaptureVehicles(SaveFile file, VehicleYard vehicles)
         {
@@ -208,7 +210,7 @@ namespace ProjectMine.Save
                 var v = vehicles.Get((VehicleKind)i);
                 if (v == null || !v.IsPlaced) continue;
 
-                Vector3 foot = v.Foot;
+                Vector3 foot = vehicles.SaveFootOf(v);
                 int n = v.Inventory.SlotCount;
                 var types = new int[n];
                 var counts = new int[n];
@@ -668,6 +670,7 @@ namespace ProjectMine.Save
         {
             vehicles.Clear();
 
+            List<(VehicleKind kind, VehicleSave save, string reason)> refused = null;
             foreach (var s in entries)
             {
                 var kind = (VehicleKind)s.kind;
@@ -681,13 +684,28 @@ namespace ProjectMine.Save
 
                 if (seated) { report.RestoredVehicles++; continue; }
 
-                ReturnVehicleToInventory(kind, s, inventory, reason);
+                (refused ??= new List<(VehicleKind, VehicleSave, string)>()).Add((kind, s, reason));
                 report.ReturnedVehicles++;
             }
+            if (refused == null) return;
+
+            // 환수는 두 단계다: ① 거부된 차량의 **아이템을 전부 먼저** ② 그다음 내용물. 차량마다 "아이템 → 내용물" 을 차례로 하면 앞 차량(ATV → 소형 → 대형 순)의 내용물이
+            // 플레이어 인벤(18칸)을 다 써 버려 뒤 차량의 **아이템 자체**가 들어갈 자리가 없어져 차를 통째로 잃는다. 차는 사라지면 안 된다 — 내용물보다 먼저 자리를 얻는다.
+            var itemBack = new int[refused.Count];
+            for (int i = 0; i < refused.Count; i++)
+            {
+                var item = ItemDatabase.ItemOf(refused[i].kind);
+                itemBack[i] = inventory != null && item != ItemType.None ? inventory.Add(item, 1) : 0;
+            }
+            for (int i = 0; i < refused.Count; i++)
+                ReturnVehicleContents(refused[i].kind, refused[i].save, inventory, refused[i].reason, itemBack[i]);
         }
 
-        /// <summary>놓을 수 없는 차량을 인벤으로 돌린다: 차량 아이템 한 개 + 안에 든 것 (그 차량의 칸 수로 만든 <see cref="Inventory"/> 에 풀어서). 자리가 모자라면 몇 개가 사라졌는지 경고에 남긴다.</summary>
-        static void ReturnVehicleToInventory(VehicleKind kind, VehicleSave s, Inventory inventory, string reason)
+        /// <summary>
+        /// 놓을 수 없는 차량의 내용물을 인벤으로 돌린다 (그 차량의 칸 수로 만든 <see cref="Inventory"/> 에 풀어서). 차량 아이템은 <see cref="RestoreVehicles"/> 가 이미 먼저 돌려줬다
+        /// (<paramref name="itemBack"/> = 들어간 개수 0/1). 자리가 모자라면 몇 개가 사라졌는지 경고에 남긴다.
+        /// </summary>
+        static void ReturnVehicleContents(VehicleKind kind, VehicleSave s, Inventory inventory, string reason, int itemBack)
         {
             string name = VehicleSpec.DisplayName(kind);
             var foot = new Vector3(s.posX, s.posY, s.posZ);
@@ -697,9 +715,7 @@ namespace ProjectMine.Save
                 return;
             }
 
-            var item = ItemDatabase.ItemOf(kind);
-            int back = item != ItemType.None ? inventory.Add(item, 1) : 0;
-
+            int back = itemBack;
             var tmp = new Inventory(VehicleSpec.SlotCount(kind));
             tmp.Restore(s.slotTypes, s.slotCounts);
             int moved = 0, lost = 0;

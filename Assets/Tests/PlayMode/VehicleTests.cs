@@ -20,7 +20,8 @@ namespace ProjectMine.Tests
     ///  - CanInstall 의 거부 사유 각각(벽·바닥 없음·묻힘·다른 차량·플레이어·한 대뿐) · Install/Remove/Restore 왕복과 원자성(내용물 보존, 인벤 가득이면 아무것도 안 바뀜)
     ///  - Step: 입력으로 달린다 · 서 있으면 아무것도 안 한다 · 지형이 바뀌면 재안착한다 · 차량끼리 막는다(Others 배선)
     /// 를 지키는지 본다. 설치물 점유(MachineYard 연결)·진짜 부트스트랩 통합은 다음 슬라이스의 통합 테스트가 맡는다.
-    /// 아이템(ATV 인벤 아이템)은 아직 없어서 <see cref="StandInItem"/> 을 대역으로 쓴다 — <see cref="VehicleYard.ItemOf"/> 이음매를 거쳐 소비/회수가 같은 길로 도는지 본다.
+    /// 인벤 아이템(ATV 61 · 소형 트럭 62 · 대형 트럭 63)은 이제 있지만, 이 모터 리그에는 GameBootstrap 이 없어 <see cref="VehicleYard.ItemOf"/> 이음매가 비어 있다 —
+    /// 그래서 여기서는 <see cref="StandInItem"/> 을 대역으로 이어 소비/회수가 그 이음매를 거쳐 같은 길로 도는지만 본다 (진짜 아이템 경로는 VehicleShopTests·VehicleInteractionTests 몫).
     /// </summary>
     public class VehicleTests : VehicleMotorTestBase
     {

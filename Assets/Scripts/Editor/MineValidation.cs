@@ -127,8 +127,12 @@ namespace ProjectMine.EditorTools
             ("entrance_stage2", () => BuildEntranceStageScene(2)),
             ("entrance_stage3", () => BuildEntranceStageScene(3)),
             ("vehicle_door", BuildVehicleDoorScene),
-            ("vehicle_tunnel", BuildVehicleTunnelScene),
+            ("vehicle_tunnel", () => BuildVehicleTunnelScene()),
             ("vehicle_surface", BuildVehicleSurfaceScene),
+            ("vehicle_truck_door", BuildTruckDoorScene),
+            ("vehicle_truck_blocked", BuildTruckBlockedScene),
+            ("vehicle_truck_tunnel", () => BuildVehicleTunnelScene(VehicleKind.LargeTruck, "88", "vehicle_truck_tunnel")),
+            ("vehicle_fleet", BuildVehicleFleetScene),
         };
 
         /// <summary>
@@ -1220,9 +1224,10 @@ namespace ProjectMine.EditorTools
         /// 차체 상자는 월드 up 직립(충돌 몸체가 직립 캡슐이라) 그대로 경사에 놓이므로 앞뒤 모서리가 바닥을 파고들거나 뜰 수 있다 — 그 모습을 숨기지 않고 찍는다.
         /// 컷 a: 위쪽(지상 쪽)에서 ATV 앞면을 본 모습(굴 단면 대 차체 폭) / b: 굴을 축 평면으로 반쯤 잘라 옆에서 본 단면.
         /// </summary>
-        static TerrainScene BuildVehicleTunnelScene()
+        static TerrainScene BuildVehicleTunnelScene(VehicleKind kind = VehicleKind.Atv, string number = "84", string stem = "vehicle_tunnel")
         {
-            var s = NewTerrainScene("vehicle_tunnel");
+            string who = VehicleSpec.DisplayName(kind);
+            var s = NewTerrainScene(stem);
             var w = s.World;
             var surface = AddSurface(s);
 
@@ -1247,25 +1252,25 @@ namespace ProjectMine.EditorTools
             if (!VoxelRaycast.Raycast(w, axisPoint, Vector3.down, 6f, out var floorHit))
                 throw new InvalidOperationException($"갱도 바닥을 못 찾았다 ({axisPoint})");
             // 밀도 레이캐스트의 법선은 표본 기울기라 거칠다 — 갱도 평균 기울기(축에 수직인 면)로 대신한다
-            Vector3 foot = VehicleYard.FootFor(VehicleKind.Atv, floorHit.Point, new Vector3(sin, cos, 0f));
-            SpawnVehicle(s, surface, VehicleKind.Atv, foot, 270f);   // 위쪽(−x)을 본다
-            Debug.Log($"[검증] 차량 갱도 장면: ATV 발 {foot:0.00} (바닥 점 {floorHit.Point:0.00}, 축 기울기 {angle:0}도), 깊이 {-foot.y:0.0}m");
-            Vector3 bodyCenter = foot + Vector3.up * Vehicle.BodyCenterOffsetY(VehicleKind.Atv);
+            Vector3 foot = VehicleYard.FootFor(kind, floorHit.Point, new Vector3(sin, cos, 0f));
+            SpawnVehicle(s, surface, kind, foot, 270f);   // 위쪽(−x)을 본다
+            Debug.Log($"[검증] 차량 갱도 장면: {who} 발 {foot:0.00} (바닥 점 {floorHit.Point:0.00}, 축 기울기 {angle:0}도), 깊이 {-foot.y:0.0}m");
+            Vector3 bodyCenter = foot + Vector3.up * Vehicle.BodyCenterOffsetY(kind);
 
             Vector3 upAxis = eye0 + dir * 7f;   // 같은 축 위, ATV 보다 위쪽
             s.Shots.Add(new ShotSpec
             {
-                File = "84_vehicle_tunnel_front.png",
+                File = $"{number}_{stem}_front.png",
                 Position = upAxis + Vector3.up * 0.2f,
                 LookAt = bodyCenter,
                 Fov = 62f,
-                Caption = $"{angle:0}도 드릴 갱도(지름 약 3.1m) 안의 ATV — 위쪽에서 앞면을 본 모습. 차체 상자 폭 {VehicleSpec.BodyWidth(VehicleKind.Atv):0.#}m, 상자는 직립(경사 {angle:0}도 바닥)",
+                Caption = $"{angle:0}도 드릴 갱도(지름 약 3.1m) 안의 {who} — 위쪽에서 앞면을 본 모습. 차체 상자 폭 {VehicleSpec.BodyWidth(kind):0.#}m, 상자는 직립(경사 {angle:0}도 바닥)",
             });
 
             int cutSamples = 0;
             s.Shots.Add(new ShotSpec
             {
-                File = "84b_vehicle_tunnel_side.png",
+                File = $"{number}b_{stem}_side.png",
                 Position = new Vector3(foot.x, bodyCenter.y + 0.4f, z - 9.5f),
                 LookAt = bodyCenter,
                 Fov = 48f,
@@ -1287,7 +1292,7 @@ namespace ProjectMine.EditorTools
                     w.FlushDirtyChunks();
                     Debug.Log($"[검증] 차량 갱도 단면: 축 평면 앞쪽 표본 {cutSamples:N0}개를 잘라 냈다");
                 },
-                Caption = $"{angle:0}도 갱도를 축 평면으로 반 잘라 옆에서 본 단면 — ATV 차체 상자(길이 {VehicleSpec.BodyLength(VehicleKind.Atv):0.#}m x 높이 {VehicleSpec.BodyHeight(VehicleKind.Atv):0.#}m)가 경사 바닥과 맺는 관계",
+                Caption = $"{angle:0}도 갱도를 축 평면으로 반 잘라 옆에서 본 단면 — {who} 차체 상자(길이 {VehicleSpec.BodyLength(kind):0.#}m x 높이 {VehicleSpec.BodyHeight(kind):0.#}m)가 경사 바닥과 맺는 관계",
             });
             return s;
         }
@@ -1324,6 +1329,154 @@ namespace ProjectMine.EditorTools
                 LookAt = bodyCenter,
                 Fov = 62f,
                 Caption = $"같은 ATV 를 입구 쪽에서 본 뒤쪽 3/4 (눈높이 1.56m, 약 7m 거리) — 입구 경사로가 곁에 보인다. {size}",
+            });
+            return s;
+        }
+
+        // ── 장면: 트럭 (86~89, 4c) ──
+
+        /// <summary>세운 입구 단계 stage 의 월드를 만든다 (상점이 쓰는 것과 같은 <see cref="EntranceExpander.TryExpand"/>, 순서대로).</summary>
+        static TerrainScene NewEntranceVehicleScene(string name, int stage, out SurfaceWorld surface)
+        {
+            var s = NewTerrainScene(name);
+            surface = AddSurface(s);
+            for (int st = EntranceStages.First + 1; st <= stage; st++)
+            {
+                var plan = EntranceExpander.TryExpand(s.World, st, default);
+                if (!plan.Applied) throw new InvalidOperationException($"입구 {st}단계 확장이 거부됐다: {plan.Reason}");
+            }
+            s.World.FlushDirtyChunks();
+            return s;
+        }
+
+        /// <summary>
+        /// 입구 3단계 문(3.0 x 3.5m)과 **진짜 대형 트럭**(차체 상자 3 x 3 x 3m, 어두운 빨강). 문 폭은 차체 폭과 같다 — 충돌 몸체는 폭의 85%(2.55m)라 한쪽 0.275m 여유로 지난다.
+        /// 컷 a: 문 앞 착지에 선 트럭을 트렌치 옆 위(지표)에서 비스듬히 내려다본 모습 / b: 문 안으로 들어간 트럭을 착지에서 정면으로 / c: 문턱을 반쯤 넘은 트럭을 위에서.
+        /// 문 안쪽(x>15)은 지표(y=0) 흙 속이라 위에서는 안 보인다 — b 컷이 문 안을 본다.
+        /// </summary>
+        static TerrainScene BuildTruckDoorScene()
+        {
+            var s = NewEntranceVehicleScene("vehicle_truck_door", 3, out var surface);
+            const float z = 31.5f;
+            const VehicleKind kind = VehicleKind.LargeTruck;
+            float floor = EntranceStages.FloorY;
+            float skin = VehicleSpec.SkinWidth(kind);
+            var truck = SpawnVehicle(s, surface, kind, new Vector3(11.9f, floor + skin, z), 90f);
+            Vector3 body = VehicleSpec.BodySize(kind);
+            string size = $"대형 트럭 차체 {body.x:0.#} x {body.y:0.#} x {body.z:0.#}m(폭·높이·길이), 3단계 문 {EntranceStages.DoorWidth(3):0.#} x {EntranceStages.DoorHeight(3):0.#}m";
+
+            s.Shots.Add(new ShotSpec
+            {
+                File = "86_truck_door3_approach.png",
+                Position = new Vector3(17.6f, floor + EyeHeight, z),
+                LookAt = new Vector3(11.9f, floor + 1.5f, z),
+                Fov = 62f,
+                Caption = $"입구 3단계 문 앞 착지(x=11.9)에 선 대형 트럭 — 문 안(x=17.6)에서 착지 쪽을 돌아본 모습. 문 3.0 x 3.5m 가 트럭 앞면(3 x 3m)을 둘러싼다. {size}",
+            });
+            s.Shots.Add(new ShotSpec
+            {
+                File = "86a_truck_door3_above.png",
+                Position = new Vector3(9.3f, 6.0f, 28.4f),
+                LookAt = new Vector3(13.6f, floor + 0.2f, z),
+                Fov = 62f,
+                Caption = $"같은 대형 트럭(x=11.9)을 지표(트렌치 옆 높이 6m)에서 비스듬히 내려다본 모습 — 차체 폭이 트렌치 폭(3.0m)을 꽉 채운다. {size}",
+            });
+            s.Shots.Add(new ShotSpec
+            {
+                File = "86b_truck_door3_inside.png",
+                Position = new Vector3(11.3f, floor + EyeHeight, z),
+                LookAt = new Vector3(16.5f, floor + 1.4f, z),
+                Fov = 60f,
+                Prepare = () => truck.transform.position = new Vector3(16.5f, floor + skin, z),
+                Caption = $"문 안(차체 x 15~18)으로 들어간 대형 트럭 — 착지(x=11.3)에서 정면. 차체 폭이 문 폭과 같고 충돌 몸체(2.55m)가 한쪽 0.275m 여유로 지난다. {size}",
+            });
+            s.Shots.Add(new ShotSpec
+            {
+                File = "86c_truck_door3_threshold.png",
+                Position = new Vector3(9.4f, 6.5f, 28.2f),
+                LookAt = new Vector3(14.6f, floor + 0.2f, z),
+                Fov = 62f,
+                Prepare = () => truck.transform.position = new Vector3(14.2f, floor + skin, z),
+                Caption = $"문턱(x=15)을 반쯤 넘은 대형 트럭(차체 x 12.7~15.7) — 위에서 본 모습. 문 안쪽은 지표 흙 속이라 가려진다. {size}",
+            });
+            return s;
+        }
+
+        /// <summary>
+        /// 입구 2단계 문(2.2 x 2.2m)에서 막힌 **진짜 소형 트럭**(차체 상자 3 x 3 x 3m, 주황). 충돌 몸체(반지름 1.225 구)는 문틀 모서리에 닿아 x=14.1 에서 선다 — 실제 Vehicle 로 돌린 시험
+        /// (VehicleTruckTests 입구_2단계…)이 끝낸 자리(소형 14.12 · 대형 14.10)를 그대로 놓았다. 보이는 상자는 명세 크기라 문 폭(2.2)보다 넓어 문틀 흙 속을 파고든다 — 충돌 몸체가 상자보다 작아서 생기는 모습이다.
+        /// 컷 a: 문 안쪽(x=17.9)에서 착지 쪽을 돌아본 모습 — 문틀 사이로 트럭 앞머리가 비집고 나온다 / b: 착지(x=10)에서 정면.
+        /// </summary>
+        static TerrainScene BuildTruckBlockedScene()
+        {
+            var s = NewEntranceVehicleScene("vehicle_truck_blocked", 2, out var surface);
+            const float z = 31.5f;
+            const VehicleKind kind = VehicleKind.SmallTruck;
+            float floor = EntranceStages.FloorY;
+            float skin = VehicleSpec.SkinWidth(kind);
+            SpawnVehicle(s, surface, kind, new Vector3(14.12f, floor + skin, z), 90f);
+            Vector3 body = VehicleSpec.BodySize(kind);
+            string size = $"소형 트럭 차체 {body.x:0.#} x {body.y:0.#} x {body.z:0.#}m(폭·높이·길이), 2단계 문 {EntranceStages.DoorWidth(2):0.#} x {EntranceStages.DoorHeight(2):0.#}m";
+
+            s.Shots.Add(new ShotSpec
+            {
+                File = "87_truck_door2_blocked_from_inside.png",
+                Position = new Vector3(17.9f, floor + EyeHeight - 0.3f, z),
+                LookAt = new Vector3(12.0f, floor + 1.3f, z),
+                Fov = 62f,
+                Caption = $"입구 2단계 문틀에서 막힌 소형 트럭(발 x=14.12) — 문 안(x=17.9)에서 착지 쪽을 돌아본 모습. {size}. 충돌 몸체는 문틀 모서리에 닿아 더 못 들어온다",
+            });
+            s.Shots.Add(new ShotSpec
+            {
+                File = "87b_truck_door2_blocked_front.png",
+                Position = new Vector3(7.2f, floor + 3.4f, z),
+                LookAt = new Vector3(13.5f, floor + 1.2f, z),
+                Fov = 62f,
+                Caption = $"같은 소형 트럭을 경사로(x=7.2) 위에서 본 모습 — 트럭 뒷면 너머로 문이 가려진다. {size}",
+            });
+            return s;
+        }
+
+        /// <summary>
+        /// 지상(입구 앞 평지)에 나란히 선 차량 세 대 — ATV(초록 2 x 1.6 x 2m) · 소형 트럭(주황 3 x 3 x 3m) · 대형 트럭(짙은 빨강 3 x 3 x 3m). 파란 기둥은 키 1.8m 사람 크기 기준이다.
+        /// 컷 a: 앞쪽 3/4 / b: 정면(세 대 앞면 나란히).
+        /// </summary>
+        static TerrainScene BuildVehicleFleetScene()
+        {
+            var s = NewTerrainScene("vehicle_fleet");
+            var surface = AddSurface(s);
+            s.World.FlushDirtyChunks();
+
+            const float x = -14f;
+            var rows = new[] { (VehicleKind.Atv, 19.5f), (VehicleKind.SmallTruck, 25.0f), (VehicleKind.LargeTruck, 31.0f) };
+            foreach (var (kind, z) in rows)
+                SpawnVehicle(s, surface, kind, new Vector3(x, VehicleSpec.SkinWidth(kind), z), 90f);
+
+            // 키 1.8m 사람 기준 기둥 (실린더 기본 높이 2m → y 스케일 0.9)
+            var pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            pole.name = "PersonRef";
+            pole.transform.SetParent(s.Root.transform, false);
+            UnityEngine.Object.DestroyImmediate(pole.GetComponent<Collider>());
+            pole.GetComponent<Renderer>().sharedMaterial = surface.CreateUnlitMaterial(new Color(0.25f, 0.40f, 0.95f));
+            pole.transform.localScale = new Vector3(0.5f, 0.9f, 0.5f);
+            pole.transform.position = new Vector3(x, 0.9f, 22.2f);   // 세 대와 같은 x(같은 거리) — ATV 와 소형 트럭 사이 틈
+
+            string size = "ATV(초록) 2 x 1.6 x 2m · 소형 트럭(주황) 3 x 3 x 3m · 대형 트럭(짙은 빨강) 3 x 3 x 3m, 파란 기둥 = 키 1.8m 사람";
+            s.Shots.Add(new ShotSpec
+            {
+                File = "89_vehicle_fleet_3q.png",
+                Position = new Vector3(x + 6.5f, EyeHeight + 0.6f, 14.0f),
+                LookAt = new Vector3(x, 1.4f, 25.2f),
+                Fov = 62f,
+                Caption = $"지상에 나란히 선 세 대 — 앞쪽 3/4 (눈높이 약 2.2m, 약 13m 거리). {size}",
+            });
+            s.Shots.Add(new ShotSpec
+            {
+                File = "89b_vehicle_fleet_front.png",
+                Position = new Vector3(x + 13.0f, EyeHeight, 25.5f),
+                LookAt = new Vector3(x, 1.5f, 25.5f),
+                Fov = 55f,
+                Caption = $"세 대를 정면에서 — 크기 비교 (눈높이 1.56m, 13m 거리). {size}",
             });
             return s;
         }

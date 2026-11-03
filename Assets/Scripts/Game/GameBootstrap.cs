@@ -96,8 +96,8 @@ namespace ProjectMine.Game
             Debug.Log($"[GameBootstrap] 시작 — {Finances}, 상환 기한 {GameClock.LoanTermDays}일" +
                       $"({GameClock.LoanTermYears}년), 곡괭이 {Pickaxes}. " +
                       "E = 상점/사금(광산 입구 확장 포함), TAB = 인벤토리, 1~9 = 핫바, Q = 설치·평탄화 도구 / X = 철거 / R = 방향 회전, F1 = 진단 덤프" +
-                      $"\n[차량] 실체 {VehicleSpec.KindCount}개 준비(꺼 둠). ATV 는 상점(구매·70% 재판매)에서 사거나 F8 로 받아 인벤에 든다 — Q 로 조준한 자리에 시선 방향으로 설치, F 탑승/하차(탑승 중 W/A/S/D + 마우스 운전), E 인벤(탑승 중에도, 상점 8m 안에서는 판매 합산), X 철거(내용물 포함 회수), 세이브(v{ProjectMine.Save.SaveFormat.CurrentVersion})" +
-                      (debugCheats ? "\n[치트 켜짐] F5 = 소지금 +10,000, F6 = 인벤 채우기, F7 = 곡괭이 전 티어 + 광산 입구 3단계, F8 = 설치물·평탄화 도구·ATV, F9 = 테스트 광맥"
+                      $"\n[차량] 실체 {VehicleSpec.KindCount}개 준비(꺼 둠). ATV·소형 트럭·대형 트럭은 상점(구매·70% 재판매)에서 사거나 F8 로 받아 인벤에 든다(종류당 한 대) — Q 로 조준한 자리에 시선 방향으로 설치, F 탑승/하차(탑승 중 W/A/S/D + 마우스 운전), E 인벤(탑승 중에도, 상점 8m 안에서는 판매 합산), X 철거(내용물 포함 회수), 세이브(v{ProjectMine.Save.SaveFormat.CurrentVersion})" +
+                      (debugCheats ? "\n[치트 켜짐] F5 = 소지금 +10,000, F6 = 인벤 채우기, F7 = 곡괭이 전 티어 + 광산 입구 3단계, F8 = 설치물·평탄화 도구·차량 세 대(ATV·소형·대형 트럭), F9 = 테스트 광맥"
                                    : "\n[치트 꺼짐]"));
         }
 
@@ -277,7 +277,7 @@ namespace ProjectMine.Game
             Vehicles.world = World;
             Vehicles.Machines = Yard;                 // 차량이 설치물을 장애물로 본다 (총수 0 이면 모터가 질의 자체를 건너뛴다)
             Vehicles.PlayerInventory = Inventory;     // 설치가 한 개를 빼고 철거가 한 개 + 내용물을 돌려주는 곳
-            Vehicles.ItemOf = kind => ItemDatabase.ItemOf(kind);   // 종류 → 인벤 아이템 (ATV = 61. 아직 아이템이 없는 트럭은 None → 아이템을 안 다룬다)
+            Vehicles.ItemOf = kind => ItemDatabase.ItemOf(kind);   // 종류 → 인벤 아이템 (ATV 61 · 소형 트럭 62 · 대형 트럭 63)
             Vehicles.PlayerBody = PlayerController != null ? PlayerController.GetComponent<CharacterController>() : null;
 
             Material marker = surface != null ? surface.CreateUnlitMaterial(new Color(0.95f, 0.93f, 0.80f)) : null;   // 앞쪽 표식: 어느 쪽이 앞인지만 알아보면 된다

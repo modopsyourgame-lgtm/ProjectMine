@@ -161,6 +161,16 @@ namespace ProjectMine.World
         /// <summary>넘는 턱 높이 상한 (m) = CharacterController.stepOffset 의 최댓값. 낮은 굴에서는 머리 위 여유가 이보다 작아 실제 값이 줄어든다.</summary>
         public const float MaxStepHeight = 1.0f;
 
+        /// <summary>
+        /// 턱 올라서기 걸음(막힌 뒤 한 번 더 미는 재시도)에서만 CharacterController.slopeLimit 을 이 각도(°)까지 푸는 값 (0 = 끔). **차량 종류와 무관한 한 값이다.**
+        /// 사람이 드릴로 판 굴 바닥은 반지름 1.6 구를 1.5m 간격으로 이어 판 구 모양 홈이라, 홈 사이 능선에 굵은 캡슐이 걸치면 접촉 법선이 바닥 경사(37°)보다 훨씬 가파르다 —
+        /// 실측: 트럭(반지름 1.225)이 54~63° 능선에 걸려 이 값을 끄면 깊이 35 갱도를 어느 자리에서도 못 올라온다. 풀되, **받아들이는 기준은 접촉 법선이 아니라 발자국 규모의 평균 경사**다
+        /// (<c>VehicleMotor.LandingWalkable</c>: 앞뒤 ±1.5m 지면 높이의 최소제곱 기울기 ≤ 보증 40° + 허용 3°, 가파른 구간이 끊기지 않고 이어 오른 높이 ≤ 넘는 턱 한계 1.0m) —
+        /// 홈 능선은 평균이 40° 안이면 넘고, 45° 이상 평면이나 지표 직굴 입구 림(0.75m 수평에 1.32m 상승)은 종류 불문 되돌려진다. 설계 한계(40° · 1.0m 턱)를 넘는 것을 새로 허용하지 않는다.
+        /// (예전엔 트럭 70° / ATV 0° 로 갈렸고 착지는 접촉 법선 3레이로 봤다 — 트럭만 림을 넘고 37.5° 이상 굴에서 영구 정지했다.)
+        /// </summary>
+        public const float RidgeAssistSlopeDegrees = 70f;
+
         // ── 탑승 ──
 
         /// <summary>운전석 눈높이 (발 기준, m).</summary>
@@ -168,7 +178,12 @@ namespace ProjectMine.World
 
         // ── 입구 ──
 
-        /// <summary>이 차량이 광산 입구를 지나가려면 필요한 확장 단계 (<see cref="EntranceStages"/>). ATV 는 2단계, 트럭은 3단계.</summary>
+        /// <summary>
+        /// 이 차량이 광산 입구를 지나가려면 필요한 확장 단계 (<see cref="EntranceStages"/>). ATV 는 2단계, 트럭은 3단계.
+        /// **테스트 전용 명세 값이다 — 게임 코드 어디서도 읽지 않는다.** 입구 통과 여부는 문 단면(<see cref="EntranceStages.DoorWidth"/> · <see cref="EntranceStages.DoorHeight"/>)과 충돌 몸체의
+        /// 지오메트리가 정한다(이 값을 바꿔도 통과/불통은 안 변한다). 설치 판정(<c>VehicleYard.CanInstall</c>)도 이 값을 안 본다 — 입구 단계와 Q 설치의 관계는 사용자 결정 사안이다.
+        /// 이 값은 "이 차량이 지나는 가장 낮은 단계 문" 을 읽기 좋게 적어 둔 표이고, EditMode VehicleSpecTests 가 문 크기와 맞는지 확인한다(틀리면 거기서 깨진다).
+        /// </summary>
         public static int RequiredEntranceStage(VehicleKind kind) => kind == VehicleKind.Atv ? 2 : 3;
 
         // ── 이름 · 색 · 가격 ──

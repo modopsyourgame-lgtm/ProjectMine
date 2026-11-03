@@ -93,9 +93,72 @@ namespace ProjectMine.Tests
             Assert.AreEqual(40f, VehicleSpec.MaxSlopeDegrees, "최대 오르막 40° (입구 경사로 29.05° 를 오르고 직선 갱도 깊이 35 를 광산 폭 안에서 오르는 데 필요한 35.5° 보다 위)");
             Assert.AreEqual(1.0f, VehicleSpec.MaxStepHeight, "넘는 턱 높이 상한 1.0m");
 
+            // RequiredEntranceStage 는 **테스트 전용 명세 값**이다 — 게임 코드가 읽는 곳이 없다(VehicleSpec 주석). 입구를 지나는지는 문 단면과 충돌 몸체의 지오메트리가 정하고,
+            // 이 값은 "이 차량이 지나는 가장 낮은 단계 문" 을 사람이 읽는 표로 적어 둔 것이다 — 아래 입구_문_관계 · 실제_통과_임계 시험이 이 값을 문 크기와 맞춰 본다(값이 틀리면 거기서 깨진다).
             Assert.AreEqual(2, VehicleSpec.RequiredEntranceStage(VehicleKind.Atv));
             Assert.AreEqual(3, VehicleSpec.RequiredEntranceStage(VehicleKind.SmallTruck));
             Assert.AreEqual(3, VehicleSpec.RequiredEntranceStage(VehicleKind.LargeTruck));
+        }
+
+        [Test]
+        public void 종류마다_명세_수치가_표의_글자_그대로다_반지름_높이_skin_차체_길이_통과_임계_눈높이()
+        {
+            // 설계 확정본 §1-2 표를 종류별 literal 로 한 줄씩 못 박는다. "충돌_몸체_수치는_계산식으로_일관된다" 는 식(r = E/2 − skin …)만 보므로 한 종류의 skin·반지름을 식이 맞게 같이 바꾸면 통과한다 —
+            // 여기서는 값 자체를 본다 (대형 트럭 CC 반지름, 소형 트럭 CC 높이·차체 길이, 두 트럭의 skinWidth 가 듬성했다).
+            var table = new (VehicleKind kind, float bodyW, float bodyH, float bodyL, float e, float skin, float r, float ccH, float effH, float passW, float passH, float eye)[]
+            {
+                (VehicleKind.Atv,        2.0f, 1.6f, 2.0f, 1.70f, 0.04f, 0.810f, 1.70f, 1.78f, 1.62f, 1.70f, 1.5f),
+                (VehicleKind.SmallTruck, 3.0f, 3.0f, 3.0f, 2.55f, 0.05f, 1.225f, 2.55f, 2.65f, 2.45f, 2.55f, 2.2f),
+                (VehicleKind.LargeTruck, 3.0f, 3.0f, 3.0f, 2.55f, 0.05f, 1.225f, 2.55f, 2.65f, 2.45f, 2.55f, 2.2f),
+            };
+            Assert.AreEqual(VehicleSpec.KindCount, table.Length);
+            foreach (var row in table)
+            {
+                string n = row.kind.ToString();
+                Assert.AreEqual(row.bodyW, VehicleSpec.BodyWidth(row.kind), Eps, $"{n}: 명세 폭");
+                Assert.AreEqual(row.bodyH, VehicleSpec.BodyHeight(row.kind), Eps, $"{n}: 차체 높이");
+                Assert.AreEqual(row.bodyL, VehicleSpec.BodyLength(row.kind), Eps, $"{n}: 차체 길이");
+                Assert.AreEqual(new Vector3(row.bodyW, row.bodyH, row.bodyL), VehicleSpec.BodySize(row.kind), $"{n}: 차체 상자");
+                Assert.AreEqual(row.e, VehicleSpec.EffectiveWidth(row.kind), Eps, $"{n}: 충돌 유효 폭 E");
+                Assert.AreEqual(row.skin, VehicleSpec.SkinWidth(row.kind), Eps, $"{n}: skinWidth");
+                Assert.AreEqual(row.r, VehicleSpec.ControllerRadius(row.kind), Eps, $"{n}: CC 반지름");
+                Assert.AreEqual(row.ccH, VehicleSpec.ControllerHeight(row.kind), Eps, $"{n}: CC 높이");
+                Assert.AreEqual(row.effH, VehicleSpec.EffectiveHeight(row.kind), Eps, $"{n}: 충돌 유효 높이");
+                Assert.AreEqual(row.passW, VehicleSpec.PassThroughWidth(row.kind), Eps, $"{n}: 실제 통과 임계 폭 2r");
+                Assert.AreEqual(row.passH, VehicleSpec.PassThroughHeight(row.kind), Eps, $"{n}: 실제 통과 임계 높이");
+                Assert.AreEqual(row.eye, VehicleSpec.EyeHeight(row.kind), Eps, $"{n}: 운전석 눈높이");
+                // 모터가 CharacterController 에 쓰는 값도 같은 표다 (VehicleMotorParams.For 가 명세에서 채운다)
+                var p = VehicleMotorParams.For(row.kind);
+                Assert.AreEqual(row.r, p.Radius, Eps, $"{n}: 모터 반지름");
+                Assert.AreEqual(row.ccH, p.Height, Eps, $"{n}: 모터 CC 높이");
+                Assert.AreEqual(row.skin, p.SkinWidth, Eps, $"{n}: 모터 skinWidth");
+            }
+            // 대형 트럭 CC 반지름이 소형과 같다는 것(1.225)과 눈높이가 차체 상자(3.0) 안이라는 것은 위 표가 지킨다. 둘 다 명세 폭 3m → 충돌 폭 2.55 (85%).
+        }
+
+        [Test]
+        public void 몸통_색은_명세_색_그대로다_ATV_초록_소형_주황_대형_짙은_빨강()
+        {
+            // 사용자 명세의 트럭 색(소형 주황 · 대형 어두운 빨강)을 값으로 못 박는다 — 서로 다르기만 하면 어떤 색이든 통과하던 "이름_약자_색은_종류마다_다르다" 를 보강한다.
+            // (게임이 이 색을 실제 Body 렌더러 재질에 입히는지는 PlayMode VehicleTruckTests.몸통_색은_명세_색이고…)
+            AssertColor(new Color(0.28f, 0.58f, 0.26f), VehicleSpec.BodyColor(VehicleKind.Atv), "ATV 초록");
+            AssertColor(new Color(0.92f, 0.55f, 0.14f), VehicleSpec.BodyColor(VehicleKind.SmallTruck), "소형 트럭 주황");
+            AssertColor(new Color(0.55f, 0.10f, 0.09f), VehicleSpec.BodyColor(VehicleKind.LargeTruck), "대형 트럭 짙은 빨강");
+
+            // 색 성격: 주황 = 빨강 높고 녹색 중간 파랑 낮음 (색상 약 30°), 짙은 빨강 = 빨강이 지배하고 전체가 어둡다 (색상 약 0°, 밝기 V 0.55)
+            Color.RGBToHSV(VehicleSpec.BodyColor(VehicleKind.SmallTruck), out float orangeH, out float orangeS, out float orangeV);
+            Assert.That(orangeH * 360f, Is.InRange(20f, 40f), "소형 트럭 색상(주황)");
+            Assert.Greater(orangeS, 0.7f); Assert.Greater(orangeV, 0.85f);
+            Color.RGBToHSV(VehicleSpec.BodyColor(VehicleKind.LargeTruck), out float redH, out float redS, out float redV);
+            Assert.That(redH * 360f < 10f || redH * 360f > 350f, "대형 트럭 색상(빨강): " + redH * 360f);
+            Assert.Greater(redS, 0.7f); Assert.Less(redV, 0.7f);
+        }
+
+        static void AssertColor(Color expected, Color actual, string label)
+        {
+            Assert.AreEqual(expected.r, actual.r, Eps, label + " R");
+            Assert.AreEqual(expected.g, actual.g, Eps, label + " G");
+            Assert.AreEqual(expected.b, actual.b, Eps, label + " B");
         }
 
         [Test]
@@ -325,7 +388,37 @@ namespace ProjectMine.Tests
                 Assert.Greater(p.SmallAssistStep, p.BaseStepMax + 0.05f, $"{kind}: 작은 단은 평소 stepOffset 보다 커야 의미가 있다");
                 Assert.LessOrEqual(p.SmallAssistStep + 0.2f, p.StepMax, $"{kind}: 작은 단 + CC 여유(0.2m)가 넘는 턱 한계를 넘지 않는다");
                 Assert.Greater(p.LedgeStepOffset, p.StepMax, $"{kind}: 큰 단은 한계 높이 턱을 확실히 오르게 한계보다 크다");
+                // 굵은 캡슐(트럭 반지름 1.225)이 사람이 판 굴 바닥의 구 모양 홈 능선(접촉 법선 54~63°)을 타넘으려면 올라서기 걸음에서만 slopeLimit 을 풀어야 한다 — 평소 43°보다 크고 수직 벽을 안 타게 90° 미만.
+                // 이 보조는 **종류와 무관하다**(예전엔 트럭 70° / ATV 0° 로 갈려, 같은 지형에서 한계가 달랐다 — 지표 직굴 림을 트럭만 넘었다). 받아들임 기준은 착지의 발자국 규모 평균 경사 검사가 따로 막는다.
+                Assert.AreEqual(VehicleSpec.RidgeAssistSlopeDegrees, p.AssistSlopeLimitDeg, Eps, $"{kind}: 능선 보조 각도는 명세 표 값이다");
+                Assert.Greater(p.AssistSlopeLimitDeg, p.SlopeLimitDeg, $"{kind}: 턱 올라서기 걸음의 slopeLimit 은 평소보다 커야 능선을 타넘는다");
+                Assert.Less(p.AssistSlopeLimitDeg, 90f, $"{kind}: 턱 올라서기 걸음의 slopeLimit 은 수직 벽을 타지 않게 90도 미만이다");
             }
+        }
+
+        [Test]
+        public void 오르막_판정_상수는_차량_종류와_무관하다_종류별_분기가_없다()
+        {
+            // 3단계 ATV 와 4단계 트럭이 같은 지형에서 한계가 갈리지 않게 — 오르막·턱을 가르는 모터 상수는 몸 크기(반지름·높이)에서만 달라지고 규칙 값은 전 종류가 같다.
+            var atv = VehicleMotorParams.For(VehicleKind.Atv);
+            foreach (var kind in Kinds)
+            {
+                var p = VehicleMotorParams.For(kind);
+                Assert.AreEqual(atv.AssistSlopeLimitDeg, p.AssistSlopeLimitDeg, Eps, $"{kind}: 능선 보조 각도");
+                Assert.AreEqual(atv.SlopeLimitDeg, p.SlopeLimitDeg, Eps, $"{kind}: CC slopeLimit");
+                Assert.AreEqual(atv.ClimbLimitDeg, p.ClimbLimitDeg, Eps, $"{kind}: 보증 오르막");
+                Assert.AreEqual(atv.ClimbToleranceDeg, p.ClimbToleranceDeg, Eps, $"{kind}: 허용 여유");
+                Assert.AreEqual(atv.StepMax, p.StepMax, Eps, $"{kind}: 넘는 턱 한계");
+                Assert.AreEqual(atv.LedgeStepOffset, p.LedgeStepOffset, Eps, $"{kind}: 큰 단");
+                Assert.AreEqual(atv.SmallAssistStep, p.SmallAssistStep, Eps, $"{kind}: 작은 단");
+                Assert.AreEqual(atv.LandingWindow, p.LandingWindow, Eps, $"{kind}: 착지 평균 경사 창");
+                Assert.AreEqual(atv.LandingAhead, p.LandingAhead, Eps, $"{kind}: 착지 앞쪽 가파른 구간 검사 길이");
+                Assert.AreEqual(atv.LandingStep, p.LandingStep, Eps, $"{kind}: 착지 레이 간격");
+            }
+            // 착지 창은 드릴 구 홈 한 주기(수평 1.2m)의 두 배 이상이라야 홈 요철이 평균에 묻힌다 (한 주기 = 구 간격 1.5m x cos(37°)).
+            Assert.GreaterOrEqual(atv.LandingWindow * 2f, 2f * 1.5f * Mathf.Cos(40f * Mathf.Deg2Rad), "평균 경사 창이 홈 주기 두 개를 못 덮는다");
+            // 앞쪽 검사는 가장 굵은 차의 발자국 반지름 + 림(0.75m) 폭까지 봐야 막다른 림 전체가 한눈에 들어온다.
+            Assert.GreaterOrEqual(atv.LandingAhead, VehicleSpec.ControllerRadius(VehicleKind.LargeTruck) + VehicleSpec.SkinWidth(VehicleKind.LargeTruck) + 0.75f, "앞쪽 검사가 림을 다 못 본다");
         }
 
         [Test]

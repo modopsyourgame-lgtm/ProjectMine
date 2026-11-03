@@ -209,8 +209,10 @@ namespace ProjectMine.Economy
             new ShopGood(ShopGoodKind.Vendor),
             new ShopGood(ShopGoodKind.Unloader),
 
-            // 차량 — 3단계는 ATV 만 판다 (소형·대형 트럭은 4단계가 두 줄을 더한다). 입구 단계가 모자라도 구매는 된다 (입구는 이동 가능성 게이트일 뿐 상품 게이트가 아니다).
+            // 차량 3종 (3단계 ATV, 4단계 트럭 두 종) — VehicleKind 순서. 입구 단계가 모자라도 구매는 된다 (입구는 이동 가능성 게이트일 뿐 상품 게이트가 아니다).
             new ShopGood(ShopGoodKind.Vehicle, (int)VehicleKind.Atv),
+            new ShopGood(ShopGoodKind.Vehicle, (int)VehicleKind.SmallTruck),
+            new ShopGood(ShopGoodKind.Vehicle, (int)VehicleKind.LargeTruck),
         };
 
         /// <summary>표시 순서대로의 구획 목록. UI 가 이 순서로 묶어 그린다.</summary>
@@ -221,7 +223,7 @@ namespace ProjectMine.Economy
             ShopGoodKind.StorageBox,   // 판매기·언로더도 이 구획에 함께 (SectionTitle 이 같다)
             ShopGoodKind.Conveyor,
             ShopGoodKind.Rail,         // 광산수레·레버·하역장·적재장도 이 구획에 함께 (SectionTitle 이 같다)
-            ShopGoodKind.Vehicle,      // 차량 (3단계) — 새 구획
+            ShopGoodKind.Vehicle,      // 차량 (3단계) — 새 구획. ATV·소형 트럭·대형 트럭 (4단계)
         };
 
         /// <summary>구획에 속한 상품. 구획은 SectionTitle 이 같은 것끼리 — 레일 구획엔 레버·하역장도 든다.</summary>

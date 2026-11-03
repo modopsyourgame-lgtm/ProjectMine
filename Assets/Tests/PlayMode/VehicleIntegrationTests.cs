@@ -796,6 +796,7 @@ namespace ProjectMine.Tests
             Assert.IsTrue(Yard.Rails.Place(new Vector3Int(SurfaceWorld.TrenchEndX + 2, -SurfaceWorld.TrenchDepth, z), RailKind.Flat, Facing.East));
             yield return Settle();
             PlaceAtv(new Vector3(-3f, 0f, LaneZ));
+            Inv.Add(ItemType.SmallTruck, 1);   // 4단계: 소형 트럭도 아이템이 있어 Install 이 인벤에서 한 개를 쓴다 (3단계에서는 아이템이 없어 야드로 직접 놓았다)
             Assert.IsTrue(Garage.Install(VehicleKind.SmallTruck, new Vector3(-12f, 0f, 40f), 90f), "무대: 소형 트럭");
             Steps(20);
 

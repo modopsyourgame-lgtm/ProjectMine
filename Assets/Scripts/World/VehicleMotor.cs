@@ -64,6 +64,20 @@ namespace ProjectMine.World
         public float LedgeTolerance;
         /// <summary>턱 올라서기를 시도할 때 앞으로 밀어 주는 최소 속도 (m/s). 턱 발치에서 속도가 0 으로 깎인 채 W 만 눌러서는 한 틱 이동량(수 mm)이 CC 가 계단을 오르기엔 너무 작다.</summary>
         public float AssistPushSpeed;
+        /// <summary>
+        /// 턱 올라서기 걸음(B) 동안만 CC 에 주는 slopeLimit (도). 평소 <see cref="SlopeLimitDeg"/>(43°) 는 가파른 면을 벽으로 막는데, **굵은 캡슐이 구 모양 홈이 이어진 바닥(사람이 드릴로 판 굴)을 달릴 때는
+        /// 홈 사이 능선이 캡슐 구에 닿는 접촉 법선이 바닥 경사보다 훨씬 가파르다**(실측: 소형·대형 트럭 반지름 1.225 가 37° 굴 바닥에서 54° 능선에 걸려 어느 자리에서도 못 올라왔다 — 스텝을 1.2 까지 키워도
+        /// 머리 위 여유가 0.4~0.55m 뿐이라 천장에 닿는다). 이 걸음에서만 한계를 풀어 능선을 타넘게 하되, **받아들이는 건 발자국 규모의 평균 경사가 걸을 만할 때뿐**이다(<c>LandingWalkable</c> —
+        /// 접촉 법선 한 점이 아니라 앞뒤 ±<see cref="LandingWindow"/> 의 지면 높이로 잰다) — 45° 이상 긴 비탈은 평균이 43° 를 넘어 되돌려진다. 0 이면 이 보조를 끈다 (순정 CC 리그).
+        /// **차량 종류와 무관하다** (<see cref="VehicleSpec.RidgeAssistSlopeDegrees"/> 한 값). 예전엔 트럭에만 켜서 ATV 와 한계가 갈렸다.
+        /// </summary>
+        public float AssistSlopeLimitDeg;
+        /// <summary>착지 검사(<c>LandingWalkable</c>)의 발자국 규모 평균 경사 창의 반폭 (m) — 진행 방향 앞뒤 ±이 값의 지면 높이를 최소제곱 직선으로 맞춘다. 드릴 구 홈 한 주기(수평 1.2m)의 2.5배.</summary>
+        public float LandingWindow;
+        /// <summary>가파른 연속 구간 검사가 앞쪽으로 더 보는 거리 (m).</summary>
+        public float LandingAhead;
+        /// <summary>착지 검사 레이 간격 (m).</summary>
+        public float LandingStep;
 
         public float Gravity;
         public float TerminalVelocity;
@@ -104,7 +118,8 @@ namespace ProjectMine.World
                 FrictionDecel = 6f, ReverseRatio = 0.4f, MinTurnFraction = 0.25f,
                 SlopeLimitDeg = 43f, ClimbLimitDeg = 40f, ClimbToleranceDeg = 3f,
                 BaseStepMax = 0.3f, StepMin = 0.05f, FixedStepOffset = 0.3f, StepLookAhead = 0f,
-                StepMax = 1.0f, LedgeStepOffset = 1.2f, SmallAssistStep = 0.65f, LedgeTolerance = 0.05f, AssistPushSpeed = 3f,
+                StepMax = 1.0f, LedgeStepOffset = 1.2f, SmallAssistStep = 0.65f, LedgeTolerance = 0.05f, AssistPushSpeed = 3f, AssistSlopeLimitDeg = 0f,
+                LandingWindow = 1.5f, LandingAhead = 2.5f, LandingStep = 0.25f,
                 Gravity = -22f, TerminalVelocity = -40f, SnapDepth = 0.3f, SnapSpeedScale = 1.8f,
                 CoyoteSeconds = 0.1f, MaxStepSeconds = 0.05f, SubstepMeters = 0.5f,
                 StallFrames = 30, StallFraction = 0.1f,
@@ -131,6 +146,7 @@ namespace ProjectMine.World
             p.SlopeLimitDeg = VehicleSpec.MaxSlopeDegrees + p.ClimbToleranceDeg;
             p.StepMax = VehicleSpec.MaxStepHeight;
             p.StepLookAhead = p.Radius + 1.0f;
+            p.AssistSlopeLimitDeg = VehicleSpec.RidgeAssistSlopeDegrees;
             return p;
         }
 
@@ -202,6 +218,12 @@ namespace ProjectMine.World
         public int AssistSmallTries { get; private set; }
         public int AssistSmallAccepted { get; private set; }
         public int AssistNoHeadroom { get; private set; }
+        /// <summary>착지 검사 진단: 평균 경사로 거부한 횟수 / 가파른 연속 구간 상승량으로 거부한 횟수 / 표본 모자라 옛 검사로 돌아간 횟수 / 마지막 평균 경사(°)·가파른 구간 상승(m).</summary>
+        public int LandingSlopeRejects { get; private set; }
+        public int LandingRunRejects { get; private set; }
+        public int LandingFallbacks { get; private set; }
+        public float LastLandingSlopeDeg { get; private set; }
+        public float LastLandingRun { get; private set; }
         public float LastLedgeProbe { get; private set; }
         public float LastAssistDy { get; private set; }
         /// <summary>마지막 Move 동안 닿은 옆면(normal.y ≤ 0.2) 중 마지막 것 — 낀 이유를 로그로 보려는 진단용.</summary>
@@ -566,18 +588,24 @@ namespace ProjectMine.World
 
             float room = MeasureCeilingRoom(posA);
             float bigStep = Mathf.Min(stepCap, room - P.SkinWidth - 0.01f);
-            if (bigStep <= P.BaseStepMax + 0.05f) { AssistNoHeadroom++; return false; }
+            bool canStepUp = bigStep > P.BaseStepMax + 0.05f;
+            // 머리 위 여유가 모자라 큰 단을 못 줘도 slopeLimit 만 푼 걸음은 시도한다 (아래 AssistSlopeLimitDeg — 굵은 캡슐이 좁은 경사 굴에서 능선을 타넘는 길).
+            bool canRaiseSlope = P.AssistSlopeLimitDeg > cc.slopeLimit + 1f;
+            if (!canStepUp && !canRaiseSlope) { AssistNoHeadroom++; return false; }
 
             var flagsA = LastFlags;
             var normalA = GroundNormal;
             bool hitA = groundHit;
             float stepBefore = cc.stepOffset;
+            float slopeBefore = cc.slopeLimit;
 
-            cc.stepOffset = bigStep;
+            if (canStepUp) cc.stepOffset = bigStep;
+            if (canRaiseSlope) cc.slopeLimit = P.AssistSlopeLimitDeg;
             groundHit = false;
             GroundNormal = Vector3.up;
             MoveSub(delta);
             cc.stepOffset = stepBefore;
+            cc.slopeLimit = slopeBefore;
 
             Vector3 posB = t.position;
             Vector3 movedB = posB - posA;
@@ -653,15 +681,108 @@ namespace ProjectMine.World
         {
             if (!Physics.Raycast(at + Vector3.up * 0.6f, Vector3.down, out var gh, 1.5f, QueryMask, QueryTriggerInteraction.Ignore)) return float.NaN;
             Vector3 n = gh.normal;
-            if (n.y < Mathf.Cos(P.SlopeLimitDeg * Mathf.Deg2Rad) || n.y <= 0.01f) return float.NaN;
+            // 기울기 추정이 목적이라 CC 의 slopeLimit 이 아니라 턱 올라서기 걸음의 한계(AssistSlopeLimitDeg)까지 읽는다 — 사람이 판 굴 바닥은 국부 법선이 43°를 넘는 능선 위에 서는 일이 잦고
+            // (소형·대형 트럭이 37° 굴에서 45° 능선 위에 섰을 때 기울기를 NaN(=0)으로 읽어 굴 바닥의 오르막 전체(앞 1.5~2.5m 에서 1.1~1.9m 상승)를 "1m 넘는 턱" 으로 오인해 거부했다).
+            float limit = Mathf.Max(P.SlopeLimitDeg, P.AssistSlopeLimitDeg);
+            if (n.y < Mathf.Cos(limit * Mathf.Deg2Rad) || n.y <= 0.01f) return float.NaN;
             return Mathf.Clamp(-(n.x * dirH.x + n.z * dirH.z) / n.y, -1f, 1f);
         }
 
         /// <summary>
-        /// 발밑 지면이 걸을 만한가: 발 위 0.8m 에서 아래로 쏜 레이 세 개(중심, 진행 방향 앞·뒤 0.6r)가 맞힌 면 중 가장 평평한 면이 ClimbLimit+허용 이내인가.
-        /// 턱 위는 평평하고, 55도 경사면은 세 레이 모두 가파르다 (CC 의 접촉 콜백은 턱을 올라선 직후 윗면을 안 줘서 못 쓴다 — P2).
+        /// 턱 올라서기 걸음(B)의 착지가 걸을 만한가 — 발자국 규모의 평균 경사 + 가파른 구간의 연속 상승으로 판정한다 (<see cref="TryWindowLanding"/>, 차량 종류와 무관).
+        /// 레이가 모자라 평균을 못 내면 예전 판정(<see cref="LandingWalkableLocal"/>: 발 위 0.8m 에서 쏜 세 레이의 가장 평평한 면)으로 돌아간다.
+        /// (CC 의 접촉 콜백은 턱을 올라선 직후 윗면을 안 줘서 법선을 못 쓴다 — P2.)
         /// </summary>
         bool LandingWalkable(Vector3 pos, Vector3 dirH)
+        {
+            if (TryWindowLanding(pos, dirH, out bool walkable)) return walkable;
+            return LandingWalkableLocal(pos, dirH);
+        }
+
+        // 착지 창 표본 (재사용 — 틱당 할당 0)
+        const int MaxLandingSamples = 48;
+        static readonly float[] landingY = new float[MaxLandingSamples];
+        static readonly bool[] landingOk = new bool[MaxLandingSamples];
+        static readonly RaycastHit[] landingHits = new RaycastHit[8];
+
+        /// <summary>
+        /// **발자국 규모의 평균 경사로 착지를 판정한다.** 접촉 법선 한 점은 구 모양 홈 사이 능선(국부 45~65°)에서 늘 가파르게 나와서, 굵은 캡슐(트럭)이 설계 한계(40°) 안의 굴을 올라도 "착지면이 가파르다" 로 거부됐다.
+        /// 진행 방향 앞뒤 ±<see cref="VehicleMotorParams.LandingWindow"/>(1.5m, 드릴 구 홈 주기 2.5배) 안의 지면 높이를 LandingStep 간격 레이로 재서 최소제곱 직선의 기울기가
+        /// ClimbLimit+허용(43°) 이내이면 걸을 만한 착지다 — 차량 종류와 무관하다 (홈은 평균이 40° 안이면 넘고, 45° 평면은 평균이 43° 를 넘어 되돌려진다).
+        /// 더해서, 창(앞쪽은 LandingAhead 까지) 안에 **가파른(국부 43° 초과) 구간이 끊기지 않고 이어지며 오른 높이**가 넘는 턱 한계(StepMax+허용)를 넘으면 거부한다 —
+        /// 홈 능선 하나의 상승은 0.6~0.7m 라 통과하고, 지표 직굴 입구 림(0.75m 수평에 1.32m 상승)은 종류 불문 거부된다.
+        /// 표본이 모자라면(레이가 절반 넘게 빗나감) false 를 돌려주어 호출자가 옛 3레이 검사로 돌아가게 한다.
+        /// </summary>
+        bool TryWindowLanding(Vector3 pos, Vector3 dirH, out bool walkable)
+        {
+            walkable = false;
+            float step = Mathf.Max(0.05f, P.LandingStep);
+            int back = Mathf.RoundToInt(P.LandingWindow / step);
+            int ahead = Mathf.Max(back, Mathf.RoundToInt(P.LandingAhead / step));
+            int total = back + ahead + 1;
+            if (total > MaxLandingSamples) return false;
+
+            for (int k = 0; k < total; k++)
+            {
+                float s = (k - back) * step;
+                float lift = 0.8f + Mathf.Max(0f, s);                              // 오르는 지면(45° 까지) 속에 레이 출발점이 묻히지 않게 — 너무 높이면 얕은 곳에서 지표 위로 나가 지표를 맞힌다
+                Vector3 o = pos + dirH * s + Vector3.up * lift;
+                float len = lift + 1.6f + Mathf.Max(0f, -s) * 1.5f;
+                // 자기 CharacterController 는 건너뛴다 (QueryMask 가 전부인 모터 단독 리그에서는 캡슐 윗면이 맞아 지면 높이가 거짓으로 솟는다).
+                int count = Physics.RaycastNonAlloc(o, Vector3.down, landingHits, len, QueryMask, QueryTriggerInteraction.Ignore);
+                float bestDistance = float.PositiveInfinity, groundY = 0f;
+                for (int i = 0; i < count; i++)
+                {
+                    if (landingHits[i].collider == cc || landingHits[i].distance >= bestDistance) continue;
+                    bestDistance = landingHits[i].distance;
+                    groundY = landingHits[i].point.y;
+                }
+                landingOk[k] = bestDistance < float.PositiveInfinity;
+                landingY[k] = groundY;
+            }
+
+            // 최소제곱 기울기 (대칭 창 -back..back)
+            int n = 0; double sumS = 0, sumY = 0;
+            for (int k = 0; k <= 2 * back; k++)
+            {
+                if (!landingOk[k]) continue;
+                n++; sumS += (k - back) * step; sumY += landingY[k];
+            }
+            if (n < back + 1) { LandingFallbacks++; return false; }
+            double meanS = sumS / n, meanY = sumY / n, num = 0, den = 0;
+            for (int k = 0; k <= 2 * back; k++)
+            {
+                if (!landingOk[k]) continue;
+                double ds = (k - back) * step - meanS;
+                num += ds * (landingY[k] - meanY); den += ds * ds;
+            }
+            float slope = den > 1e-9 ? (float)(num / den) : 0f;
+            float tanLimit = Mathf.Tan((P.ClimbLimitDeg + P.ClimbToleranceDeg) * Mathf.Deg2Rad);
+            walkable = slope <= tanLimit;
+            LastLandingSlopeDeg = Mathf.Atan(slope) * Mathf.Rad2Deg;
+            if (!walkable) LandingSlopeRejects++;
+
+            if (walkable)
+            {
+                float run = 0f, worst = 0f;
+                for (int k = 0; k + 1 < total; k++)
+                {
+                    if (!landingOk[k] || !landingOk[k + 1]) { run = 0f; continue; }
+                    float dy = landingY[k + 1] - landingY[k];
+                    if (dy / step > tanLimit) { run += dy; worst = Mathf.Max(worst, run); }
+                    else run = 0f;
+                }
+                LastLandingRun = worst;
+                if (worst > P.StepMax + P.LedgeTolerance) { walkable = false; LandingRunRejects++; }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 예전 착지 판정(표본이 모자랄 때의 대비): 발 위 0.8m 에서 아래로 쏜 레이 세 개(중심, 진행 방향 앞·뒤 0.6r)가 맞힌 면 중 가장 평평한 면이 ClimbLimit+허용 이내인가.
+        /// 턱 위는 평평하고, 55도 경사면은 세 레이 모두 가파르다. 접촉 법선 한 점이라 구 모양 홈 능선에서는 늘 가파르게 나온다는 한계가 있다.
+        /// </summary>
+        bool LandingWalkableLocal(Vector3 pos, Vector3 dirH)
         {
             float cosLimit = Mathf.Cos((P.ClimbLimitDeg + P.ClimbToleranceDeg) * Mathf.Deg2Rad);
             float best = -1f;

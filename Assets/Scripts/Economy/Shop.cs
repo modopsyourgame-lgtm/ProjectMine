@@ -204,7 +204,8 @@ namespace ProjectMine.Economy
                 case ShopGoodKind.Minecart:
                     return inventory.TotalCount(ItemType.Minecart) + (CartPlaced != null && CartPlaced() ? 1 : 0);
                 case ShopGoodKind.Vehicle:
-                    // 수레와 같은 "한 대뿐" — 인벤에 든 것 + 땅에 설치된 것. 아이템이 아직 없는 종류(None)는 인벤에 셀 것이 없다.
+                    // 수레와 같은 "한 대뿐" — 인벤에 든 것 + 땅에 설치된 것. 세 종류(ATV 61 · 소형 트럭 62 · 대형 트럭 63) 모두 인벤 아이템이 있다 —
+                    // None 가드는 방어용이다(ItemOf 가 비면 인벤에 셀 것이 없다).
                     return (ItemOf(good) != ItemType.None ? inventory.TotalCount(ItemOf(good)) : 0)
                            + (VehiclePlaced != null && VehiclePlaced((VehicleKind)good.Variant) ? 1 : 0);
                 case ShopGoodKind.Extractor:

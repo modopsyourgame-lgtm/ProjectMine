@@ -430,10 +430,20 @@ namespace ProjectMine.World
             foot = default;
             Vector3 vf = v.Foot;
 
-            // ① 걸을 만한 지면
+            // ① 걸을 만한 지면 — 차 발 위 1.2m 에서 아래로 쏜다 (1m 턱과 내리막 1.5m 까지).
             var start = new Vector3(xz.x, vf.y + 1.2f, xz.z);
-            if (!Physics.Raycast(start, Vector3.down, out var ground, 2.7f, mask, QueryTriggerInteraction.Ignore)) return false;
-            if (ground.normal.y < DismountMinNormalY) return false;
+            bool found = Physics.Raycast(start, Vector3.down, out var ground, 2.7f, mask, QueryTriggerInteraction.Ignore) && ground.normal.y >= DismountMinNormalY;
+            if (!found)
+            {
+                // 경사 굴: 후보는 차체 크기 기준 간격(트럭 1.9m)이라 지면이 차 발보다 거리 x tan(40°) 만큼 위·아래에 있다 (37° 굴에서 ±1.45m). 위쪽 후보는 지면이 레이 출발점(발 위 1.2m)보다 높아
+                // 출발점이 고체 속이고, 아래쪽 후보는 아래 한계(발 아래 1.5m)에 닿을락 말락 한다 — 사람이 판 37° 홈 굴에서 트럭 하차 자리 탐색이 27% 실패했다(실측 24/88곳). 거리에 비례해 출발점을 올리고 길이를 늘려 다시 쏜다.
+                // 처음 쏜 레이가 이미 걸을 만한 지면을 맞혔으면 건드리지 않는다 (평지·완만한 곳은 예전과 똑같다).
+                float dx0 = xz.x - vf.x, dz0 = xz.z - vf.z;
+                float slack = Mathf.Sqrt(dx0 * dx0 + dz0 * dz0) * 0.85f;
+                start = new Vector3(xz.x, vf.y + 1.2f + slack, xz.z);
+                found = Physics.Raycast(start, Vector3.down, out ground, 2.7f + 2f * slack, mask, QueryTriggerInteraction.Ignore) && ground.normal.y >= DismountMinNormalY;
+            }
+            if (!found) return false;
 
             // ② 플레이어 캡슐 — 아래 구는 지면에서 법선 방향으로 (반지름 + 0.04) 띄워 지면 자체에 걸리지 않게 한다 (기운 지면에서 수직으로 띄우면 걸린다)
             float rr = pr * 0.95f;
@@ -487,12 +497,34 @@ namespace ProjectMine.World
         // ── 안착 판정 (설치·복원 공통) ──
 
         /// <summary>
+        /// foot 바로 아래 <see cref="FloorReach"/> 안에 지면이 있는가 (설치 판정 ③ 과 세이브가 같은 질의를 쓴다): 발 위 r+0.02 에서 반지름 0.95r 구를 아래로 쏜다.
+        /// </summary>
+        bool HasFloorBelow(VehicleKind kind, Vector3 foot)
+        {
+            float r = VehicleSpec.ControllerRadius(kind), skin = VehicleSpec.SkinWidth(kind);
+            float castDistance = FloorReach + 0.02f + skin + r * 0.05f;
+            return Physics.SphereCast(foot + Vector3.up * (r + 0.02f), r * 0.95f, Vector3.down, out _, castDistance, PhysicsLayers.VehicleMask(), QueryTriggerInteraction.Ignore);
+        }
+
+        /// <summary>
+        /// **세이브가 찍을 발 위치.** 차가 지면 위(<see cref="FloorReach"/> 안)에 있으면 지금 발 위치 그대로이고, **공중이면**(낙하·큰 점프·가장자리를 넘는 중) 마지막으로 땅에 닿았던 자리
+        /// (<see cref="Vehicle.LastGroundedFoot"/>)다. 공중 좌표를 그대로 찍으면 불러올 때 설치 판정 ③(바닥이 필요하다)에 걸려 차가 거부되고, 차량 아이템과 안에 든 내용물이 플레이어 인벤(18칸 = 1,800개)으로
+        /// 환수되는데 트럭 내용물(5,000/10,000개)은 거기 다 안 들어가 넘친 만큼 사라진다 — 하루(실시간 5분)마다 걸리는 자동 저장이 아무 때나 공중에서 찍힐 수 있어서 실제로 일어날 수 있는 길이다.
+        /// </summary>
+        public Vector3 SaveFootOf(Vehicle v)
+        {
+            if (v == null) return Vector3.zero;
+            Vector3 foot = v.Foot;
+            return HasFloorBelow(v.Kind, foot) ? foot : v.LastGroundedFoot;
+        }
+
+        /// <summary>
         /// foot 에 서는 차량을 놓을 수 있는가. CharacterController 의 물리 캡슐: 중심선 = 발 + r ~ 발 + (h - r), 반지름 r. 발은 지면 + skin 에 서므로 foot 이 지면에 닿은 자리여도 검사 구(0.98r)는 지면에서 뜬다.
         /// </summary>
         bool CheckSeat(Vehicle v, Vector3 foot, bool checkPlayer, float obstacleTolerance, out string reason)
         {
             var kind = v.Kind;
-            float r = VehicleSpec.ControllerRadius(kind), h = VehicleSpec.ControllerHeight(kind), skin = VehicleSpec.SkinWidth(kind);
+            float r = VehicleSpec.ControllerRadius(kind), h = VehicleSpec.ControllerHeight(kind);
             int mask = PhysicsLayers.VehicleMask();
 
             // ① 캡슐이 지형·지상·박스와 안 겹침
@@ -504,9 +536,7 @@ namespace ProjectMine.World
             if (world != null && world.Field != null && BodyBuried(world.Field, foot, r, h)) { reason = NoRoomReason; return false; }
 
             // ③ 바로 아래 지면 (FloorReach 안)
-            float castDistance = FloorReach + 0.02f + skin + r * 0.05f;
-            if (!Physics.SphereCast(foot + Vector3.up * (r + 0.02f), r * 0.95f, Vector3.down, out _, castDistance, mask, QueryTriggerInteraction.Ignore))
-            { reason = NoFloorReason; return false; }
+            if (!HasFloorBelow(kind, foot)) { reason = NoFloorReason; return false; }
 
             // ④ 설치물 칸 점유
             if (Machines != null && Machines.HasAnyInstall)

@@ -308,7 +308,8 @@ namespace ProjectMine.Tests
             StringAssert.Contains("상자", boxReason);
             sb.AppendLine("        설치물: " + boxReason);
 
-            // ④ 다른 차량: 소형 트럭 옆 (트럭은 아직 아이템이 없어 야드로 직접 놓는다)
+            // ④ 다른 차량: 소형 트럭 옆 (4단계: 트럭도 아이템이 있어 먼저 인벤에 쥔다 — 3단계에서는 아이템이 없어 야드로 직접 놓았다)
+            Inv.Add(ItemType.SmallTruck, 1);
             Assert.IsTrue(Garage.Install(VehicleKind.SmallTruck, new Vector3(46.5f, FloorY, 36.5f), 90f), "무대: 소형 트럭");
             Steps(40);
             string truckReason = Rejected("다른 차량", new Vector3(44.5f, FloorY + 0.02f, 36.5f), new Vector3(48.55f, FloorY, 36.5f), "있는 자리다");
@@ -1075,6 +1076,7 @@ namespace ProjectMine.Tests
             var (v, right, left) = PlaceAtvForDismountChecks("다른 차량");
 
             // 소형 트럭(레이어 10 이라 하차 질의 마스크에 안 잡힌다)을 후보 옆에 — 후보는 트럭 발자국(반지름 1.275) 밖이지만 플레이어 반지름 + 0.05 안으로 붙는다.
+            Inv.Add(ItemType.SmallTruck, 1);   // 4단계: 트럭도 아이템이 있어 Install 이 인벤에서 한 개를 쓴다
             Assert.IsTrue(Garage.Install(VehicleKind.SmallTruck, new Vector3(DismountX, F0, 29.0f), 90f), "무대: 소형 트럭");
             var truck = Garage.Get(VehicleKind.SmallTruck);
             float gapToTruck = Vector2.Distance(new Vector2(right.x, right.z), new Vector2(truck.Foot.x, truck.Foot.z)) - truck.Footprint;
@@ -1551,7 +1553,9 @@ namespace ProjectMine.Tests
         [UnityTest]
         public IEnumerator 비용_설치_계획_힌트_철거_조준_하차_자리_탐색은_프레임_예산_안이고_힌트는_할당이_없다()
         {
-            // 최악 무대: 세 종류가 다 지상에 서 있다 (트럭 둘은 4단계 몫이라 야드로 직접 놓는다). ATV 는 아직 인벤에 두고 설치 계획 비용부터 잰다.
+            // 최악 무대: 세 종류가 다 지상에 서 있다 (트럭 둘은 4단계에서 아이템이 생겨 먼저 인벤에 쥐고 놓는다). ATV 는 아직 인벤에 두고 설치 계획 비용부터 잰다.
+            Inv.Add(ItemType.SmallTruck, 1);
+            Inv.Add(ItemType.LargeTruck, 1);
             Assert.IsTrue(Garage.Install(VehicleKind.SmallTruck, new Vector3(-30f, 0f, 56f), 90f), "무대: 소형 트럭");
             Assert.IsTrue(Garage.Install(VehicleKind.LargeTruck, new Vector3(-30f, 0f, 64f), 90f), "무대: 대형 트럭");
             Steps(40);

@@ -14,7 +14,8 @@ namespace ProjectMine.Game
     ///   F5 → 소지금 +10,000
     ///   F6 → 인벤을 광석으로 가득 채우기
     ///   F7 → 곡괭이 3티어 + 드릴 전부 지급 + 광산 입구를 3단계(트럭 크기)까지 곧바로 확장 (돈·순서 무시, 설치물·광맥이 막으면 파지 않고 사유를 로그로)
-    ///   F8 → 추출기 3티어·상자·금고·컨테이너·언로더(2e-2 후속) 각 5개 + 평탄화 도구(B-2) 1개 + ATV(3단계) 1대 지급 (평탄화 도구·ATV 는 이미 있으면 — 설치된 ATV 포함 — 안 준다)
+    ///   F8 → 추출기 3티어·상자·금고·컨테이너·언로더(2e-2 후속) 각 5개 + 평탄화 도구(B-2) 1개 + 차량 세 대(ATV·소형 트럭·대형 트럭, 3~4단계) 각 1대 지급
+    ///        (평탄화 도구·차량은 이미 있으면 — 땅에 설치된 차량 포함 — 안 준다. 종류마다 따로 센다)
     ///   F9 → 광산 입구 근처 지표면에 테스트용 광맥 6개 배치 (입구 문 자리는 피한다)
     ///   1/2/3/4 → 곡괭이 티어 전환(4 = 드릴, 2e-1)
     ///
@@ -61,7 +62,7 @@ namespace ProjectMine.Game
         public System.Func<Bounds, string> VehicleAt { get; set; }
 
         /// <summary>
-        /// 이 종류의 차량이 땅에 설치돼 있는가 (<c>VehicleYard.IsPlaced</c>) — F8 ATV 지급이 "이미 있으면 안 준다" 를 인벤뿐 아니라 설치된 것까지 센다 (상점의 "보유 중" 과 같은 규칙).
+        /// 이 종류의 차량이 땅에 설치돼 있는가 (<c>VehicleYard.IsPlaced</c>) — F8 차량 지급이 "이미 있으면 안 준다" 를 인벤뿐 아니라 설치된 것까지 센다 (상점의 "보유 중" 과 같은 규칙).
         /// GameBootstrap 이 넣는다. null 이면 인벤만 센다.
         /// </summary>
         public System.Func<VehicleKind, bool> VehiclePlaced { get; set; }
@@ -200,7 +201,7 @@ namespace ProjectMine.Game
         }
 
         /// <summary>
-        /// 2a 설치물 지급. 추출기 3티어 + 상자·금고·컨테이너(2e-2) 각 5개와 평탄화 도구(B-2)·ATV(3단계) 1개씩을 인벤에 넣는다.
+        /// 2a 설치물 지급. 추출기 3티어 + 상자·금고·컨테이너(2e-2) 각 5개와 평탄화 도구(B-2)·차량 세 대(ATV·소형 트럭·대형 트럭, 3~4단계) 1개씩을 인벤에 넣는다.
         /// 상점을 다녀오지 않고 광맥 앞에서 바로 시험할 수 있어야 한다. 인벤이 차면 들어간 만큼만.
         /// </summary>
         public void GrantMachines()
@@ -224,17 +225,23 @@ namespace ProjectMine.Game
                 flattenerGiven = gave > 0;
             }
 
-            // ATV(3단계)도 한 대뿐이다 — 인벤에 있거나 땅에 설치돼 있으면 더 주지 않는다 (상점 "보유 중" 과 같은 규칙). 소형·대형 트럭은 4단계.
-            bool atvGiven = false;
-            if (Inventory.TotalCount(ItemType.Atv) == 0 && !(VehiclePlaced != null && VehiclePlaced(VehicleKind.Atv)))
+            // 차량 세 대(ATV·소형 트럭·대형 트럭, 3~4단계)도 종류당 한 대뿐이다 — 인벤에 있거나 땅에 설치돼 있으면 더 주지 않는다 (상점 "보유 중" 과 같은 규칙).
+            // 이미 가진 종류만 건너뛰므로 일부만 가진 상태에서 눌러도 나머지만 채워진다.
+            var vehiclesGiven = new StringBuilder();
+            for (int i = 0; i < VehicleSpec.KindCount; i++)
             {
-                int gave = Inventory.Add(ItemType.Atv, 1);
+                var kind = (VehicleKind)i;
+                var item = ItemDatabase.ItemOf(kind);
+                if (item == ItemType.None || Inventory.TotalCount(item) > 0) continue;
+                if (VehiclePlaced != null && VehiclePlaced(kind)) continue;
+
+                int gave = Inventory.Add(item, 1);
                 put += gave;
-                atvGiven = gave > 0;
+                if (gave > 0) vehiclesGiven.Append($" + {VehicleSpec.DisplayName(kind)} 1대");
             }
 
             Debug.Log($"[치트] 설치물 지급 — 추출기 3티어·상자·금고·컨테이너·언로더 각 {machinesPerPress}개" +
-                      $"{(flattenerGiven ? " + 평탄화 도구 1개" : "")}{(atvGiven ? " + ATV 1대" : "")} (인벤에 {put}개 들어감)\n" +
+                      $"{(flattenerGiven ? " + 평탄화 도구 1개" : "")}{vehiclesGiven} (인벤에 {put}개 들어감)\n" +
                       $"        {Inventory}");
         }
 

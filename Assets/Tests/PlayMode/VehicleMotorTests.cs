@@ -1364,7 +1364,7 @@ namespace ProjectMine.Tests
                         bool passed = rel > 1.5f && up > h - 0.3f;
                         bool blocked = rel < 0.8f && up < 0.3f;
                         var m = rig.Motor;
-                        sb.AppendLine($"  {(slanted ? "격자식" : "수직")} h={h:0.0}(관측 {angle:0.0}도) {Name(kind)} 공백 {gap:0.0}m: {(passed ? "통과" : blocked ? "막힘" : "?")} (끝 x-턱 {rel:+0.0;-0.0}, y {up:+0.00;-0.00}) 보조 시도 {m.AssistAttempts} 수락 {m.AssistAccepted} (무진전 {m.AssistRejectedNoProgress} 높이 {m.AssistRejectedHeight} 착지 {m.AssistRejectedLanding} 머리 {m.AssistNoHeadroom}) 마지막 dy {m.LastAssistDy:0.000}");
+                        sb.AppendLine($"  {(slanted ? "격자식" : "수직")} h={h:0.0}(관측 {angle:0.0}도) {Name(kind)} 공백 {gap:0.0}m: {(passed ? "통과" : blocked ? "막힘" : "?")} (끝 x-턱 {rel:+0.0;-0.0}, y {up:+0.00;-0.00}) 보조 시도 {m.AssistAttempts} 수락 {m.AssistAccepted} (무진전 {m.AssistRejectedNoProgress} 높이 {m.AssistRejectedHeight} 착지 {m.AssistRejectedLanding} 머리 {m.AssistNoHeadroom}) 마지막 dy {m.LastAssistDy:0.000} [착지 평균경사거부 {m.LandingSlopeRejects} 가파른구간거부 {m.LandingRunRejects} 옛검사 {m.LandingFallbacks} 마지막 경사 {m.LastLandingSlopeDeg:0.0}도 구간 {m.LastLandingRun:0.00}m]");
                         if (h <= 1.0f && !passed) failures.Add($"{Name(kind)} {(slanted ? "격자식" : "수직")} {h:0.0}m 턱(공백 {gap:0.0})을 못 넘었다 (rel {rel:0.0}, up {up:0.00})");
                         if (h >= 1.1f && !blocked) failures.Add($"{Name(kind)} {(slanted ? "격자식" : "수직")} {h:0.0}m 턱(공백 {gap:0.0})이 안 막혔다 (rel {rel:0.0}, up {up:0.00})");
                     }
@@ -1822,7 +1822,7 @@ namespace ProjectMine.Tests
                     float maxPen = 0f;
                     for (int i = 0; i < head.Frames; i++) maxPen = Mathf.Max(maxPen, head.Pos[i].x + rho - 30f);
                     sb.AppendLine($"  {Name(kind)} 정면 돌진: 끝 x={head.End.x:0.000} (벽 x=30, 발자국 반경 {rho:0.000}) → 벽과의 틈 {gap:+0.000;-0.000}m, 전 프레임 최대 침투 {maxPen * 1000f:0.0}mm, 밀어내기 {rig.Motor.ObstaclePushes}회 미해결 {rig.Motor.ObstacleUnresolved}, 끼임플래그 {rig.Motor.Blocked}, 속도 {rig.Motor.Speed:0.00}");
-                    if (maxPen > 0.03f) failures.Add($"{Name(kind)} 정면 돌진에서 벽을 {maxPen * 1000f:0}mm 파고들었다");
+                    if (maxPen > 0.005f) failures.Add($"{Name(kind)} 정면 돌진에서 벽을 {maxPen * 1000f:0}mm 파고들었다");   // 4c: 30mm → 5mm (통합 돌진 시험과 같다 — 모터의 침투 0 보장은 0.5mm)
 
                     // (2) 비스듬히 박기 — 45도로 벽을 긁으며 미끄러져야 한다 (z 방향 진행)
                     rig.Place(new Vector3(20f, F0 + 0.1f, 26f), 45f);   // 실험 영역 가장자리(z 24)의 자연 암벽에 캡슐이 걸치지 않게 2m 안쪽에서 출발
@@ -1831,7 +1831,7 @@ namespace ProjectMine.Tests
                     float maxPen2 = 0f;
                     for (int i = 0; i < slide.Frames; i++) maxPen2 = Mathf.Max(maxPen2, slide.Pos[i].x + rho - 30f);
                     sb.AppendLine($"  {Name(kind)} 45도 긁기: 끝 ({slide.End.x:0.00}, {slide.End.z:0.00}) 바닥 위 {slide.End.y - F0:+0.00}m, 최대 침투 {maxPen2 * 1000f:0.0}mm, z 진행 {slide.End.z - 26f:0.0}m, 속도 {rig.Motor.Speed:0.00}");
-                    if (maxPen2 > 0.03f) failures.Add($"{Name(kind)} 45도 긁기에서 벽을 {maxPen2 * 1000f:0}mm 파고들었다");
+                    if (maxPen2 > 0.005f) failures.Add($"{Name(kind)} 45도 긁기에서 벽을 {maxPen2 * 1000f:0}mm 파고들었다");
                     if (slide.End.z - 26f < 3f) failures.Add($"{Name(kind)} 45도로 긁으면 미끄러져야 하는데 z 진행 {slide.End.z - 26f:0.0}m 뿐");
 
                     // 설치물은 힘을 받지 않는다 — 집합이 그대로여야 한다 (구조적 보장의 확인)

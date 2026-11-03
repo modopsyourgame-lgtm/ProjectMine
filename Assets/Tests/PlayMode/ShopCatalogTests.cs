@@ -82,10 +82,10 @@ namespace ProjectMine.Tests
             }
 
             Debug.Log(sb.ToString());
-            Assert.AreEqual(31, ShopCatalog.All.Length,
+            Assert.AreEqual(33, ShopCatalog.All.Length,
                             "카탈로그 항목 수가 바뀌었다. 곡괭이 3 + 드릴 1(2e-1) + 평탄화 도구 1(B-2) + 수레 1 + 추출기 3 + 용광로·주조기·조합기 3(2d-2) + " +
                             "저장고 3(상자·금고·컨테이너, 2e-2) + 컨베이어 8(정밀좌·정밀우 포함) + 레일 2 + 레버 1 + 하역장·적재장 2 + 판매기 1 + " +
-                            "언로더 1(2e-2 후속) + ATV 1(3단계 — 소형·대형 트럭은 4단계) = 31");
+                            "언로더 1(2e-2 후속) + 차량 3(ATV 3단계 + 소형·대형 트럭 4단계) = 33");
         }
 
         [UnityTest]

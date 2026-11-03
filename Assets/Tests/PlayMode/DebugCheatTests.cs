@@ -341,6 +341,34 @@ namespace ProjectMine.Tests
             Assert.AreEqual(cheats.machinesPerPress * 2, boxes, "상자 같은 설치물은 누를 때마다 는다");
         }
 
+        [UnityTest]
+        public IEnumerator F8_치트는_차량_세_대를_한_대씩만_주고_두_번_눌러도_중복_지급이_없다()
+        {
+            var cheats = bootstrap.Cheats;
+            var inv = bootstrap.Inventory;
+            var vehicleItems = new[] { ItemType.Atv, ItemType.SmallTruck, ItemType.LargeTruck };
+            foreach (var item in vehicleItems) Assert.AreEqual(0, inv.TotalCount(item), $"시작 인벤에 {item} 이 있다");
+            yield return null;
+
+            Assert.IsTrue(cheats.HandleKey(Key.F8));
+            var afterFirst = new int[3];
+            for (int i = 0; i < 3; i++) afterFirst[i] = inv.TotalCount(vehicleItems[i]);
+            Assert.IsTrue(cheats.HandleKey(Key.F8));
+            var afterSecond = new int[3];
+            for (int i = 0; i < 3; i++) afterSecond[i] = inv.TotalCount(vehicleItems[i]);
+
+            Debug.Log($"[검증] F8 차량 지급: ATV/소형/대형 1회 {afterFirst[0]}/{afterFirst[1]}/{afterFirst[2]} · 2회 {afterSecond[0]}/{afterSecond[1]}/{afterSecond[2]} (종류당 한 대뿐이라 더 안 준다)");
+            CollectionAssert.AreEqual(new[] { 1, 1, 1 }, afterFirst, "F8 이 차량 세 대를 한 대씩 주지 않았다");
+            CollectionAssert.AreEqual(new[] { 1, 1, 1 }, afterSecond, "차량은 종류당 한 대뿐인데 F8 을 두 번 누르니 더 들어왔다");
+
+            // 일부만 가진 상태에서 누르면 없는 종류만 채운다.
+            inv.Remove(ItemType.SmallTruck, 1);
+            Assert.IsTrue(cheats.HandleKey(Key.F8));
+            Assert.AreEqual(1, inv.TotalCount(ItemType.Atv), "가진 ATV 가 더 불어났다");
+            Assert.AreEqual(1, inv.TotalCount(ItemType.SmallTruck), "없어진 소형 트럭을 F8 이 다시 안 줬다");
+            Assert.AreEqual(1, inv.TotalCount(ItemType.LargeTruck), "가진 대형 트럭이 더 불어났다");
+        }
+
         // --- I. F7 = 곡괭이 + 광산 입구 3단계 직행 (입구 확장) ---
 
         /// <summary>문 단면 중심(z=31.5)에서 좌우로 쏴서 잰 폭. 문이 없으면 NaN.</summary>

@@ -256,7 +256,7 @@ namespace ProjectMine.Tests
                 StringAssert.DoesNotContain("입구", good.DisplayName, "입구 확장이 카탈로그에 들어갔다");
                 Assert.IsNotNull(View.BuyButtonOf(good), good.Id);
             }
-            Assert.AreEqual(31, ShopCatalog.All.Length, "카탈로그 항목 수가 바뀌었다 (입구 확장 단계 행은 카탈로그가 아니다 — 3단계 ATV 1행으로 30 -> 31)");
+            Assert.AreEqual(33, ShopCatalog.All.Length, "카탈로그 항목 수가 바뀌었다 (입구 확장 단계 행은 카탈로그가 아니다 — 3단계 ATV 1행으로 30 -> 31, 4단계 트럭 2행으로 31 -> 33)");
         }
     }
 }

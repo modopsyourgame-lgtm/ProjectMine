@@ -160,8 +160,10 @@ namespace ProjectMine.World
 
             new Placeable(PlaceableKind.Flattener),
 
-            // 차량 — 3단계는 ATV 만 등록한다 (소형·대형 트럭은 4단계가 두 줄을 더한다).
+            // 차량 3종 (3단계 ATV, 4단계 트럭 두 종) — VehicleKind 순서.
             new Placeable(PlaceableKind.Vehicle, (int)VehicleKind.Atv),
+            new Placeable(PlaceableKind.Vehicle, (int)VehicleKind.SmallTruck),
+            new Placeable(PlaceableKind.Vehicle, (int)VehicleKind.LargeTruck),
         };
 
         /// <summary>

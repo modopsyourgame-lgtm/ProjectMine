@@ -16,26 +16,32 @@ using Object = UnityEngine.Object;
 namespace ProjectMine.Tests
 {
     // ═══════════════════════════════════════════════════════════════════════════════════════════
-    // 3단계 3d — 사용자가 "직접 확인할 것" 중 수치로 증명할 수 있는 것.
-    //  - VehicleFieldVerificationTests : 실제 Vehicle(ATV) + VehicleYard.Step 으로 최대 경사(40° 오름 · 45° 막힘)와 턱(1.0m 넘음 · 1.1m 막힘).
+    // 3단계 3d / 4단계 4c — 사용자가 "직접 확인할 것" 중 수치로 증명할 수 있는 것.
+    //  - VehicleFieldVerificationTests : 실제 Vehicle + VehicleYard.Step 으로 최대 경사(40° 오름 · 45° 막힘)와 턱(1.0m 넘음 · 1.1m 막힘).
     //    스파이크(VehicleMotorTests P1/P2)는 맨 CharacterController + 모터 단독이었다 — 여기서는 Vehicle 컴포넌트·레이어·야드 틱 경로까지 거친다.
-    //  - (깊이 35 경사 갱도는 VehicleShaftTests.cs — 진짜 GameBootstrap + 진짜 PlayerMiner(드릴)로 판 굴을 ATV 가 올라오고 내려간다.)
+    //    3d 는 ATV 로, 4c 는 **실제 소형·대형 트럭**으로 같은 표를 되풀이한다 (트럭은 캡슐이 굵고(반지름 1.225) 최고 속도가 7 m/s 라 한계가 ATV 와 다를 수 있다 — 측정값을 그대로 기록한다).
+    //  - (깊이 35 경사 갱도는 VehicleShaftTests.cs — 진짜 GameBootstrap + 진짜 PlayerMiner(드릴)로 판 굴을 차량이 올라오고 내려간다.)
     // 좁은 굴 / 넉넉한 굴(VehicleTests), 설치물 장애물(VehicleIntegrationTests 4종), 입구 단계 통과/불통(EntrancePassageTests)은 이미 실제 Vehicle 로 돈다 — 중복해서 만들지 않았다.
     // ═══════════════════════════════════════════════════════════════════════════════════════════
 
     public class VehicleFieldVerificationTests : VehicleMotorTestBase
     {
         const float Dt = VehicleRig.Dt;
-        const VehicleKind K = VehicleKind.Atv;
+
+        /// <summary>시험 대상 차량 종류. 기본은 ATV(3단계)이고, 트럭 시험(4c)이 시작할 때 바꾼다 — <see cref="YardSetup"/> 이 매번 ATV 로 되돌린다.</summary>
+        VehicleKind K = VehicleKind.Atv;
 
         VehicleYard yard;
         GameObject yardGo;
 
-        Vehicle Atv => yard.Get(K);
+        /// <summary>시험 대상 차량 (<see cref="K"/> 종류).</summary>
+        Vehicle Veh => yard.Get(K);
+        Vehicle Atv => yard.Get(VehicleKind.Atv);
 
         [UnitySetUp]
         public IEnumerator YardSetup()
         {
+            K = VehicleKind.Atv;
             rig.Go.SetActive(false);   // 모터 리그의 맨 CC (원점) 는 안 쓴다
             PhysicsLayers.Ensure();
             yardGo = new GameObject("VehicleYard");
@@ -63,10 +69,10 @@ namespace ProjectMine.Tests
         /// <summary>발을 (x, footY, z) 에 두고 yaw 를 보게 놓는다 — 아직 안 놓았으면 평지 위에 설치(Install), 놓았으면 Seat. 30프레임 안착시킨다.</summary>
         Vehicle Put(float x, float footY, float z, float yaw)
         {
-            if (Atv.IsPlaced) Atv.Seat(new Vector3(x, footY, z), yaw);
-            else Assert.IsTrue(yard.Install(K, new Vector3(x, F0, z), yaw), "무대: ATV 설치");
+            if (Veh.IsPlaced) Veh.Seat(new Vector3(x, footY, z), yaw);
+            else Assert.IsTrue(yard.Install(K, new Vector3(x, F0, z), yaw), $"무대: {VehicleSpec.DisplayName(K)} 설치");
             Steps(30);
-            return Atv;
+            return Veh;
         }
 
         // ═══ 겹침 복구 (세션 전역 설정) ═══
@@ -102,13 +108,45 @@ namespace ProjectMine.Tests
         [UnityTest]
         public IEnumerator 실제_ATV_는_40도까지_오르고_45도부터_못_오른다_서_있으면_흘러내리지_않는다()
         {
+            yield return SlopeTable(VehicleKind.Atv);
+        }
+
+        /// <summary>
+        /// 4c — 실제 소형·대형 트럭의 최대 오르막. 막혔을 때만 턱 보조 걸음에서 slopeLimit 을 70도까지 푸는 능선 보조(VehicleSpec.RidgeAssistSlopeDegrees)는 전 종류가 같고,
+        /// 받아들임은 발자국 규모의 평균 경사(≤43도)로 가르므로 평면 한계도 ATV 와 같다 (설계 보증: 40도 오름 · 45도부터 막힘). 41~44도 구간의 실제 경계는 표와 로그에 그대로 남긴다.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator 실제_트럭은_40도까지_오르고_45도부터_못_오른다_서_있으면_흘러내리지_않는다(
+            [Values(VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
+        {
+            yield return SlopeTable(kind);
+        }
+
+        /// <summary>
+        /// 경사의 실제 기울기 — 지형 콜라이더만 본다. 기본 <c>MeasureSlopeAngle</c> 의 레이는 <c>~0</c> 마스크라 **앞 칸에서 비탈 위에 올라 서 있는 트럭**의 캡슐을 맞혀 값이 어긋났다
+        /// (4c 실측: 대형 트럭 35도 → "38.4", 소형 트럭 44도 → "33.6" — 막힘·오름 판정은 진짜 지형으로 했으니 결과는 맞았고 표의 "실측" 열만 거짓이었다). 차량 레이어를 뺀 마스크로 잰다.
+        /// </summary>
+        static float MeasureSlopeAngleTerrainOnly()
+        {
+            float yA = TerrainOnlyY(SlopeX + 4f), yB = TerrainOnlyY(SlopeX + 14f);
+            return Mathf.Atan2(yB - yA, 10f) * Mathf.Rad2Deg;
+        }
+
+        static float TerrainOnlyY(float x) =>
+            Physics.Raycast(new Vector3(x, -3f, LaneZ), Vector3.down, out var hit, 300f, PhysicsLayers.VehicleMask(), QueryTriggerInteraction.Ignore) ? hit.point.y : float.NaN;
+
+        IEnumerator SlopeTable(VehicleKind kind)
+        {
+            K = kind;
+            string who = VehicleSpec.DisplayName(kind);
             var failures = new List<string>();
             var sb = new StringBuilder();
             float climbedMax = 0f, blockedMin = float.PositiveInfinity;
             foreach (float angle in new[] { 20f, 30f, 35f, 38f, 40f, 41f, 42f, 43f, 44f, 45f, 50f, 60f })
             {
                 yield return BuildSlope(angle);
-                float measured = MeasureSlopeAngle();
+                float measured = MeasureSlopeAngleTerrainOnly();
+                if (float.IsNaN(measured) || Mathf.Abs(measured - angle) > 1.5f) failures.Add($"무대: {angle:0}도 경사를 만들었는데 실측이 {measured:0.0}도다 — 경사가 의도와 다르다");
                 var v = Put(8f, F0 + 0.1f, LaneZ, 90f);
                 Vector3 s0 = v.Foot;
                 int grounded = 0, blockedFrames = 0;
@@ -131,13 +169,14 @@ namespace ProjectMine.Tests
                 bool climbed = dy >= 4.0f;
                 if (climbed) climbedMax = Mathf.Max(climbedMax, angle);
                 else blockedMin = Mathf.Min(blockedMin, angle);
-                sb.AppendLine($"  {angle:0}도(실측 {measured:0.0}) ATV: {(climbed ? "오름" : "못 오름")} — 300프레임 dx={dx:0.0} dy={dy:+0.0;-0.0} 접지 {grounded * 100f / frames:0}% 최대 접촉 법선 {worstNormalDeg:0.0}도 막힘 플래그 {blockedFrames}프레임; 손 뗀 뒤 120프레임 흘러내림 dx={slide:+0.00;-0.00}");
+                sb.AppendLine($"  {angle:0}도(실측 {measured:0.0}) {who}: {(climbed ? "오름" : "못 오름")} — 300프레임 dx={dx:0.0} dy={dy:+0.0;-0.0} 접지 {grounded * 100f / frames:0}% 최대 접촉 법선 {worstNormalDeg:0.0}도 막힘 플래그 {blockedFrames}프레임; 손 뗀 뒤 120프레임 흘러내림 dx={slide:+0.00;-0.00}");
                 if (angle <= 40f && !climbed) failures.Add($"{angle:0}도(실측 {measured:0.0}) 를 못 올랐다 (dy {dy:0.0})");
-                if (angle >= 45f && dy > 1.5f) failures.Add($"{angle:0}도(실측 {measured:0.0}) 를 올라 버렸다 (dy {dy:0.0})");
+                // 45도 이상 평면: 예전엔 트럭이 능선 보조(70도)로 +0.9~1.1m, ATV 는 +0.1m 로 종류마다 갈려 허용을 1.5m 로 넉넉히 뒀다. 이제 착지를 발자국 규모 평균 경사로 가려 전 종류가 0.5m 도 못 오른다 (실측 0.0~0.1m).
+                if (angle >= 45f && dy > 0.5f) failures.Add($"{angle:0}도(실측 {measured:0.0}) 를 올라 버렸다 (dy {dy:0.0})");
                 if (Mathf.Abs(slide) > 0.05f) failures.Add($"{angle:0}도에 서 있는데 {slide:0.00}m 흘러내렸다");
             }
             sb.AppendLine($"  => 오르는 최대 각도(이 표 안) {climbedMax:0}도 / 못 오르는 최소 각도 {blockedMin:0}도 — 설계 보증 {VehicleSpec.MaxSlopeDegrees:0}도, CC slopeLimit 은 보증 + 허용 3도");
-            LogBlocks("실제 ATV 경사 (Vehicle + VehicleYard.Step, W 유지 300프레임)", sb);
+            LogBlocks($"실제 {who} 경사 (Vehicle + VehicleYard.Step, W 유지 300프레임)", sb);
             Assert.GreaterOrEqual(climbedMax, 40f);
             Assert.Less(blockedMin, 46f, "45도가 막히지 않았다");
             Assert.IsEmpty(failures, string.Join(" / ", failures));
@@ -148,6 +187,116 @@ namespace ProjectMine.Tests
         [UnityTest]
         public IEnumerator 실제_ATV_는_1점0m_턱을_넘고_1점1m_턱은_못_넘는다()
         {
+            yield return LedgeTable(VehicleKind.Atv);
+        }
+
+        /// <summary>4c — 실제 소형·대형 트럭의 턱: 같은 30칸 표(격자식·수직 x 0.5/0.9/1.0/1.1/1.5m x 닿는 속도 3종). 트럭은 7 m/s 가 상한이라 가장 빠른 칸의 닿는 속도가 ATV(11)보다 낮다.</summary>
+        [UnityTest]
+        public IEnumerator 실제_트럭은_1점0m_턱을_넘고_1점1m_턱은_못_넘는다(
+            [Values(VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
+        {
+            yield return LedgeTable(kind);
+        }
+
+        /// <summary>
+        /// 경사 끝에 수직 턱이 오는 조합 — 평지 턱 표(<see cref="LedgeTable"/>)가 못 보던 구멍이었다. 사람이 판 굴·림에는 경사 위 단차가 흔하다.
+        /// 예전(접촉 법선 3레이 착지 + 종류별 능선 보조)에는 같은 지형에서 종류마다 한계가 갈렸다: ATV 는 30°·35° 경사 끝의 1.2m 턱까지 넘었고(규칙 1.0m 초과), 대형 트럭은 35°+0.9m 만 넘고
+        /// 소형 트럭은 못 넘었으며(같은 캡슐인데!) 30°·40° 경사 끝의 1.0m 턱은 트럭이 못 넘었다 — 비단조였다. 이제 착지를 발자국 규모의 평균 경사(앞뒤 1.5m 최소제곱 기울기 ≤ 43°)와
+        /// 가파른 구간의 연속 상승(≤ 1.05m)으로 보므로 **경사 + 턱의 합이 같은 규칙으로 판정된다**: 경사가 가파를수록 넘는 턱이 낮아지고(단조), 종류와 무관하다.
+        /// 단언: ① 1.2m 이상 턱은 어떤 경사 뒤에서도 못 넘는다(설계 한계 1.0m 를 새로 허용하지 않는다) ② 평지 1.0m 턱·20° 경사 뒤 1.0m 턱·30° 경사 뒤 0.9m 턱은 모든 종류가 넘는다
+        /// ③ 한 칸이 막히면 같은 경사에서 더 높은 턱도, 같은 높이에서 더 가파른 경사도 막힌다(단조) ④ 0.9·1.0·1.2m 턱의 결과는 3종이 똑같다. (1.1m 는 한계 1.0m 바로 위 경계라 ATV 가 20° 경사 뒤 1.1m 를 넘는 등 종류·경사에 따라 갈릴 수 있다 — 측정 로그에만 남기고 ③④ 비교에서 뺀다. 알려진 잔여 편차다.)
+        /// </summary>
+        [UnityTest]
+        public IEnumerator 경사_끝에_턱이_오는_조합은_종류와_무관하게_같은_규칙으로_넘거나_막힌다()
+        {
+            var angles = new[] { 0f, 20f, 30f, 35f, 40f };
+            var heights = new[] { 0.9f, 1.0f, 1.1f, 1.2f };
+            var kinds = new[] { VehicleKind.Atv, VehicleKind.SmallTruck, VehicleKind.LargeTruck };
+            var passed = new bool[kinds.Length, angles.Length, heights.Length];
+            var sb = new StringBuilder();
+            for (int ki = 0; ki < kinds.Length; ki++)
+            {
+                K = kinds[ki];
+                sb.AppendLine($"  [{VehicleSpec.DisplayName(K)}]");
+                for (int ai = 0; ai < angles.Length; ai++)
+                for (int hi = 0; hi < heights.Length; hi++)
+                {
+                    float ang = angles[ai], h = heights[hi];
+                    float tan = Mathf.Tan(ang * Mathf.Deg2Rad), cos = Mathf.Cos(ang * Mathf.Deg2Rad);
+                    const float rise = 2.0f;
+                    float xe = ang < 1f ? SlopeX : SlopeX + rise / tan;
+                    float top = ang < 1f ? 0f : rise;
+                    rig.SetSdfXY(RegionMin, RegionMax, (x, y) => Mathf.Min(Mathf.Min(y - F0, Mathf.Max((y - F0 - tan * (x - SlopeX)) * cos, x - xe)), Mathf.Max(y - (F0 + top + h), xe - x)));
+                    yield return Settle();
+                    var v = Put(8f, F0 + 0.1f, LaneZ, 90f);
+                    float peak = 0f;
+                    for (int f = 0; f < 900; f++)
+                    {
+                        v.Input = Drive(90f);
+                        yard.Step(Dt);
+                        peak = Mathf.Max(peak, v.Foot.y - F0);
+                    }
+                    float rel = v.Foot.x - xe, up = v.Foot.y - F0;
+                    bool ok = rel > 1.5f && up > top + h - 0.3f;
+                    passed[ki, ai, hi] = ok;
+                    sb.AppendLine($"    경사 {ang:0}도 끝(높이 {top:0.0}) 뒤 턱 {h:0.0}: {(ok ? "통과" : "막힘")} (끝 x-턱 {rel:+0.0;-0.0}, y {up:+0.00;-0.00}) 턱 보조 시도 {v.Motor.AssistAttempts} 수락 {v.Motor.AssistAccepted} 높이거부 {v.Motor.AssistRejectedHeight} " +
+                                  $"착지거부(평균경사 {v.Motor.LandingSlopeRejects} / 가파른구간 {v.Motor.LandingRunRejects})");
+                }
+            }
+            LogBlocks("경사 끝 턱 조합 (Vehicle + VehicleYard.Step, 900프레임 전속)", sb);
+
+            var failures = new List<string>();
+            for (int ki = 0; ki < kinds.Length; ki++)
+            {
+                string who = VehicleSpec.DisplayName(kinds[ki]);
+                for (int ai = 0; ai < angles.Length; ai++)
+                for (int hi = 0; hi < heights.Length; hi++)
+                {
+                    bool ok = passed[ki, ai, hi];
+                    float ang = angles[ai], h = heights[hi];
+                    if (h >= 1.2f && ok) failures.Add($"{who}: 경사 {ang:0}도 뒤 {h:0.0}m 턱을 넘었다 (설계 한계 1.0m 초과)");
+                    if (((ai == 0 && h <= 1.0f) || (ang <= 20f && h <= 1.0f) || (ang <= 30f && h <= 0.9f)) && !ok) failures.Add($"{who}: 경사 {ang:0}도 뒤 {h:0.0}m 턱을 못 넘었다");
+                    if (hi > 0 && ok && !passed[ki, ai, hi - 1]) failures.Add($"{who}: 경사 {ang:0}도에서 {heights[hi - 1]:0.0}m 턱은 막히는데 더 높은 {h:0.0}m 턱은 넘었다 (비단조)");
+                    if (ai > 0 && h != 1.1f && ok && !passed[ki, ai - 1, hi]) failures.Add($"{who}: {h:0.0}m 턱이 {angles[ai - 1]:0}도 경사 뒤에서는 막히는데 더 가파른 {ang:0}도 뒤에서는 넘었다 (비단조)");
+                    if (ki > 0 && h != 1.1f && ok != passed[0, ai, hi]) failures.Add($"{who}: 경사 {ang:0}도 뒤 {h:0.0}m 턱의 결과({(ok ? "통과" : "막힘")})가 ATV({(passed[0, ai, hi] ? "통과" : "막힘")})와 다르다 — 종류별 한계가 갈렸다");
+                }
+            }
+            Assert.IsEmpty(failures, string.Join(" / ", failures));
+        }
+
+        /// <summary>
+        /// **계단식 비탈** — 오름 1.0m(넘는 턱 한계 그대로) · 디딤 0.8m 의 계단이 끝없이 이어진다 (평균 51도, 보증 40도 · 허용 43도 초과). 턱 하나하나는 규칙 안이지만 합은 가파른 비탈이다.
+        /// 세 종류 모두 첫 단 앞에서 멈춘다 — 앞 윗면 높이 검사(앞 1.25m 안 최고 윗면 ≤ 1.05m)가 두 번째 단까지 한 덩어리 턱으로 보고, ATV 는 가파른 구간 검사도 걸린다.
+        /// 단언은 "한두 단(첫 단은 평지에서 1.0m 턱이라 넘는다) 이상 못 오른다" — 착지 판정을 느슨하게 바꾸다 계단 비탈을 끝없이 오르게 되는 회귀를 막는 가드다.
+        /// (평균 경사 검사 자체의 변이는 이 시험이 아니라 45도 굴 각도 시험(VehicleShaftTests)이 잡는다.)
+        /// </summary>
+        [UnityTest]
+        public IEnumerator 계단식_비탈은_턱_하나하나가_규칙_안이어도_평균이_가파르면_종류_불문_두_단_넘게_못_오른다(
+            [Values(VehicleKind.Atv, VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
+        {
+            K = kind;
+            const float riser = 1.0f, tread = 0.8f;
+            rig.SetSdfXY(RegionMin, RegionMax, (x, y) => y - (F0 + (x < SlopeX ? 0f : riser * (Mathf.Floor((x - SlopeX) / tread) + 1f))));
+            yield return Settle();
+            var v = Put(8f, F0 + 0.1f, LaneZ, 90f);
+            float peak = 0f;
+            for (int f = 0; f < 600; f++)
+            {
+                v.Input = Drive(90f);
+                yard.Step(Dt);
+                peak = Mathf.Max(peak, v.Foot.y - F0);
+            }
+            float up = v.Foot.y - F0;
+            Debug.Log($"[검증] 계단식 비탈(오름 {riser:0.0}m 디딤 {tread:0.0}m, 평균 {Mathf.Atan2(riser, tread) * Mathf.Rad2Deg:0}도) {VehicleSpec.DisplayName(kind)}: 600프레임 뒤 x {v.Foot.x:0.0}, 오른 높이 {up:+0.00;-0.00}m (최고 {peak:0.00}m), 막힘 {v.Blocked}, " +
+                      $"턱 보조 시도 {v.Motor.AssistAttempts} 수락 {v.Motor.AssistAccepted} 착지거부(평균경사 {v.Motor.LandingSlopeRejects} / 가파른구간 {v.Motor.LandingRunRejects})");
+            Assert.LessOrEqual(peak, 2.2f, $"{VehicleSpec.DisplayName(kind)} 가 평균 51도 계단식 비탈을 {peak:0.0}m 올랐다 (턱 하나는 규칙 안이어도 합이 가파른 비탈은 못 올라야 한다)");
+            Assert.IsTrue(v.Blocked, "계단식 비탈 앞에서 멈췄는데 스톨 가드(막힘 플래그)가 안 섰다");
+        }
+
+        IEnumerator LedgeTable(VehicleKind kind)
+        {
+            K = kind;
+            string who = VehicleSpec.DisplayName(kind);
             var failures = new List<string>();
             var sb = new StringBuilder();
             int cells = 0;
@@ -156,9 +305,9 @@ namespace ProjectMine.Tests
             {
                 yield return BuildLedge(h, slanted);
                 float angle = MeasureLedgeAngle(h);
-                foreach (float gap in new[] { 0.3f, 3f, 12f })   // 턱 앞 공백 (m) — 닿는 속도가 달라진다 (ATV 2.2 / 6.9 / 11 m/s)
+                foreach (float gap in new[] { 0.3f, 3f, 12f })   // 턱 앞 공백 (m) — 닿는 속도가 달라진다 (ATV 2.2 / 6.9 / 11 m/s, 트럭은 가속 4~3 m/s² 라 1.5 / 4.9 / 7)
                 {
-                    float rho = VehicleSpec.EffectiveWidth(K) * 0.5f;
+                    float rho = VehicleSpec.EffectiveWidth(kind) * 0.5f;
                     var v = Put(LedgeX - rho - gap, F0 + 0.1f, LaneZ, 90f);
                     float speedAtLedge = 0f;
                     for (int f = 0; f < 600; f++)
@@ -180,7 +329,7 @@ namespace ProjectMine.Tests
                 }
             }
             sb.AppendLine($"  => {cells}칸 (격자식·수직 x 0.5/0.9/1.0/1.1/1.5m x 공백 3종): 1.0m 이하 통과, 1.1m 이상 막힘 — 설계 {VehicleSpec.MaxStepHeight:0.0}m");
-            LogBlocks("실제 ATV 턱 (Vehicle + VehicleYard.Step)", sb);
+            LogBlocks($"실제 {who} 턱 (Vehicle + VehicleYard.Step)", sb);
             Assert.IsEmpty(failures, string.Join(" / ", failures));
         }
     }

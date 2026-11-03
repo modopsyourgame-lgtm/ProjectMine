@@ -119,11 +119,15 @@ namespace ProjectMine.Tests
         }
 
         /// <summary>ATV 를 차선 시작에 놓고, 플레이어를 3m 뒤에 세워 가상 키보드 F 로 태운다.</summary>
-        IEnumerator BoardAtv()
+        IEnumerator BoardAtv() => Board(VehicleKind.Atv);
+
+        /// <summary>kind 차량을 차선 시작에 놓고, 플레이어를 3m 뒤에 세워 가상 키보드 F 로 태운다 (4c: 대형 트럭도 같은 길로).</summary>
+        IEnumerator Board(VehicleKind kind)
         {
-            if (b.Inventory.TotalCount(ItemType.Atv) == 0) b.Inventory.Add(ItemType.Atv, 1);
-            Assert.IsTrue(Garage.CanInstall(VehicleKind.Atv, new Vector3(LaneStartX, 0f, LaneZ), 90f, out string why), $"무대: ATV 설치 — {why}");
-            Assert.IsTrue(Garage.Install(VehicleKind.Atv, new Vector3(LaneStartX, 0f, LaneZ), 90f));
+            ItemType item = ItemDatabase.ItemOf(kind);
+            if (b.Inventory.TotalCount(item) == 0) b.Inventory.Add(item, 1);
+            Assert.IsTrue(Garage.CanInstall(kind, new Vector3(LaneStartX, 0f, LaneZ), 90f, out string why), $"무대: {VehicleSpec.DisplayName(kind)} 설치 — {why}");
+            Assert.IsTrue(Garage.Install(kind, new Vector3(LaneStartX, 0f, LaneZ), 90f));
             for (int i = 0; i < 40; i++) yield return null;   // 안착 (진짜 Update)
 
             b.PlayerController.transform.position = new Vector3(LaneStartX - 3f, 0.02f, LaneZ);
@@ -132,8 +136,19 @@ namespace ProjectMine.Tests
             AimRig.LookAt(b, new Vector3(LaneStartX + 8f, 0f, LaneZ + 4f));
             yield return null;
             Hold(Key.F); yield return null; Hold(); yield return null;
-            Assert.IsTrue(b.PlayerController.IsRidingVehicle && Atv.IsRidden, "가상 키보드 F 가 탑승을 못 시켰다");
+            Assert.IsTrue(b.PlayerController.IsRidingVehicle && Garage.Get(kind).IsRidden, $"가상 키보드 F 가 {VehicleSpec.DisplayName(kind)} 탑승을 못 시켰다");
             b.PlayerController.RestoreLook(90f, 0f);   // 위 Aim 이 시선을 돌려 놓았다 — 차체(90)와 같은 방향을 다시 본다
+        }
+
+        /// <summary>차량을 광산 지표 한쪽(주행 차선 밖)에 세워 두고 안착시킨다 — 서 있는 차량은 Tick 을 건너뛰지만 VehicleYard.Step 의 순회·Others 목록에는 든다.</summary>
+        IEnumerator Park(VehicleKind kind, Vector3 point, float yaw)
+        {
+            ItemType item = ItemDatabase.ItemOf(kind);
+            if (b.Inventory.TotalCount(item) == 0) b.Inventory.Add(item, 1);
+            Assert.IsTrue(Garage.CanInstall(kind, point, yaw, out string why), $"무대: 정지 {VehicleSpec.DisplayName(kind)} 설치 — {why}");
+            Assert.IsTrue(Garage.Install(kind, point, yaw));
+            for (int i = 0; i < 40; i++) yield return null;
+            Assert.IsTrue(Garage.Get(kind).Controller.isGrounded, $"무대: 정지 {VehicleSpec.DisplayName(kind)} 가 안착하지 않았다");
         }
 
         // ── 달리기 ──
@@ -150,6 +165,8 @@ namespace ProjectMine.Tests
             public readonly List<Sample> Samples = new List<Sample>();
             public double StepAvgUs, StepP99Us, StepMaxUs, StepAllocBytes, FrameAllocBytes;
             public int Carves, Reseats, GcGen0;
+            /// <summary>달린 차량의 모터가 이 구간에서 던진 설치물 점유 질의 수 — 설치물 500개 옆을 달렸다는 증거 (0 이면 질의가 안 돌았다).</summary>
+            public long ObstacleQueries;
             public float MaxSpeed;
             public int BlockedFrames;
             public List<double> All => Samples.Select(s => s.Ms).ToList();
@@ -165,11 +182,12 @@ namespace ProjectMine.Tests
         /// frames 프레임 동안 W 를 쥐고 달린다 (진짜 Update 경로). 차선 끝에 닿으면 시작으로 되돌린다. withCarve 면 3프레임마다 차량 앞 지하에서 드릴 깎기 틱(20Hz) 하나 —
         /// 깎는 자리는 차선과 같은 청크의 2m 아래 옆이라 매 틱 그 청크(지표 콜라이더 포함)를 다시 만든다. manualStep 이면 VehicleYard.Update 를 끄고 Step 을 직접 불러 Tick CPU 를 잰다.
         /// </summary>
-        IEnumerator RunOnce(Run run, int frames, bool drive, bool withCarve, bool manualStep)
+        IEnumerator RunOnce(Run run, int frames, bool drive, bool withCarve, bool manualStep, Vehicle driven = null)
         {
-            var v = Atv;
+            var v = driven != null ? driven : Atv;
+            float skin = VehicleSpec.SkinWidth(v.Kind);
             Garage.enabled = !manualStep;
-            v.Seat(new Vector3(LaneStartX, 0.04f, LaneZ), 90f);
+            v.Seat(new Vector3(LaneStartX, skin, LaneZ), 90f);
             b.Miner.pickaxe = PickaxeTier.Drill;
             float work = b.Miner.CarveSpeed * (1f / 20f);   // PlayerMiner.CarveTick 의 baseWork (CarveSpeed x 틱 간격)
             if (drive) Hold(Key.W); else Hold();
@@ -186,11 +204,12 @@ namespace ProjectMine.Tests
             int gc0 = GC.CollectionCount(0);
             long last = Stopwatch.GetTimestamp();
             int rebuilt0 = World.TotalRebuiltChunks;
+            long queries0 = v.Motor.ObstacleQueries;
             for (int f = 0; f < frames; f++)
             {
                 if (drive && v.Foot.x > LaneEndX)
                 {
-                    v.Seat(new Vector3(LaneStartX, 0.04f, LaneZ), 90f);
+                    v.Seat(new Vector3(LaneStartX, skin, LaneZ), 90f);
                     run.Reseats++;
                 }
                 bool carvedNow = false;
@@ -218,6 +237,7 @@ namespace ProjectMine.Tests
                 last = now;
             }
             run.GcGen0 = GC.CollectionCount(0) - gc0;
+            run.ObstacleQueries = v.Motor.ObstacleQueries - queries0;
             if (manualStep && stepTimes.Count > 0)
             {
                 run.StepAllocBytes = stepAlloc / (double)frames;
@@ -248,7 +268,7 @@ namespace ProjectMine.Tests
         {
             var all = r.All;
             var sb = new StringBuilder();
-            sb.AppendLine($"        {label}: {all.Count}프레임  평균 {all.Average():0.00}  p50 {Percentile(all, 0.5):0.00}  p95 {r.P95:0.00}  p99 {Percentile(all, 0.99):0.00}  최악 {all.Max():0.00} ms  (예산 {FrameBudgetMs} ms), 최고 속도 {r.MaxSpeed:0.0} m/s, 차선 끝 되돌림 {r.Reseats}회, 막힘 플래그 {r.BlockedFrames}프레임, GC(gen0) {r.GcGen0}회");
+            sb.AppendLine($"        {label}: {all.Count}프레임  평균 {all.Average():0.00}  p50 {Percentile(all, 0.5):0.00}  p95 {r.P95:0.00}  p99 {Percentile(all, 0.99):0.00}  최악 {all.Max():0.00} ms  (예산 {FrameBudgetMs} ms), 최고 속도 {r.MaxSpeed:0.0} m/s, 차선 끝 되돌림 {r.Reseats}회, 막힘 플래그 {r.BlockedFrames}프레임, 설치물 점유 질의 {r.ObstacleQueries:N0}건 ({(all.Count > 0 ? r.ObstacleQueries / (double)all.Count : 0.0):0.0}건/프레임), GC(gen0) {r.GcGen0}회");
             if (r.Carves > 0)
             {
                 var cf = r.CarveFrames;
@@ -265,26 +285,52 @@ namespace ProjectMine.Tests
         [UnityTest]
         public IEnumerator 설치물_500개_옆을_ATV_전속으로_모는_동안_실제_프레임_p95가_예산_안이다_재메쉬와_겹쳐도()
         {
+            yield return FrameScenario(VehicleKind.Atv, parked: false);
+        }
+
+        /// <summary>
+        /// 4c — 가장 무거운 경우: **대형 트럭**(반지름 1.225 캡슐 — 점유 질의 칸 열이 ATV 보다 넓다)을 전속으로 몰고, 곁에 **정지한 차량 둘**(ATV·소형 트럭)이 서 있다.
+        /// 정지 차량은 Tick 을 건너뛰지만 VehicleYard.Step 의 순회와 모터의 차량끼리 밀어내기 목록(Others)에는 든다.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator 설치물_500개_옆을_대형_트럭_전속으로_모는_동안_정지_차량_둘이_있어도_실제_프레임_p95가_예산_안이다_재메쉬와_겹쳐도()
+        {
+            yield return FrameScenario(VehicleKind.LargeTruck, parked: true);
+        }
+
+        IEnumerator FrameScenario(VehicleKind kind, bool parked)
+        {
+            string who = VehicleSpec.DisplayName(kind);
             int installs = PlaceInstalls();
             Assert.AreEqual(500, installs, "무대: 설치물 500개");
             Assert.AreEqual(500, b.Yard.Conveyors.Count + b.Yard.BoxCount);
+            if (parked)
+            {
+                // 주행 차선(z 12.5)과 컨베이어 줄(z 4~9, 15~20)·상자 줄(z 24) 밖, 서로 6m 이상 떨어진 자리
+                yield return Park(VehicleKind.Atv, new Vector3(30f, 0f, 30f), 0f);
+                yield return Park(VehicleKind.SmallTruck, new Vector3(30f, 0f, 38f), 90f);
+            }
             World.FlushDirtyChunks();
-            yield return BoardAtv();
+            yield return Board(kind);
+            var driven = Garage.Get(kind);
 
             var baseline = new List<double>();
             yield return IdleBaseline(baseline);
 
             // ── A. 전속 주행만 (재메쉬 없음) ──
+            // 정지 차량의 Tick 횟수 — 지형이 안 바뀌는 A 구간엔 한 번도 안 늘어야 한다 (서 있는 차량은 건너뛴다; 지형이 바뀌면(깎기 틱 = B·C) 4프레임씩 깨어난다).
+            int parkedTicksBefore = parked ? Garage.Get(VehicleKind.Atv).TickCount + Garage.Get(VehicleKind.SmallTruck).TickCount : 0;
             Run bestDrive = null;
             var attemptsDrive = new StringBuilder();
             for (int attempt = 1; attempt <= MaxAttempts; attempt++)
             {
                 var run = new Run();
-                yield return RunOnce(run, DriveFrames, drive: true, withCarve: false, manualStep: false);
+                yield return RunOnce(run, DriveFrames, drive: true, withCarve: false, manualStep: false, driven);
                 attemptsDrive.Append($"#{attempt}: p95 {run.P95:0.00} / 최악 {run.All.Max():0.0} ms   ");
                 if (bestDrive == null || run.P95 < bestDrive.P95) bestDrive = run;
                 if (run.P95 < FrameBudgetMs) break;
             }
+            int parkedTicksInA = parked ? Garage.Get(VehicleKind.Atv).TickCount + Garage.Get(VehicleKind.SmallTruck).TickCount - parkedTicksBefore : 0;
 
             // ── B. 전속 주행 + 20Hz 깎기 틱(재메쉬)이 겹침 ──
             Run bestCarve = null;
@@ -292,7 +338,7 @@ namespace ProjectMine.Tests
             for (int attempt = 1; attempt <= MaxAttempts; attempt++)
             {
                 var run = new Run();
-                yield return RunOnce(run, DriveFrames, drive: true, withCarve: true, manualStep: false);
+                yield return RunOnce(run, DriveFrames, drive: true, withCarve: true, manualStep: false, driven);
                 attemptsCarve.Append($"#{attempt}: p95 {run.P95:0.00} / 깎기 프레임 p95 {run.CarveP95:0.00} / 최악 {run.All.Max():0.0} ms   ");
                 if (bestCarve == null || run.CarveP95 < bestCarve.CarveP95) bestCarve = run;
                 if (run.P95 < FrameBudgetMs && run.CarveP95 < FrameBudgetMs) break;
@@ -300,17 +346,26 @@ namespace ProjectMine.Tests
 
             // ── C. 같은 조건에서 Step 을 직접 불러 CPU 를 잰다 ──
             var cpu = new Run();
-            yield return RunOnce(cpu, DriveFrames, drive: true, withCarve: true, manualStep: true);
+            yield return RunOnce(cpu, DriveFrames, drive: true, withCarve: true, manualStep: true, driven);
 
-            var sb = new StringBuilder($"[검증] 차량 프레임 시간 — 진짜 GameBootstrap(Update 경로 전부 켬), 설치물 {installs}개(컨베이어 {b.Yard.Conveyors.Count} + 상자 {b.Yard.BoxCount}), 광산 지표 차선 x {LaneStartX:0}~{LaneEndX:0}, ATV 탑승 + 가상 키보드 W, 60fps 고정(-nographics: GPU 제외)\n");
+            string others = parked ? $", 정지 차량 둘(ATV (30,0,30) · 소형 트럭 (30,0,38))" : "";
+            var sb = new StringBuilder($"[검증] 차량 프레임 시간 — 진짜 GameBootstrap(Update 경로 전부 켬), 설치물 {installs}개(컨베이어 {b.Yard.Conveyors.Count} + 상자 {b.Yard.BoxCount}), 광산 지표 차선 x {LaneStartX:0}~{LaneEndX:0}, {who} 탑승 + 가상 키보드 W{others}, 60fps 고정(-nographics: GPU 제외)\n");
             sb.Append(Describe("A 전속 주행만", bestDrive, baseline));
             sb.AppendLine($"          시도: {attemptsDrive}");
             sb.Append(Describe("B 전속 주행 + 20Hz 깎기 틱(재메쉬 겹침)", bestCarve));
             sb.AppendLine($"          시도: {attemptsCarve}");
             sb.Append(Describe("C Step 직접 호출(같은 조건)", cpu));
+            if (parked)
+                foreach (var other in new[] { VehicleKind.Atv, VehicleKind.SmallTruck })
+                    sb.AppendLine($"          정지 차량 {VehicleSpec.DisplayName(other)}: 발 {Garage.Get(other).Foot:0.00} 접지 {Garage.Get(other).Controller.isGrounded} 속도 {Garage.Get(other).Speed:0.00} Tick 총 {Garage.Get(other).TickCount}회");
+            if (parked)
+                sb.AppendLine($"          정지 차량 둘의 Tick: 지형이 안 바뀌는 A 구간({bestDrive.Samples.Count}프레임) 동안 합계 {parkedTicksInA}회 증가 (서 있으면 건너뛴다) / 깎기 틱이 지형을 바꾸는 B·C 구간엔 바뀔 때마다 {Vehicle.RestFrames}프레임씩 깨어나 재안착한다");
             Debug.Log(sb.ToString());
 
-            Assert.Greater(bestDrive.MaxSpeed, VehicleSpec.MaxSpeed(VehicleKind.Atv) - 0.5f, "A: 전속으로 달리지 않았다 — 무대 문제");
+            Assert.Greater(bestDrive.MaxSpeed, VehicleSpec.MaxSpeed(kind) - 0.5f, "A: 전속으로 달리지 않았다 — 무대 문제");
+            Assert.Greater(bestDrive.ObstacleQueries, 0L, "A: 설치물 점유 질의가 한 번도 안 돌았다 — 500개 옆을 달린 게 아니다");
+            Assert.Greater(cpu.ObstacleQueries, 0L, "C: 설치물 점유 질의가 한 번도 안 돌았다");
+            if (parked) Assert.LessOrEqual(parkedTicksInA, 2 * Vehicle.RestFrames, "A: 지형이 안 바뀌는 구간에서 정지 차량이 계속 Tick 을 돈다 (서 있는 차량은 건너뛰어야 한다)");
             Assert.Greater(bestCarve.Carves, DriveFrames / 3 - 2, "B: 깎기 틱이 안 돌았다");
             Assert.Greater(bestCarve.Samples.Where(s => s.Carved).Max(s => s.Rebuilt), 0, "B: 깎기 틱이 청크를 다시 만들지 않았다 — 겹침이 아니다");
             Assert.Less(bestDrive.P95, FrameBudgetMs, $"A: 95% 프레임이 60fps 예산을 넘는다 (시도 {MaxAttempts}번 중 가장 좋은 것)");
