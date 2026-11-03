@@ -45,7 +45,8 @@ SPEC.md 도 갱신**한다 (코드와 사양서가 따로 노는 순간 SPEC 은
 - `Unity.exe` 는 GUI 서브시스템이라 PowerShell 에서 그냥 `&` 로 부르면 기다리지 않고 바로 반환된다.
   `run-tests-mirror.ps1` 은 내부에서 `Start-Process -PassThru` + `WaitForExit()` 로 이미 처리해 뒀다 —
   직접 Unity 배치모드를 부를 일이 있으면 같은 방식을 써라.
-- 2026-10-24 `terrain-density`(B-2 끝, 커밋 57c1f4e) 기준 EditMode 363 + PlayMode 575 = 938개 전부 통과, `[Ignore]` 0.
+- 2026-11-04 `terrain-density`(4단계 트럭 끝, 커밋 6f7e24a) 기준 EditMode 437 + PlayMode 923 = 1,360개 전부 통과, `[Ignore]` 0.
+  (그 사이 B-2 끝 57c1f4e 938 → 입구 확장 b2ef731 1,008 → ATV d333a7e 1,180 → 트럭 6f7e24a 1,360.)
   이 숫자는 바뀐다 — 진실은 항상 방금 돌린 결과이지 이 문서가 아니다.
 - **병렬로 Unity 를 여럿 돌릴 땐 서로 다른 `-MirrorPath`/`-LogDir` 를 줘라** (같은 미러를 같이 쓰면 Library 락이 충돌한다).
   새 미러의 첫 실행은 전부 새로 임포트해서 8분쯤 걸린다. 프레임 시간을 재는 테스트는 다른 Unity 가 CPU 를 나눠 쓰면
@@ -56,7 +57,8 @@ SPEC.md 도 갱신**한다 (코드와 사양서가 따로 노는 순간 SPEC 은
 ## `terrain-density` 브랜치 (B-1 밀도 지형 + B-2 설치물 이식) 에서 알아둘 것
 
 이 브랜치는 지형을 1m 블록에서 밀도 기반 둥근 지형으로 바꾼 3단계 대공사 중 B-1(지형)과 B-2(설치물 12종 이식, 평탄화 도구, 굴착 보호,
-세이브 재질 변화분)를 끝냈다 (SPEC.md 20장). 이 위에 입구 확장·차량(ATV·트럭)을 쌓는 중이다. master 는 안 건드렸다.
+세이브 재질 변화분)를 끝냈다 (SPEC.md 20장). 그 위에 **광산 입구 3단계 확장(SPEC 21장)과 차량 3종 — ATV·소형 트럭·대형 트럭(SPEC 22장)** 도 끝냈다
+(2026-11-04, DEVLOG 최상단 항목). 사용자의 Play 판정(평탄화 감각·라인 까는 흐름·입구 크기·운전감·차량 운반)을 기다리는 중이다. master 는 안 건드렸다.
 
 - **설치물은 광산 안에서도 놓인다.** 지형이 답하는 부분(칸이 비었나, 바닥이 단단한가, 평평한가)은 `Voxel/PlacementGround.cs` 한 곳이다.
   울퉁불퉁한 바닥은 평탄화 도구(`Voxel/TerrainFlattener.cs`)로 다듬는다. 설치물이 선 칸과 그 바로 아래 지지 칸은 곡괭이·드릴·평탄화가
@@ -67,8 +69,13 @@ SPEC.md 도 갱신**한다 (코드와 사양서가 따로 노는 순간 SPEC 은
   `BlockType` 이 재질 ID 다. 테스트에서 정수 1m 칸 무대가 필요하면 `Assets/Tests/Support` 의 `CellStage` 를 EditMode·PlayMode 가 같이 쓴다.
   균질한 지형은 EditMode 는 `TerrainTestHelpers`, PlayMode 는 `MiningRig`/`MovementRig`/`AimRig`(둘은 어셈블리가 달라 서로 못 쓰지만 대부분 Support 에
   위임한다). 지지 소실 무대는 보호를 우회해야 하므로 `CellStage.ClearCell(world, cell + down)` 처럼 밀도를 직접 쓴다.
-- 세이브는 B-2 끝 시점에 v15(밀도 구간 + 재질 변화분 구간 + 치트 광맥 원점 표, 14 이하는 거부) + 파일 이름 `save01-density.json` — master 의
-  `save01.json`(v13)과 섞이지 않는다. 입구 확장·차량 커밋이 버전을 올리면 그 버전으로 갱신한다(`SaveFormat.CurrentVersion` 이 진실).
+- 세이브는 v16(밀도 구간 + 재질 변화분 구간 + 치트 광맥 원점 표 + `entranceStage` + `vehicles[]`, 15 이하는 거부) + 파일 이름 `save01-density.json` — master 의
+  `save01.json`(v13)과 섞이지 않는다(`SaveFormat.CurrentVersion` 이 진실 — 버전이 오르면 `Tests/Support/SaveVersion.cs` 와 리터럴 버전 시험도 같이 올린다).
+- **입구 확장:** 착지 끝 벽(x=15)에 파는 "문"(`World/EntranceStages.cs` 표 + `Voxel/EntranceExpander.cs` 원자적 plan/apply, 상점 `Shop.ExpandEntrance`).
+  거부 우선순위·세이브·F7 은 SPEC 21장. 입구 단계는 "공식 통로" 기준이라 드릴 직굴·Q 설치로 우회된다(알려진 구멍).
+- **차량:** 수치는 전부 `World/VehicleSpec.cs` 한 곳(충돌 몸체 = 명세 폭 × 0.85 — 사용자 결정 대기 항목, SPEC 22-7). `Vehicle`(몸체·인벤) · `VehicleMotor`(이동) ·
+  `VehicleYard`(설치·철거·복원)는 수레 API 와 **병렬 경로**다(수레 테스트 약 270곳을 안 건드리려고). 종류당 한 대, `VehicleKind` 값은 세이브 값이다.
+  테스트에서 실제 트럭이 필요하면 `VehicleTruck*Tests` 를 본보기로 삼는다(스탠드인 CC 가 아니라 부트스트랩이 만든 차량).
 - `[Ignore]` 된 테스트는 없다(`TestVeinCheatTests` 는 B-2 에서 살아났다).
 
 ## DEVLOG.md — 작업 기록
@@ -83,6 +90,12 @@ SPEC.md 도 갱신**한다 (코드와 사양서가 따로 노는 순간 SPEC 은
 바로 아래에 새 항목만 끼워 넣어라.
 
 ## 알아두면 좋은 함정들
+
+- **차량(CharacterController 직립 캡슐 + 직접 짠 모터)의 함정들:** 충돌 레이어는 `PhysicsLayers`(8 Player / 9 Minecart / 10 Vehicle) — 물리 질의 마스크에 `~0` 을 쓰지 말고
+  `PhysicsLayers.MaskFor(layer)` 를 써라(차량 캡슐이 플레이어 일어서기·하차 판정을 막는다). `Physics.IgnoreCollision` 짝 무시는 CC 를 껐다 켜면 잊히니 레이어 행렬만 쓴다.
+  `enableOverlapRecovery` 를 끈 채로 두면 이후 차량이 겹침 복구를 잃는다(`Seat` 가 항상 켠다). 설치물에는 콜라이더가 없다 — 차량은 `MachineYard.HasObstacleAt` 점유 질의로 피한다.
+  사람이 드릴로 판 굴 바닥은 구 모양 홈이라 접촉 법선 한 점으로 경사를 판단하면 오판한다(착지 판정은 발자국 규모 평균 경사 — `VehicleMotor.LandingWalkable`).
+  타이밍 단언 테스트(`TerrainPerformance`·`TerrainProtection`·`VehicleFrameTime`)는 다른 Unity(예: ProjectMeteor)가 돌면 튄다 — 조용할 때 단독 재실행.
 
 - **CharacterController 로 수레·플레이어를 움직인다** (물리·격자 이동이 아니다 — 좁은 갱도에서 끼거나
   벽을 뚫는 문제 때문에 기각됐다, `Minecart.cs`/`FirstPersonController.cs` 참고). 이 방식 특유의 함정들:
