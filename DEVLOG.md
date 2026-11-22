@@ -5,6 +5,59 @@
 
 ---
 
+## 2026-11-23 — 5단계 경사면에서 차량 몸통 기울이기 (terrain-density)
+
+### 1. 만든 것
+
+| 파일 | 변경 |
+|---|---|
+| `Vehicle.cs`, `VehicleYard.cs` | 이미 얻은 접촉 법선으로 기존 렌더러 몸통만 기울인다 |
+| `VehicleTests.cs` | 37.5° 평면의 겉모습 각도, 프레임 간 변화, 모터 직접 실행과 Yard 궤적 비교 |
+| `MineValidation.cs`, `SPEC.md` | 경사 갱도 트럭 촬영, 22-7에 몸통 기울기 규칙 추가 |
+
+### 2. 설계 판단과 이유
+
+- 월드 기준 법선을 평활화해 경사에서 조향해도 바닥에 대한 기울기가 유지된다. 시간 상수 0.22초는 드릴 홈 접촉 변화에 즉시 반응하는 대신 수 프레임에 나누어 따라가게 한다. 접촉이 0.12초 이내에 다시 잡히면 직전 기울기를 유지하고, 더 길게 뜨면 수직으로 돌아온다.
+- 설치·복원 때 기울기를 초기화한다. 차가 경사에서 멈추면 렌더러가 계속 수렴하고, 정지한 모터를 다시 돌리지는 않는다. 월드의 차량 발·직립 캡슐과 운전석은 물리 쪽 위치를 계속 사용한다.
+- 배치 촬영은 편집 모드에서 접촉 콜백을 받지 않으므로, 갱도의 앞뒤 바닥 높이로 구한 법선으로 몸통을 배치했다. 실제 플레이의 기울기 응답은 PlayMode에서 따로 검증한다.
+
+### 3. 성능
+
+- 표시 갱신에 추가 레이캐스트와 프레임당 객체 할당이 없다. 수평면에서 정렬되면 회전 계산도 건너뛴다.
+- 설치물 500개 옆에서 전속 주행한 600프레임의 p95는 ATV 2.53ms, 대형 트럭 1.79ms였다. ATV 단일 최대치는 24.0ms, 대형 트럭은 2.3ms였다. 20Hz 굴착과 재메시가 겹친 600프레임의 p95는 각각 6.32ms와 6.46ms였다. `VehicleYard.Step` 할당은 0B. Unity 배치 `-nographics` 측정이라 GPU 비용은 제외했다.
+
+### 4. 직접 검증한 것
+
+- 37.5° 평면에서 ATV 202프레임, 소형 트럭 320프레임, 대형 트럭 338프레임을 모터 직접 실행과 비교했다. 위치 차이 허용치 1mm 안에서 매 프레임 일치했고 속도·접지·막힘·직립 캡슐 치수도 일치했다.
+- 바닥 법선 대비 몸통 오차는 순서대로 0.14° / 0.09° / 0.10°, 차량 앞이 들린 각도는 37.36° / 37.41° / 37.40°. 60Hz 한 프레임의 최대 변화는 세 차종 모두 2.65°. 경사에 세운 경우 처음 안착 뒤 모터 틱 없이도 렌더러가 같은 각도로 수렴했다.
+- 배치 캡처에서 37° 드릴 두 줄 갱도 안 대형 트럭을 앞과 옆 단면에서 확인했다. 바닥 표본 기준 몸통 37.0°, 물리 루트 0.0°. 같은 실행에서 `입구 (13, -5, 30) 상자가 막고 있다` HUD를 다시 확인했다. 파일은 `%TEMP%\ProjectMine-revision\stage5-shots-final\shots`의 `88_vehicle_truck_tunnel_front.png`, `88b_vehicle_truck_tunnel_side.png`, `90_vehicle_truck_obstacle_hint.png`.
+- EditMode 437/437, PlayMode 944/944, 스킵 0, C# 컴파일 에러·경고 0. 로그는 `%TEMP%\ProjectMine-revision\stage5-edit`와 `stage5-final`.
+
+### 5. 조절 가능한 값
+
+- `Vehicle.VisualTiltTime` 0.22초, `Vehicle.VisualContactGrace` 0.12초.
+
+### 6. 안 만든 것
+
+- 경사에 맞춘 충돌체 회전, 주행과 카메라 기울기 조정, 새 에셋.
+
+### 7. 실행 방법
+
+- 지상에서 차량을 Q로 꺼내 F로 타고, 경사에서 멈춰 F로 내려 차량 몸통을 본다.
+
+### 8. 검증 재실행 명령
+
+```powershell
+.\Tools\run-tests-mirror.ps1 -Platform EditMode
+.\Tools\run-tests-mirror.ps1 -Platform PlayMode
+$env:SHOT_ONLY = 'vehicle_truck_tunnel,vehicle_truck_obstacle_hint'
+.\Tools\run-tests-mirror.ps1 -Shots -ShotMethod RunTerrainValidation
+```
+
+### 9. 미해결
+
+- 드릴 갱도에서 겉모습이 기울어지는 속도와 자연스러움은 플레이 확인 항목이다.
+
 ## 2026-11-23 — 4단계 지상에서만 차량 꺼내기 (terrain-density)
 
 ### 1. 만든 것

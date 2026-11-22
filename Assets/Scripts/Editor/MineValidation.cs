@@ -1253,24 +1253,31 @@ namespace ProjectMine.EditorTools
             w.FlushDirtyChunks();
             Debug.Log($"[검증] 차량 갱도 장면: {angle:0}도 경사, 드릴 구 {spheres}개(r={r}, 간격 1.5m), 광맥 표본 {cleared}개를 모암으로 되돌림, 틱 {stats.Calls}회, 깎은 부피 {stats.Removed:0.0}m³");
 
-            // ATV 자리: 갱도 한가운데(축 방향 거리 14m) 바닥. 게임의 설치 계획(VehicleYard.FootFor)과 같은 식으로 발을 구한다.
+            // 편집 모드에는 접촉 콜백이 없으므로 앞뒤 바닥 점에서 촬영용 평균 법선을 구한다.
             Vector3 axisPoint = eye0 + dir * 14f;
-            if (!VoxelRaycast.Raycast(w, axisPoint, Vector3.down, 6f, out var floorHit))
+            float sampleOffset = 1.5f;
+            if (!VoxelRaycast.Raycast(w, axisPoint, Vector3.down, 6f, out var floorHit)
+                || !VoxelRaycast.Raycast(w, axisPoint - dir * sampleOffset, Vector3.down, 6f, out var high)
+                || !VoxelRaycast.Raycast(w, axisPoint + dir * sampleOffset, Vector3.down, 6f, out var low))
                 throw new InvalidOperationException($"갱도 바닥을 못 찾았다 ({axisPoint})");
-            // 밀도 레이캐스트의 법선은 표본 기울기라 거칠다 — 갱도 평균 기울기(축에 수직인 면)로 대신한다
-            Vector3 foot = VehicleYard.FootFor(kind, floorHit.Point, new Vector3(sin, cos, 0f));
-            SpawnVehicle(s, surface, kind, foot, 270f);   // 위쪽(−x)을 본다
-            Debug.Log($"[검증] 차량 갱도 장면: {who} 발 {foot:0.00} (바닥 점 {floorHit.Point:0.00}, 축 기울기 {angle:0}도), 깊이 {-foot.y:0.0}m");
-            Vector3 bodyCenter = foot + Vector3.up * Vehicle.BodyCenterOffsetY(kind);
 
-            Vector3 upAxis = eye0 + dir * 7f;   // 같은 축 위, ATV 보다 위쪽
+            Vector3 groundUp = Vector3.Cross(Vector3.forward, low.Point - high.Point).normalized;
+            Vector3 foot = VehicleYard.FootFor(kind, floorHit.Point, groundUp);
+            var vehicle = SpawnVehicle(s, surface, kind, foot, 270f);
+            var body = vehicle.transform.Find("Body");
+            body.localRotation = Quaternion.FromToRotation(Vector3.up, vehicle.transform.InverseTransformDirection(groundUp));
+            float visualTilt = Vector3.Angle(Vector3.up, body.up);
+            Debug.Log($"[검증] 차량 갱도 장면: {who} 발 {foot:0.00}, 축 기울기 {angle:0}도, 바닥 표본으로 설정한 겉모습 {visualTilt:0.0}도, 물리 {Vector3.Angle(Vector3.up, vehicle.transform.up):0.0}도, 깊이 {-foot.y:0.0}m");
+            Vector3 bodyCenter = body.position;
+
+            Vector3 upAxis = eye0 + dir * 7f;   // 같은 축 위, 차보다 위쪽
             s.Shots.Add(new ShotSpec
             {
                 File = $"{number}_{stem}_front.png",
                 Position = upAxis + Vector3.up * 0.2f,
                 LookAt = bodyCenter,
                 Fov = 62f,
-                Caption = $"{angle:0}도 드릴 {(needsRoofRow ? "두 줄" : "한 줄")} 갱도 안의 {who} — 위쪽에서 앞면을 본 모습. 차체 캡슐 폭 {VehicleSpec.BodyWidth(kind):0.#}m, 캡슐은 직립(경사 {angle:0}도 바닥)",
+                Caption = $"{angle:0}도 드릴 {(needsRoofRow ? "두 줄" : "한 줄")} 갱도 안의 {who} — 위쪽에서 앞면을 본 모습. 차체 캡슐 폭 {VehicleSpec.BodyWidth(kind):0.#}m, 겉모습 {visualTilt:0.0}도, 충돌 캡슐은 직립",
             });
 
             int cutSamples = 0;

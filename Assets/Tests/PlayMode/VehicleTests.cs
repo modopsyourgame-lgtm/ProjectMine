@@ -202,6 +202,68 @@ namespace ProjectMine.Tests
             yield return null;
         }
 
+        [UnityTest]
+        public IEnumerator 몸통은_경사_법선을_부드럽게_따르고_직립_캡슐과_모터_궤적은_그대로다(
+            [Values(VehicleKind.Atv, VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
+        {
+            const float slope = 37.5f;
+            yield return BuildSlope(slope);
+
+            var v = yard.Get(kind);
+            Assert.IsTrue(yard.Install(kind, Aim(SlopeX - 6f, LaneZ), 90f));
+            var body = v.transform.Find("Body");
+            Vector3 start = v.Foot;
+            var input = Drive(90f);
+            var trace = new List<(Vector3 foot, float speed, bool grounded, bool blocked)>();
+
+            // 같은 차의 모터만 굴린 궤적을 기준으로 잡는다.
+            v.Seat(start, 90f);
+            for (int i = 0; i < 360 && v.Foot.x < SlopeX + 21f; i++)
+            {
+                v.Motor.Tick(input, Dt);
+                trace.Add((v.Foot, v.Speed, v.Controller.isGrounded, v.Blocked));
+            }
+            Assert.Greater(v.Foot.x, SlopeX + 20f, "무대에서 경사를 올라야 한다");
+
+            v.Seat(start, 90f);
+            v.Input = input;
+            float mostTiltPerFrame = 0f;
+            Vector3 previousUp = body.up;
+            float radius = v.Controller.radius, height = v.Controller.height;
+            Vector3 center = v.Controller.center;
+            foreach (var expected in trace)
+            {
+                yard.Step(Dt);
+                Assert.LessOrEqual(Vector3.Distance(expected.foot, v.Foot), 0.001f, "모터 궤적");
+                Assert.AreEqual(expected.speed, v.Speed, 0.001f);
+                Assert.AreEqual(expected.grounded, v.Controller.isGrounded);
+                Assert.AreEqual(expected.blocked, v.Blocked);
+                Assert.AreEqual(Vector3.up, v.transform.up, "충돌 캡슐은 직립");
+                mostTiltPerFrame = Mathf.Max(mostTiltPerFrame, Vector3.Angle(previousUp, body.up));
+                previousUp = body.up;
+            }
+
+            Vector3 surfaceUp = Quaternion.AngleAxis(slope, Vector3.forward) * Vector3.up;
+            float pitch = Mathf.Asin(body.forward.y) * Mathf.Rad2Deg;
+            float groundError = Vector3.Angle(body.up, surfaceUp);
+            Debug.Log($"[검증] {v.DisplayName} 몸통 경사: {trace.Count}프레임 모터 궤적 동일, 기울기 오차 {groundError:0.00}°, 코 높임 {pitch:0.00}°, 한 프레임 최대 기울기 변화 {mostTiltPerFrame:0.00}°");
+            Assert.Less(groundError, 4f, "차체가 37.5° 바닥 법선을 따라야 한다");
+            Assert.Less(mostTiltPerFrame, 4.5f, "프레임 사이 몸통이 갑자기 기울었다");
+            Assert.Greater(pitch, 32f, "오르막을 바라보면 앞쪽이 들려야 한다");
+            Assert.AreEqual(radius, v.Controller.radius);
+            Assert.AreEqual(height, v.Controller.height);
+            Assert.AreEqual(center, v.Controller.center);
+
+            // 경사에 재배치하면 처음 네 프레임 이후 모터가 쉬어도 겉모습은 계속 기운다.
+            v.Seat(v.Foot, 90f);
+            Assert.AreEqual(Quaternion.identity, body.localRotation);
+            Steps(20);
+            int ticksAtRest = v.TickCount;
+            Steps(100);
+            Assert.AreEqual(ticksAtRest, v.TickCount, "겉모습을 갱신하려고 모터를 깨우지 않는다");
+            Assert.Less(Vector3.Angle(body.up, surfaceUp), 4f);
+        }
+
         // ═══ CC 설정 · Seat ═══
 
         [UnityTest]

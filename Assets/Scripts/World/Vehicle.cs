@@ -28,6 +28,9 @@ namespace ProjectMine.World
         /// <summary>지형이 바뀐 뒤 서 있는 차량이 재안착하려고 Tick 을 이어 돌리는 프레임 수 — 콜라이더가 <see cref="Voxel.VoxelWorld.Revision"/> 보다 한 프레임 늦게 갱신되기 때문에 한 번이 아니라 몇 번 더 본다.</summary>
         public const int RestFrames = 4;
 
+        const float VisualTiltTime = 0.22f;
+        const float VisualContactGrace = 0.12f;
+
         public VehicleKind Kind { get; private set; }
 
         /// <summary>차량 인벤 (ATV 15칸 …). 칸 수는 <see cref="VehicleSpec.SlotCount"/>.</summary>
@@ -140,6 +143,9 @@ namespace ProjectMine.World
         }
 
         Mesh bodyMesh;
+        Transform bodyTransform;
+        Vector3 visualUp = Vector3.up;
+        float visualAirTime;
 
         // Unity 기본 캡슐의 끝 반구를 등비로 키우고 가운데 직선 구간만 조절한다.
         // 방향은 앞쪽 면의 기존 표식 재질로 보인다.
@@ -155,9 +161,10 @@ namespace ProjectMine.World
             else DestroyImmediate(collider);
 
             Vector3 size = VehicleSpec.BodySize(Kind);
-            placeholder.transform.SetParent(transform, false);
-            placeholder.transform.localPosition = Vector3.up * BodyCenterOffsetY(Kind);
-            placeholder.transform.localScale = size;
+            bodyTransform = placeholder.transform;
+            bodyTransform.SetParent(transform, false);
+            bodyTransform.localPosition = Vector3.up * BodyCenterOffsetY(Kind);
+            bodyTransform.localScale = size;
 
             var meshFilter = placeholder.GetComponent<MeshFilter>();
             bodyMesh = Instantiate(meshFilter.sharedMesh);
@@ -223,6 +230,9 @@ namespace ProjectMine.World
             SyncFromSpec();
             LastGroundedFoot = foot;   // 놓을 수 있다고 검사를 통과한 자리 — 접지한 Tick 이 오기 전에 떨어져도 되돌아올 곳이 있다
             Motor.Teleport(foot, yawDeg);
+            visualUp = Vector3.up;
+            visualAirTime = 0f;
+            if (bodyTransform != null) bodyTransform.localRotation = Quaternion.identity;
             Input = default;
             Wake();
         }
@@ -239,6 +249,22 @@ namespace ProjectMine.World
             TickCount++;
             Motor.Tick(input, dt);
             if (Controller.isGrounded && CenterSupported()) LastGroundedFoot = transform.position;
+        }
+
+        /// <summary>모터가 이미 얻은 법선을 시간으로 평활화해 표시 몸체만 기울인다. 짧게 뜨는 동안에는 이전 기울기를 유지한다.</summary>
+        internal void UpdateVisualTilt(float dt)
+        {
+            if (bodyTransform == null) return;
+
+            bool grounded = Motor.Grounded;
+            visualAirTime = grounded ? 0f : visualAirTime + dt;
+            Vector3 targetUp = grounded ? Motor.GroundNormal
+                : visualAirTime <= VisualContactGrace ? visualUp : Vector3.up;
+
+            if (targetUp == Vector3.up && visualUp == Vector3.up) return;
+            visualUp = Vector3.Slerp(visualUp, targetUp, 1f - Mathf.Exp(-dt / VisualTiltTime));
+            Vector3 localUp = transform.InverseTransformDirection(visualUp);
+            bodyTransform.localRotation = Quaternion.FromToRotation(Vector3.up, localUp);
         }
 
         /// <summary>
@@ -270,7 +296,7 @@ namespace ProjectMine.World
             return d.magnitude - Footprint;
         }
 
-        /// <summary>조준 레이를 표시 몸체와 같은 캡슐에 쏜다.</summary>
+        /// <summary>조준 레이를 차량의 직립 충돌 캡슐에 쏜다.</summary>
         public bool Raycast(Ray ray, float maxDistance, out RaycastHit hit)
         {
             hit = default;

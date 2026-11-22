@@ -857,10 +857,13 @@ namespace ProjectMine.World
                 // 지형이 바뀌었다 (굴착·평탄화·치트·복원). 콜라이더는 Revision 보다 한 프레임 늦게 갱신되므로 몇 프레임 더 본다.
                 if (v.SeenRevision != revision) { v.SeenRevision = revision; v.Wake(); }
 
-                if (!v.NeedsTick) continue;
-                v.Tick(v.Input, dt);
-                if (v.Foot.y < FallRescueY) RescueFromVoid(v);   // 월드 밖으로 떨어졌다 — 되돌리고 나서 아래에서 카메라를 따라 보낸다
-                if (v.IsRidden) RiderFollow?.Invoke(v);   // 움직인 직후 같은 호출 안에서 카메라를 좌석으로 — 한 프레임 어긋남 없음
+                if (v.NeedsTick)
+                {
+                    v.Tick(v.Input, dt);
+                    if (v.Foot.y < FallRescueY) RescueFromVoid(v);   // 월드 밖으로 떨어졌다 — 되돌리고 나서 아래에서 카메라를 따라 보낸다
+                    if (v.IsRidden) RiderFollow?.Invoke(v);   // 움직인 직후 같은 호출 안에서 카메라를 좌석으로 — 한 프레임 어긋남 없음
+                }
+                v.UpdateVisualTilt(dt);
             }
         }
 
