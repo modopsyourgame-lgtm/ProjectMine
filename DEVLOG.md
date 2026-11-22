@@ -5,6 +5,61 @@
 
 ---
 
+## 2026-11-23 — 1단계 차량 몸체와 드릴 갱도 (terrain-density)
+
+### 1. 만든 것
+
+| 파일 | 변경 |
+|---|---|
+| `VehicleSpec.cs`, `Vehicle.cs`, `VehicleMotor.cs` | 차량 치수 단일화, 충돌 캡슐과 같은 중심·치수의 몸통, 캡슐 표면을 맞히는 조준, 평지 차체 높이 기준 설치물 점유 |
+| `MineValidation.cs`, `ItemType.cs`, `SPEC.md` | 두 줄 굴 촬영 무대, 트럭 폭 표기, 입구와 갱도 사양 |
+| `VehicleShaftTests` | ATV 한 줄, 트럭 한 줄 불통과 두 줄 통과, 35.5°~40°를 0.5° 간격으로 검증. 하차·안착용 트럭 무대도 두 줄로 갱신 |
+| `VehicleTruckTunnelTests`, `VehicleMotorTests` P3·P4 | 트럭 한 줄 통과 기대를 한 줄 불통과 두 줄 통과로 수정. 폭 시험은 천장과 독립 |
+| `VehicleSpecTests`, `VehicleTests`, `VehicleInteractionTests`, `VehicleTruckInteractionTests`, `VehicleTruckTests`, `VehicleSaveTests`, `VehicleShopTests`, `VehicleVerificationTests` | 치수, 표면 조준, 입구, 점유·하차, 상점 문구, 경사 뒤 턱의 치수별 경계 회귀 |
+
+### 2. 설계 판단과 이유
+
+- 폭 2.5m·높이 3.0m 트럭에는 그 치수 그대로 직립 캡슐을 적용한다. 폭 2.0m ATV는 직립 캡슐의 최소 높이인 2.0m를 쓴다. 길이는 각각 원형 발자국 지름이다. 기본 캡슐 반구와 직선 구간으로 몸통을 그리고 기존 앞쪽 표식 재질을 입혔다.
+- 드릴 두 줄의 중심은 좌우 0m, 높이 1.0m 간격이다. 한 줄을 판 뒤 같은 방향으로 천장 쪽을 한 줄 더 판다. 같은 높이에서 좌우 0.5~1.5m만 벌린 두 줄은 시험한 경사를 전부 통과하지 못했다. 첫 줄은 `PlayerMiner`로 파고 두 번째 줄의 시험은 그 굴착 중심을 1.0m 올려 동일한 `TerrainCarver`를 적용했다.
+- 설치물의 칸 벽 규칙을 유지한다. 평지 스킨 여유가 칸 경계를 조금 넘어가도 몸 바로 위 칸을 차량 층에 추가하지 않는다.
+
+### 3. 성능
+
+- 설치물 500개, 배치 `-nographics`에서 전속 주행 실제 프레임 p95는 ATV와 대형 트럭 모두 1.02ms. 굴착·재메쉬를 겹치면 각각 3.90ms와 3.70ms였다. 각 600프레임, GC(gen0) 0회(`stage1-full-c`).
+
+### 4. 직접 검증한 것
+
+- 전체 EditMode 437/437, PlayMode 935/935, C# 컴파일 오류·경고 0건.
+- 35.5°~40°를 0.5° 간격으로 시험해 ATV 한 줄, 트럭 두 줄 모두 지상 도달(30/30). 37.5° 두 줄은 깊이 35.82m에서 소형 734프레임·대형 828프레임에 도달. 일부 각도는 막다른 끝의 배치 여유 때문에 깊이 약 31~32.5m에서 출발했다.
+- 실제 트럭은 폭 2.45m 문에서 막히고 2.55m 문에서 통과했다. 1단계 두 종류 불통, 2단계 ATV 통과, 3.0×3.5m 3단계에 세 차량 통과. 3단계에서 소형 x=17.08, 대형 x=17.02, 막힘 0프레임.
+
+### 5. 조절 가능한 값
+
+- `VehicleSpec`의 차체 치수와 충돌 접촉 여유. 몸통은 같은 치수에서 만들어진다. 1.0m는 트럭용 굴을 팔 때의 권장 높이 차다.
+
+### 6. 안 만든 것
+
+- 새 차량 모델·텍스처, 드릴 차량, 가격·속도 조정.
+
+### 7. 실행 방법
+
+- Play에서 F7로 드릴·입구 3단계, F8로 차량을 얻는다. F로 타고 W/S/A/D와 마우스로 운전한다. 트럭용 경사 굴은 먼저 드릴 한 줄을 판 뒤 천장 쪽으로 약 1m 높여 따라 판다.
+
+### 8. 검증 재실행 명령
+
+```powershell
+.\Tools\run-tests-mirror.ps1 -Platform EditMode
+.\Tools\run-tests-mirror.ps1 -Platform PlayMode
+.\Tools\run-tests-mirror.ps1 -Platform PlayMode -Filter "VehicleShaftTests|VehicleTruckTunnelTests|EntrancePassageTests|VehicleTruckTests"
+```
+
+### 9. 미해결
+
+- 여러 줄 굴착의 조작감과 운전 감각은 사용자가 직접 Play로 판정한다. 설치물 이름·칸 안내, 복원 보존, 지하 Q 제한, 경사에서 몸통 회전은 각각 이어지는 작업 단계다.
+
+---
+
+
 ## 2026-11-04 — 입구 확장 3단계 + 차량 3종(ATV · 소형 트럭 · 대형 트럭) + 세이브 v16 (terrain-density)
 
 **범위:** B-2 끝 위에 얹은 5단계 연속 작업의 2~5단계 — ① 광산 입구를 상점에서 3단계로 넓히는 "문"(SPEC 21장) ② 운전 가능한 차량 3종: 인벤 아이템 · Q 설치 · X 내용물 포함 회수 · F 탑승/하차 · E 차량 인벤 · 자유 주행 · 상점 판매 합산(SPEC 22장) ③ 세이브 v16(입구 단계 + 차량) ④ F7(입구 3단계)·F8(차량 세 대) 치트. 외형은 명세 크기의 상자 자리표시자(새 에셋 없음).

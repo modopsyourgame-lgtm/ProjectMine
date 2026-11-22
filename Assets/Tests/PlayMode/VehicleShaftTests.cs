@@ -82,6 +82,7 @@ namespace ProjectMine.Tests
 
         sealed class Dig
         {
+            public readonly List<Vector3> CutCenters = new List<Vector3>();
             public readonly List<Vector2> EyePath = new List<Vector2>();   // 눈의 (x, y) — 갱도 축이다
             public Vector3 Eye0, EyeEnd;
             public float Z;
@@ -194,7 +195,7 @@ namespace ProjectMine.Tests
                         dig.GateBBlocked = !miner.TargetBreakable && miner.Blocker == MiningBlocker.TierTooLow;
                         miner.pickaxe = keep;
                     }
-                    dig.Ledger.Step();
+                    RecordCut(dig, miner);
                     dig.Ticks++;
                     dig.EyePath.Add(new Vector2(pilot.Eye.x, pilot.Eye.y));
                     if (!miner.HasTarget) { dig.EndReason = "조준 없음"; break; }
@@ -213,7 +214,7 @@ namespace ProjectMine.Tests
             for (; dig.FinishTicks < 400; dig.FinishTicks++)
             {
                 MiningRig.LookDir(b, eye, lastDir);
-                dig.Ledger.Step();
+                RecordCut(dig, miner);
                 if (!miner.HasTarget || !miner.TargetBreakable) break;
                 if (dig.FinishTicks % 100 == 99) { dig.OreItems += b.Inventory.TotalCount(); b.Inventory.Clear(); }
             }
@@ -230,6 +231,24 @@ namespace ProjectMine.Tests
             Assert.IsTrue(dig.GateACheck && dig.GateABlocked, "암반층 A 가 나무 곡괭이로 안 막혔다");
             Assert.IsTrue(dig.GateBCheck && dig.GateBBlocked, "암반층 B 가 철 곡괭이로 안 막혔다");
         }
+
+        static void RecordCut(Dig dig, PlayerMiner miner)
+        {
+            if (!dig.Ledger.Step()) return;
+            Vector3 center = miner.CarveCenter;
+            if (dig.CutCenters.Count == 0 || dig.CutCenters[dig.CutCenters.Count - 1] != center)
+                dig.CutCenters.Add(center);
+        }
+
+        void Widen(Dig dig, Vector3 offset)
+        {
+            var carver = new TerrainCarver();
+            var result = new CarveResult();
+            foreach (Vector3 center in dig.CutCenters)
+                carver.Carve(World, center + offset, DrillR, 1e6f, PickaxeTier.Drill, null, null, result);
+        }
+
+        static readonly Vector3 TruckRoofRow = Vector3.up;
 
         sealed class Station
         {
@@ -429,75 +448,6 @@ namespace ProjectMine.Tests
         // 굴이 사람 손으로 파여 요철이 있는 만큼, "모터가 못 올라왔다" 가 모터의 결함인지 굴이 이 몸통에 물리적으로 닫혀 있는지부터 가려야 한다. 아래는 모터를 쓰지 않고
         // 직립 캡슐 강체를 0.05m 격자 위에서 겹침 없이 옮길 수 있는지만 본다 (CharacterController 가 같은 기하를 지난다는 보장은 없지만, 이 기하가 닫혀 있으면 어떤 모터도 지날 수 없다).
 
-        /// <summary>z 고정 2D 슬라이스에서, 반지름 radius(높이 2radius+0.1) 직립 캡슐의 발 위치가 start 에서 연속 이동으로 목표(발 y ≥ goalY)에 닿는가 (0.05m 격자 BFS, 필요한 칸만 질의).</summary>
-        static bool CapsuleCanReach(float radius, Vector3 start, float z, float goalY, float xMin, float xMax, float yMin, float yMax)
-        {
-            int mask = PhysicsLayers.VehicleMask();
-            const float st = 0.05f;
-            int nx = Mathf.CeilToInt((xMax - xMin) / st) + 1, ny = Mathf.CeilToInt((yMax - yMin) / st) + 1;
-            var state = new sbyte[nx * ny];   // 0 미조회, 1 빈 자리, -1 겹침
-            float h = 2f * radius + 0.1f;
-            bool Free(int i, int j)
-            {
-                int k = i + j * nx;
-                if (state[k] != 0) return state[k] > 0;
-                var p = new Vector3(xMin + i * st, yMin + j * st, z);
-                bool free = !Physics.CheckCapsule(p + Vector3.up * radius, p + Vector3.up * (h - radius), radius * 0.999f, mask, QueryTriggerInteraction.Ignore);
-                state[k] = (sbyte)(free ? 1 : -1);
-                return free;
-            }
-            int si = Mathf.RoundToInt((start.x - xMin) / st), sj = Mathf.RoundToInt((start.y - yMin) / st);
-            if (!Free(si, sj))
-            {
-                bool found = false;
-                for (int d = 1; d <= 6 && !found; d++)
-                    for (int a = -d; a <= d && !found; a++)
-                    for (int c = -d; c <= d && !found; c++)
-                    {
-                        int ii = si + a, jj = sj + c;
-                        if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
-                        if (Free(ii, jj)) { si = ii; sj = jj; found = true; }
-                    }
-                if (!found) return false;
-            }
-            var visited = new bool[nx * ny];
-            var q = new Queue<int>();
-            q.Enqueue(si + sj * nx); visited[si + sj * nx] = true;
-            int[] dxs = { 1, -1, 0, 0, 1, 1, -1, -1 }, dys = { 0, 0, 1, -1, 1, -1, 1, -1 };
-            while (q.Count > 0)
-            {
-                int cur = q.Dequeue();
-                int ci = cur % nx, cj = cur / nx;
-                if (yMin + cj * st >= goalY) return true;
-                for (int k = 0; k < 8; k++)
-                {
-                    int ni = ci + dxs[k], nj = cj + dys[k];
-                    if (ni < 0 || nj < 0 || ni >= nx || nj >= ny) continue;
-                    int nk = ni + nj * nx;
-                    if (visited[nk] || !Free(ni, nj)) continue;
-                    if (k >= 4 && (!Free(ci + dxs[k], cj) || !Free(ci, cj + dys[k]))) continue;   // 대각선은 두 변이 모두 빈 때만 (모서리 새기 방지)
-                    visited[nk] = true; q.Enqueue(nk);
-                }
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// 이 굴을 설치 자리에서 착지 높이(발 y ≥ -6)까지 이어서 지날 수 있는 직립 캡슐의 **최대 반지름**을 이분법으로 잰다 (z = 굴 축 슬라이스, 0.05m 격자라 ±0.03m 안팎의 오차).
-        /// 차의 CC 반지름이 이 값보다 3cm 이상 작으면 굴은 물리적으로 열려 있다 — 모터는 올라와야 한다.
-        /// </summary>
-        static float MaxPassableRadius(Dig dig, Vector3 start)
-        {
-            float lo = 0.5f, hi = 1.5f;
-            var st = new Vector3(start.x, start.y, dig.Z);
-            for (int it = 0; it < 9; it++)
-            {
-                float mid = (lo + hi) * 0.5f;
-                if (CapsuleCanReach(mid, st, dig.Z, -6f, 12f, 66f, -40f, -2f)) lo = mid; else hi = mid;
-            }
-            return lo;
-        }
-
         void DumpStop(Vehicle v, Dig dig, StringBuilder sb)
         {
             var m = v.Motor;
@@ -530,40 +480,42 @@ namespace ProjectMine.Tests
             yield return OfficialEntranceRoundTrip(VehicleKind.Atv);
         }
 
-        /// <summary>
-        /// 4단계 — 같은 사람이 판 깊이 35 갱도(37°)를 **실제 소형·대형 트럭**이 올라와 지상에 나오고 다시 내려간다. 트럭 통과 임계 폭 2r = 2.45m 와 사람이 판 굴 최소 폭(실측 2.77~2.81m)의 여유는 0.3m 안팎뿐이다.
-        /// 입구 단계는 1(공식 입구 통로 = 끝 벽을 사람이 직접 판 굴)이다 — 이 굴이 곧 트럭의 입구다.
-        /// </summary>
         [UnityTest]
-        public IEnumerator 공식_입구에서_판_깊이_35_갱도를_실제_트럭이_지상까지_올라오고_다시_내려간다(
+        public IEnumerator 공식_입구에서_드릴_두_줄로_넓힌_갱도를_트럭이_왕복한다(
             [Values(VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
         {
             yield return OfficialEntranceRoundTrip(kind);
         }
 
-        /// <summary>
-        /// 사람이 굴을 **어떤 각도로** 파는지에 따라 차량이 올라오는지 재고 단언한다 (3종 x 10각도). 맵 폭(64m)이 하한(35.5도)을 정해 직선 굴은 이보다 완만하게 팔 수 없고, 설계 보증 경사는 40도다.
-        /// 4단계 비평가가 지적한 "트럭은 35.5~37도 1.5도 창에서만 올라온다 / 37.5도 이상은 영구 정지" 를 고친 뒤의 약속이다 — **착지 판정이 접촉 법선 한 점이 아니라 발자국 규모의 평균 경사로 바뀌어**
-        /// (VehicleMotor.LandingWalkable) 구 모양 홈 능선(국부 45~65도)에 걸려 되돌려지지 않는다. 단언:
-        ///  - 보증 이내(≤40도): 지상까지 반드시 올라온다 — 종류와 무관하게 같은 규칙이다. 예외는 <see cref="KnownPinched"/> 표의 굴 하나뿐이다(트럭 37.5도 굴: 한 곳의 목이 트럭 반지름보다 2mm 좁다,
-        ///    <see cref="MaxPassableRadius"/> 가 증거를 로그로 남기고 면제가 맞는지 단언한다). 면제된 굴도 못 올라오면 스톨 가드(막힘 플래그)는 서야 한다.
-        ///  - 보증 초과(43도): 올라와도 못 올라와도 허용하되, 못 올라오면 막힘 플래그가 서야 한다 (조용히 헛도는 것이 아니다). 45도부터는 어떤 종류도 못 올라와야 한다 (설계 한계를 새로 허용하지 않는다).
-        /// 36도·38도·43도 굴은 갱도 끝 바닥에 트럭이 설치 판정(CanInstall)을 못 통과해 깊이 30~32.5 에서 출발한다 — 그 케이스는 "깊이 35" 증명이 아니다 (로그의 설치 깊이로 구분).
-        /// </summary>
         [UnityTest]
-        public IEnumerator 깊이_35_갱도를_파는_각도별로_차량이_올라오고_못_올라오면_물리적으로_닫힌_굴이다(
+        public IEnumerator ATV_한_줄과_트럭_두_줄_경사_갱도를_각도별로_올라온다(
             [Values(VehicleKind.Atv, VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind,
-            [Values(35.5f, 36f, 36.5f, 37f, 37.5f, 38f, 39f, 40f, 43f, 45f)] float pitch)
+            [Values(35.5f, 36f, 36.5f, 37f, 37.5f, 38f, 38.5f, 39f, 39.5f, 40f, 43f, 45f)] float pitch)
         {
             yield return OfficialEntranceRoundTrip(kind, pitch, strict: false);
         }
 
-        /// <summary>
-        /// **트럭이 올라오지 못하는 것이 모터가 아니라 굴 때문인 알려진 경우.** 소형·대형 트럭(CC 반지름 1.225)이 37.5도로 판 굴은 한 곳(x≈45, y≈-25.6)의 목이 직립 캡슐 반지름보다 좁다 —
-        /// 모터를 쓰지 않은 격자 BFS 가 그 굴을 지날 수 있는 최대 반지름 1.223m 를 낸다 (트럭 -0.002m, 같은 굴을 ATV 는 여유 +0.4m 로 올라온다). 이 굴을 판 드릴 구 홈의 요철이 만든 우연한 기하다
-        /// (35.5~37도·38~40도 굴은 같은 방식으로 파도 열려 있다 — 목은 굴을 판 각도마다 다른 곳에 생기고 대부분 트럭이 지날 만큼 열린다). 이 표 밖의 보증 이내 굴은 반드시 올라와야 한다.
-        /// </summary>
-        static bool KnownPinched(VehicleKind kind, float pitch) => kind != VehicleKind.Atv && Mathf.Approximately(pitch, 37.5f);
+        [UnityTest]
+        public IEnumerator 드릴_한_줄_경사_갱도는_트럭이_지상까지_오르지_못한다(
+            [Values(VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind,
+            [Values(35.5f, 37.5f, 40f)] float pitch)
+        {
+            K = kind;
+            var shaft = new Shaft();
+            var sb = new StringBuilder();
+            yield return DigOfficialShaft(pitch, VehicleSpec.DisplayName(kind), sb, shaft);
+            var v = InstallAtBottom(shaft.Stations, shaft.XEnd - 3f, shaft.Dig, 270f, sb,
+                required: false, floorMin: -36.3f, floorMax: -31f);
+            if (v != null)
+            {
+                Settle(v, sb);
+                var up = Ascend(v, 270f, x => x.Foot.y > -0.3f && x.Foot.x < 1.5f, 1600);
+                Assert.IsFalse(up.Reached, "트럭이 드릴 한 줄 굴을 올랐다");
+                Assert.IsTrue(v.Blocked, "좁은 굴에서 멈췄지만 막힘 표시가 없다");
+                sb.AppendLine(Describe("드릴 한 줄 굴", up, v));
+            }
+            Debug.Log(sb.ToString());
+        }
 
         /// <summary>공식 입구(착지 끝 벽)에서 시작해 깊이 35 이상 갱도를 진짜 드릴로 파고 측량한 결과.</summary>
         sealed class Shaft
@@ -577,7 +529,7 @@ namespace ProjectMine.Tests
         const float OfficialZ = 31.5f;
 
         /// <summary>공식 입구(착지 끝 벽 x=15)에서 벽을 수평으로 먼저 파고 15→26도→pitch 로 각도를 키우며 깊이 35 이상까지 판다 (사람이 실제로 쓰는 길 — 첫 구가 바닥 위 1.56m 라 림이 없다).</summary>
-        IEnumerator DigOfficialShaft(float pitch, string who, StringBuilder sb, Shaft shaft)
+        IEnumerator DigOfficialShaft(float pitch, string who, StringBuilder sb, Shaft shaft, Vector3 extraRow = default)
         {
             float floor = EntranceStages.FloorY;
             var eye0 = new Vector3(13.0f, floor + 1.56f, OfficialZ);   // 착지에 선 눈
@@ -590,6 +542,12 @@ namespace ProjectMine.Tests
 
             var dig = new Dig { VeinsCleared = cleared };
             DigPath(eye0, legs, dig, sb);
+            if (extraRow != Vector3.zero)
+            {
+                VeinSamplesNearPath(World, eye0 + extraRow, legs, DrillR + 0.9f, true);
+                Widen(dig, extraRow);
+                sb.AppendLine($"        드릴 두 줄: 첫 줄 대비 두 번째 줄 중심 높이 +{extraRow.y:0.00}m, 좌우 {extraRow.z:0.00}m.");
+            }
             World.FlushDirtyChunks();
             Physics.SyncTransforms();
             yield return new WaitForFixedUpdate();
@@ -606,9 +564,8 @@ namespace ProjectMine.Tests
             K = kind;
             string who = VehicleSpec.DisplayName(kind);
             var sb = new StringBuilder($"[검증] 깊이 35 경사 갱도 — 공식 입구(착지 끝 벽 x=15)에서 시작 (진짜 PlayerMiner 드릴 + 진짜 {who} Vehicle/VehicleYard.Step)\n");
-            const float z = OfficialZ;
             var shaft = new Shaft();
-            yield return DigOfficialShaft(pitch, who, sb, shaft);
+            yield return DigOfficialShaft(pitch, who, sb, shaft, kind == VehicleKind.Atv ? default : TruckRoofRow);
             var dig = shaft.Dig;
             var stations = shaft.Stations;
             float xEnd = shaft.XEnd;
@@ -623,19 +580,12 @@ namespace ProjectMine.Tests
             }
             if (v == null)
             {
-                Debug.Log(sb.ToString());   // 측정(strict 아님)에서만 — 이 굴엔 차를 못 놓았다는 것이 결과다
+                Debug.Log(sb.ToString());
+                Assert.Greater(pitch, VehicleSpec.MaxSlopeDegrees, $"{who}를 {pitch:0.0}° 갱도에 배치할 자리가 없다");
                 yield break;
             }
             try { Settle(v, sb); }
             catch { Debug.Log(sb.ToString()); throw; }
-
-            // 굴이 이 몸통에 물리적으로 열려 있는가 (모터와 무관한 기하) — 로그의 근거. 0.05m 격자라 ±0.03m 오차 안에서는 열림/닫힘을 가르지 못한다
-            // (실측: 트럭이 올라오는 35.5~37도 굴도 여유가 -0.006~+0.029m 로 같은 오차 안이다) — 그래서 단언은 이 값이 아니라 아래 KnownPinched 표로 건다.
-            float carRadius = VehicleSpec.ControllerRadius(kind);
-            float passable = MaxPassableRadius(dig, v.Foot);
-            bool pinched = KnownPinched(kind, pitch);
-            sb.AppendLine($"        물리 통과: 직립 캡슐이 이 굴을 설치 자리 ({v.Foot.x:0.0}, {v.Foot.y:0.00})에서 착지까지 지날 수 있는 최대 반지름 ≈ {passable:0.000}m (0.05m 격자 BFS, ±0.03) — {who} CC 반지름 {carRadius:0.000} → 여유 {passable - carRadius:+0.000;-0.000}m" +
-                          (pinched ? " => 알려진 목(한 곳이 트럭 반지름보다 좁은 굴 — 아래 KnownPinched)" : ""));
 
             // 올라온다: 갱도 → 착지 → 입구 경사로(29도) → 지표
             var up = Ascend(v, 270f, x => x.Foot.y > -0.3f && x.Foot.x < 1.5f, 4800);
@@ -651,23 +601,22 @@ namespace ProjectMine.Tests
                 Assert.AreEqual(0, up.Stuck, "올라오는 동안 끼인 프레임이 있다");
                 Assert.GreaterOrEqual(up.Grounded, 0.9f, "접지 비율이 낮다");
             }
-            else if (pitch <= VehicleSpec.MaxSlopeDegrees && !pinched)
+            else if (pitch <= VehicleSpec.MaxSlopeDegrees)
             {
                 // 설계 보증 경사(40도)까지 판 굴은 종류 불문 올라온다 (예전엔 트럭이 35.5~37도 1.5도 창에서만 올라왔다).
-                Assert.IsTrue(up.Reached, $"{who} 가 {pitch:0.0}도로 판 굴을 못 올라왔다 — 끝 {v.Foot:0.00}, 막힘 {up.BlockedFrames}프레임 (물리 통과 여유 {passable - carRadius:+0.000;-0.000}m)");
+                Assert.IsTrue(up.Reached, $"{who} 가 {pitch:0.0}도로 판 굴을 못 올라왔다 — 끝 {v.Foot:0.00}, 막힘 {up.BlockedFrames}프레임");
                 Assert.AreEqual(0, up.Stuck, "올라오는 동안 끼인 프레임이 있다");
             }
             else
             {
-                if (pinched) Assert.Less(passable, carRadius + 0.03f, $"{who} {pitch:0.0}도 굴을 '물리적으로 닫힌 굴' 로 면제했는데 BFS 는 여유 {passable - carRadius:+0.000;-0.000}m 로 열려 있다 — 면제 표(KnownPinched)를 갱신하거나 모터를 고칠 것");
                 // 설계 한계(40도 + 허용 3도)를 분명히 넘는 45도 굴은 어떤 종류도 올라오면 안 된다 — 홈 능선 하나의 상승은 0.9m 라 가파른 구간 검사는 통과하고, 발자국 규모의 평균 경사(≤43도) 검사만 막는다.
                 if (pitch >= 45f) Assert.IsFalse(up.Reached, $"{who} 가 {pitch:0.0}도 굴을 올라왔다 — 설계 한계(40도 + 허용 3도)를 새로 허용했다 (끝 {v.Foot:0.00})");
-                // 알려진 목이 있는 굴 또는 보증 초과 굴: 못 올라와도 되지만 조용히 헛돌면 안 된다 — 스톨 가드(막힘 플래그)는 서야 한다.
+                // 보증 초과 굴: 못 올라와도 되지만 조용히 헛돌면 안 된다 — 스톨 가드(막힘 플래그)는 서야 한다.
                 if (!up.Reached) Assert.IsTrue(v.Blocked, $"{who} 가 {pitch:0.0}도 굴에서 멈췄는데 스톨 가드(막힘 플래그)가 안 섰다 — 끝 {v.Foot:0.00}");
             }
 
             // 내려간다: 지표(입구 앞 평지)에서 +x 를 보고 출발해 입구 경사로 → 착지 → 갱도 끝. (경사로 입구는 폭 3m 라 지표에서 몸을 돌리는 것은 따로 보지 않는다 — 앞을 보게 다시 놓는다)
-            v.Seat(new Vector3(-1f, VehicleSpec.SkinWidth(kind), z), 90f);
+            v.Seat(new Vector3(-1f, VehicleSpec.SkinWidth(kind), OfficialZ), 90f);
             for (int i = 0; i < 30; i++) Garage.Step(Dt);
             var down = Ascend(v, 90f, x => x.Foot.y <= -35.3f && x.Foot.x > 30f, 4800);
             down.Stuck = down.Log.StuckFrames(Vector3.right, 5f);
@@ -710,6 +659,7 @@ namespace ProjectMine.Tests
 
             var dig = new Dig { VeinsCleared = cleared };
             DigPath(eye0, legs, dig, sb);
+            if (kind != VehicleKind.Atv) Widen(dig, TruckRoofRow);
             World.FlushDirtyChunks();
             Physics.SyncTransforms();
             yield return new WaitForFixedUpdate();
@@ -761,7 +711,7 @@ namespace ProjectMine.Tests
             string who = VehicleSpec.DisplayName(kind);
             var sb = new StringBuilder($"[검증] 사람이 판 37도 갱도 안 하차 자리 — {who}\n");
             var shaft = new Shaft();
-            yield return DigOfficialShaft(PitchDeg, who, sb, shaft);
+            yield return DigOfficialShaft(PitchDeg, who, sb, shaft, kind == VehicleKind.Atv ? default : TruckRoofRow);
             if (b.Inventory.TotalCount(ItemDatabase.ItemOf(K)) == 0) b.Inventory.Add(ItemDatabase.ItemOf(K), 1);
             var player = b.PlayerController;
             int mask = PhysicsLayers.VehicleMask();
@@ -868,6 +818,7 @@ namespace ProjectMine.Tests
             if (cleared > 0) VeinSamplesNearPath(World, eye0, legs, DrillR + 0.9f, true);
             var dig = new Dig { VeinsCleared = cleared };
             DigPath(eye0, legs, dig, sb);
+            if (kind != VehicleKind.Atv) Widen(dig, TruckRoofRow);
             World.FlushDirtyChunks();
             Physics.SyncTransforms();
             yield return new WaitForFixedUpdate();

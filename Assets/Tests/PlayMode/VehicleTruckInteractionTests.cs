@@ -213,7 +213,7 @@ namespace ProjectMine.Tests
 
         /// <summary>
         /// 내린 자리가 **눈에 보이는 명세 크기 상자(3m)** 밖인가. 충돌 몸체는 명세 폭의 85% 라 발자국 기준 하차 후보(r+skin+플레이어 반지름+0.3)가 ATV 에서는 상자 밖이었지만,
-        /// 3m 트럭에서는 후보가 상자 가장자리(1.5m)에 얼마나 붙는지 따로 본다 — 차체 방향 축에 정렬한 후보라 상자의 한 면 밖에 있어야 한다.
+        /// 3m 트럭에서는 후보가 캡슐 가장자리(1.5m)에 얼마나 붙는지 따로 본다 — 차체 방향 축에 정렬한 후보라 상자의 한 면 밖에 있어야 한다.
         /// </summary>
         void AssertOutsideVisibleBox(string label, Vehicle v)
         {
@@ -228,7 +228,7 @@ namespace ProjectMine.Tests
         // ═══ Q 설치 ═══
 
         [UnityTest]
-        public IEnumerator Q_핫바의_트럭은_조준한_점에_시선_방향으로_놓이고_고스트는_3m_상자가_실물과_같은_자리에_초록이며_아이템_한_개를_쓴다(
+        public IEnumerator Q_핫바의_트럭은_조준한_점에_시선_방향으로_놓이고_고스트는_명세_크기가_실물과_같은_자리에_초록이며_아이템_한_개를_쓴다(
             [Values(VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
         {
             var item = ItemDatabase.ItemOf(kind);
@@ -255,7 +255,7 @@ namespace ProjectMine.Tests
             Assert.IsTrue(Ghost.Visible, "고스트가 안 떴다");
             Assert.IsTrue(Ghost.Allowed, "고스트가 허용(초록) 이어야 한다");
             Assert.AreEqual(lookYaw, Ghost.VehicleYaw, 0.01f);
-            Assert.AreEqual(new Vector3(3f, 3f, 3f), Ghost.VehicleSize, $"{Name(kind)} 고스트는 명세 3m 상자다");
+            Assert.AreEqual(new Vector3(2.5f, 3f, 2.5f), Ghost.VehicleSize, $"{Name(kind)} 고스트는 명세 폭과 높이다");
             Vector3 ghostCenter = Ghost.VehicleCenter;
 
             Interactor.HandlePlace();
@@ -270,7 +270,7 @@ namespace ProjectMine.Tests
             Assert.AreEqual(expectedFoot.z, v.Foot.z, 0.05f);
             Assert.AreEqual(expectedFoot.y, v.Foot.y, 0.1f);
             Assert.AreEqual(0f, Mathf.Abs(Mathf.DeltaAngle(lookYaw, v.HeadingDeg)), 0.5f, "차체 방향이 시선 방향이 아니다");
-            Assert.AreEqual(new Vector3(3f, 3f, 3f), body.localScale, "실물 자리표시자 상자가 3m 가 아니다");
+            Assert.AreEqual(new Vector3(2.5f, 3f, 2.5f), body.localScale, "자리표시자 크기가 명세와 다르다");
             Assert.Less(Vector3.Distance(ghostCenter, body.position), 0.12f, "고스트 자리와 실물 상자 자리가 다르다");
             Assert.AreEqual(0, Inv.GetSlot(0).Count, "아이템 한 개를 소비해야 한다");
             Assert.AreEqual(0, Inv.TotalCount(item));
@@ -284,19 +284,19 @@ namespace ProjectMine.Tests
         {
             yield return BuildRoom();
             float rAtv = VehicleSpec.ControllerRadius(VehicleKind.Atv), rTruck = VehicleSpec.ControllerRadius(kind);
-            Assert.Greater(rTruck, rAtv + 0.3f, "무대: 트럭이 ATV 보다 훨씬 굵어야 한다");
+            Assert.Greater(rTruck, rAtv + 0.2f, "무대: 트럭이 ATV 보다 훨씬 굵어야 한다");
             Inv.SetSlot(0, ItemDatabase.ItemOf(kind), 1);
             Hotbar.Select(0);
             var sb = new StringBuilder($"[검증] Q 거부 — {Name(kind)} 는 ATV 보다 넓은 자리가 필요하다 (CC 반지름 ATV {rAtv:0.000} / 트럭 {rTruck:0.000})\n");
 
-            // ① 벽: 동쪽 벽(x=56)에서 1.0m 떨어진 바닥. ATV(반지름 0.81)는 들어가고 트럭(1.225)은 벽에 박힌다.
-            Vector3 wallSpot = new Vector3(55.0f, FloorY, 31.5f);
+            // ① 벽: 동쪽 벽에서 1.1m 앞은 ATV에만 벽 여유가 있다.
+            Vector3 wallSpot = new Vector3(54.9f, FloorY, 31.5f);
             Assert.IsTrue(Garage.CanInstall(VehicleKind.Atv, wallSpot, 90f, out string atvWhy), $"대조군: 같은 자리에 ATV 는 놓여야 한다 — {atvWhy}");
             PutPlayer(new Vector3(51.5f, FloorY + 0.02f, 31.5f), 90f);
             Aim(wallSpot);
             Assert.IsTrue(Interactor.TryGetPlan(out var wall));
             Assert.IsTrue(wall.HasCell, "무대: 조준 점이 있어야 한다");
-            Assert.IsFalse(wall.Allowed, "트럭이 벽 1.0m 앞에 놓인다고 나왔다");
+            Assert.IsFalse(wall.Allowed, "트럭이 벽 1.1m 앞에 놓인다고 나왔다");
             Assert.AreEqual(VehicleYard.NoRoomReason, wall.Reason);
             Interactor.UpdateGhost();
             Assert.IsTrue(Ghost.Visible);
@@ -307,31 +307,34 @@ namespace ProjectMine.Tests
             StringAssert.Contains(VehicleYard.NoRoomReason, Hud.BlockerText);
             Assert.IsFalse(Garage.IsPlaced(kind));
             Assert.AreEqual(1, Inv.GetSlot(0).Count, "거부됐는데 아이템이 줄었다");
-            sb.AppendLine($"        벽 1.0m 앞: ATV 허용 / {Name(kind)} \"{wall.Reason}\" (고스트 빨강, Q 안내 \"{Hud.BlockerText}\")");
+            sb.AppendLine($"        벽 1.1m 앞: ATV 허용 / {Name(kind)} \"{wall.Reason}\" (고스트 빨강, Q 안내 \"{Hud.BlockerText}\")");
 
-            // ② 천장: 바닥 위 2.0m 에 넓은 슬래브 (칸 y = FloorY+2 부터 고체). ATV(CC 높이 1.70)는 들어가고 트럭(2.55)은 천장에 박힌다.
-            CellStage.FillBox(World, new Vector3Int(28, FloorY + 2, 28), new Vector3Int(8, 1, 8), BlockType.WeakStone);
+            // ② 천장: 높이 2.5m에서 ATV는 앉고 트럭은 천장에 닿는다.
+            var slab = new GameObject("Ceiling");
+            slab.transform.SetParent(bootstrap.transform);
+            slab.transform.position = new Vector3(32f, FloorY + 2.75f, 32f);
+            slab.AddComponent<BoxCollider>().size = new Vector3(8f, 0.5f, 8f);
             yield return Settle();
             Vector3 roofSpot = new Vector3(32f, FloorY, 32f);
             Assert.IsTrue(Garage.CanInstall(VehicleKind.Atv, roofSpot, 90f, out atvWhy), $"대조군: 낮은 천장 밑에 ATV 는 놓여야 한다 — {atvWhy}");
-            PutPlayer(new Vector3(28.6f, FloorY + 0.02f, 32f), 90f);   // 슬래브(x 28~36) 가장자리 밑 — 키 1.7m 는 천장 2.0m 밑에 선다
+            PutPlayer(new Vector3(28.6f, FloorY + 0.02f, 32f), 90f);   // 슬래브(x 28~36) 가장자리 밑 — 키 1.7m 는 천장 2.5m 밑에 선다
             Aim(roofSpot);
             Assert.IsTrue(Interactor.TryGetPlan(out var roof));
-            Assert.IsFalse(roof.Allowed, "트럭이 높이 2.0m 천장 밑에 놓인다고 나왔다");
+            Assert.IsFalse(roof.Allowed, "트럭이 높이 2.5m 천장 밑에 놓인다고 나왔다");
             Assert.AreEqual(VehicleYard.NoRoomReason, roof.Reason);
-            sb.AppendLine($"        천장 2.0m 밑: ATV 허용 / {Name(kind)} \"{roof.Reason}\"");
+            sb.AppendLine($"        천장 2.5m 밑: ATV 허용 / {Name(kind)} \"{roof.Reason}\"");
 
-            // ③ 서 있는 플레이어: 선 자리에서 1.4m 앞. ATV(0.85 + 0.33 + 0.05 = 1.23)는 되고 트럭(1.275 + 0.33 + 0.05 = 1.66)은 겹친다.
-            CellStage.ClearBox(World, new Vector3Int(28, FloorY + 2, 28), new Vector3Int(8, 1, 8));
+            // ③ 서 있는 플레이어: 선 자리에서 1.5m 앞. ATV는 되고 트럭은 겹친다.
+            Object.Destroy(slab);
             yield return Settle();
             PutPlayer(new Vector3(40.5f, FloorY + 0.02f, 31.5f), 90f);
-            Vector3 nearPlayer = new Vector3(41.9f, FloorY, 31.5f);
-            Assert.IsTrue(Garage.CanInstall(VehicleKind.Atv, nearPlayer, 90f, out atvWhy), $"대조군: 플레이어 1.4m 앞에 ATV 는 놓여야 한다 — {atvWhy}");
+            Vector3 nearPlayer = new Vector3(42.0f, FloorY, 31.5f);
+            Assert.IsTrue(Garage.CanInstall(VehicleKind.Atv, nearPlayer, 90f, out atvWhy), $"대조군: 플레이어 1.5m 앞에 ATV 는 놓여야 한다 — {atvWhy}");
             Aim(nearPlayer);
             Assert.IsTrue(Interactor.TryGetPlan(out var close));
-            Assert.IsFalse(close.Allowed, "트럭이 서 있는 플레이어 1.4m 앞에 놓인다고 나왔다");
+            Assert.IsFalse(close.Allowed, "트럭이 서 있는 플레이어 1.5m 앞에 놓인다고 나왔다");
             Assert.AreEqual(VehicleYard.PlayerReason, close.Reason);
-            sb.AppendLine($"        플레이어 1.4m 앞: ATV 허용 / {Name(kind)} \"{close.Reason}\"");
+            sb.AppendLine($"        플레이어 1.5m 앞: ATV 허용 / {Name(kind)} \"{close.Reason}\"");
 
             // 대조군: 넓은 빈 바닥은 초록이고 Q 가 놓는다
             PutPlayer(new Vector3(26.5f, FloorY + 0.02f, 28.5f), 90f);
@@ -389,7 +392,7 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator X_철거는_트럭과_안에_든_것_전부를_인벤으로_돌려주고_고스트는_3m_상자_자리에_빨강이다(
+        public IEnumerator X_철거는_트럭과_안에_든_것_전부를_인벤으로_돌려주고_고스트는_명세_크기_자리에_빨강이다(
             [Values(VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
         {
             var v = StageRemovable(kind);
@@ -408,7 +411,7 @@ namespace ProjectMine.Tests
             Assert.IsTrue(Ghost.Visible);
             Assert.IsFalse(Ghost.Allowed, "철거 하이라이트는 빨강이다");
             Assert.Less(Vector3.Distance(Ghost.VehicleCenter, BodyCenter(v)), 0.01f, "하이라이트가 트럭의 실제 자리에 있지 않다");
-            Assert.AreEqual(new Vector3(3f, 3f, 3f), Ghost.VehicleSize);
+            Assert.AreEqual(new Vector3(2.5f, 3f, 2.5f), Ghost.VehicleSize);
 
             Interactor.HandleDemolitionClick();
             Assert.AreEqual(1, Interactor.PendingRemovals.Count, "좌클릭이 예약을 안 했다");
@@ -530,23 +533,23 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator X_트럭의_보이는_3m_상자_가장자리를_겨눠도_잡힌다_상자_밖은_안_잡힌다(
+        public IEnumerator X_트럭의_보이는_캡슐_가장자리를_겨눠도_잡힌다(
             [Values(VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
         {
             var v = Place(kind, new Vector3(-30f, 0f, 46f), 90f);
-            // 차체 방향 90: 상자 폭 3.0 은 월드 z, 길이 3.0 은 월드 x. 서쪽 면(x=-31.5)의 z=47.3 지점(중심에서 1.3 — 충돌 몸체 반지름 1.225 밖, 상자 안).
-            PutPlayer(new Vector3(-35.5f, 0.02f, 47.3f), 90f);
-            Aim(new Vector3(-31.5f, 1.2f, 47.3f));
+            // z=47.12: 보이는 캡슐 반지름 1.25 안, 작은 PhysX 레이 프록시 밖.
+            PutPlayer(new Vector3(-35.0f, 0.02f, 47.12f), 90f);
+            Aim(new Vector3(-30f, 1.5f, 47.12f));
             var cam = bootstrap.PlayerCamera.transform;
             var ray = new Ray(cam.position, cam.forward);
 
             bool capsuleHit = v.Controller.Raycast(ray, out _, 6f);
             bool vehicleHit = v.Raycast(ray, 6f, out var hit);
-            Debug.Log($"[검증] 상자 가장자리 조준 ({Name(kind)}): CC 캡슐 맞음={capsuleHit}, Vehicle.Raycast 맞음={vehicleHit} (거리 {hit.distance:0.00}, 법선 {hit.normal:0.0}, collider {(hit.collider == null ? "없음(상자 판정)" : hit.collider.name)})");
-            Assert.IsTrue(vehicleHit, "보이는 상자의 가장자리를 겨눴는데 차량이 안 잡힌다");
+            Debug.Log($"[검증] 캡슐 가장자리 조준 ({Name(kind)}): CC 캡슐 맞음={capsuleHit}, Vehicle.Raycast 맞음={vehicleHit} (거리 {hit.distance:0.00}, 법선 {hit.normal:0.0}, collider {(hit.collider == null ? "없음(시각 캡슐 판정)" : hit.collider.name)})");
+            Assert.IsTrue(vehicleHit, "보이는 캡슐의 가장자리를 겨눴는데 차량이 안 잡힌다");
 
             Interactor.ToggleDemolitionMode();
-            Assert.IsTrue(Interactor.TryGetRemovalTarget(out var target), "상자 가장자리를 겨눴는데 철거 대상이 없다");
+            Assert.IsTrue(Interactor.TryGetRemovalTarget(out var target), "캡슐 가장자리를 겨눴는데 철거 대상이 없다");
             Assert.AreSame(v, target.Object);
 
             // 상자 밖은 안 잡힌다 (아무거나 잡히는 게 아님): 중심에서 1.8m
@@ -705,11 +708,11 @@ namespace ProjectMine.Tests
         public IEnumerator F_하차_자리는_좁은_갱도에서_옆이_벽이면_갱도_방향_앞뒤에_잡힌다(
             [Values(VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
         {
-            // 폭 3.0 x 높이 3.0 의 곧은 갱도 (트럭 통과 임계 폭 2.45 · 높이 2.55) — 오른쪽·왼쪽 후보(중심에서 1.93m)는 벽 속이다 (벽 1.5m)
+            // 폭 3.0 x 높이 3.5m 갱도에서 좌우 하차 후보는 벽에 막힌다.
             SetSdf(RegionMin, RegionMax, (x, y, z) =>
             {
                 float dz = Mathf.Abs(z - 32f) - 1.5f;
-                float dy = Mathf.Abs(y - (F0 + 1.5f)) - 1.5f;
+                float dy = Mathf.Abs(y - (F0 + 1.75f)) - 1.75f;
                 return -Mathf.Max(dz, dy);
             });
             yield return Settle();
@@ -730,9 +733,9 @@ namespace ProjectMine.Tests
         public IEnumerator F_하차_자리가_사방으로_막혀도_거부하지_않고_차_안에_내려_주며_내린_뒤엔_철거할_수_있다_벽장과_수직_갱도_바닥(
             [Values(VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
         {
-            // ① 3 x 3 x 3 벽장 — 트럭(CC 2.45 x 2.55)이 들어가고 네 방향 후보 모두 벽.
+            // ① 3 x 3.5 x 3m 벽장에 트럭은 들어가고 네 하차 후보는 벽에 걸린다.
             Func<float, float, float, float> closet = (x, y, z) =>
-                -Mathf.Max(Mathf.Abs(x - 41.5f) - 1.5f, Mathf.Max(Mathf.Abs(y - (F0 + 1.5f)) - 1.5f, Mathf.Abs(z - 32f) - 1.5f));
+                -Mathf.Max(Mathf.Abs(x - 41.5f) - 1.5f, Mathf.Max(Mathf.Abs(y - (F0 + 1.75f)) - 1.75f, Mathf.Abs(z - 32f) - 1.5f));
             SetSdf(RegionMin, RegionMax, closet);
             yield return Settle();
 
@@ -1180,15 +1183,15 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 차량_충돌_캡슐은_종류의_크기다_트럭은_반지름_1점275_높이_2점65_발_skin_아래에서_시작한다_ATV_반지름이_아니다()
+        public IEnumerator 차량_충돌_캡슐은_종류의_크기다_트럭은_반지름_1점30_높이_3점10_발_skin_아래에서_시작한다_ATV_반지름이_아니다()
         {
             // 평탄화 거부·광맥 훅이 쓰는 캡슐(VehicleYard.CapsuleOf / Capsules / CapsulesNear)의 크기를 종류마다 못 박는다 — 트럭 캡슐이 ATV 반지름(0.85)으로 만들어지면 아래 고리 시험 전에 여기서 걸린다.
             yield return BuildRoom();
             var expected = new Dictionary<VehicleKind, (float radius, float height)>
             {
-                { VehicleKind.Atv, (0.85f, 1.78f) },
-                { VehicleKind.SmallTruck, (1.275f, 2.65f) },
-                { VehicleKind.LargeTruck, (1.275f, 2.65f) },
+                { VehicleKind.Atv, (1.04f, 2.08f) },
+                { VehicleKind.SmallTruck, (1.30f, 3.10f) },
+                { VehicleKind.LargeTruck, (1.30f, 3.10f) },
             };
             float x = 24f;
             foreach (var kind in AllKinds)
@@ -1205,12 +1208,12 @@ namespace ProjectMine.Tests
             var all = new List<PlayerCapsule>();
             Assert.AreEqual(3, Garage.Capsules(all));
             var radii = all.Select(c => c.Radius).OrderBy(r => r).ToArray();
-            Assert.AreEqual(0.85f, radii[0], 1e-3f, "Capsules() 목록의 가장 작은 반지름(ATV)");
-            Assert.AreEqual(1.275f, radii[1], 1e-3f, "Capsules() 목록의 반지름(소형 트럭)");
-            Assert.AreEqual(1.275f, radii[2], 1e-3f, "Capsules() 목록의 반지름(대형 트럭)");
+            Assert.AreEqual(1.04f, radii[0], 1e-3f, "Capsules() 목록의 가장 작은 반지름(ATV)");
+            Assert.AreEqual(1.30f, radii[1], 1e-3f, "Capsules() 목록의 반지름(소형 트럭)");
+            Assert.AreEqual(1.30f, radii[2], 1e-3f, "Capsules() 목록의 반지름(대형 트럭)");
             Assert.AreEqual(1, Garage.CapsulesNear(Garage.Get(VehicleKind.LargeTruck).Foot, 0.5f, all), "대형 트럭 발 위치에서 0.5m 안의 캡슐은 대형 트럭뿐이다");
-            Assert.AreEqual(1.275f, all[0].Radius, 1e-3f);
-            Debug.Log("[검증] 차량 충돌 캡슐 — ATV 반지름 0.850 / 높이 1.78, 소형·대형 트럭 반지름 1.275 / 높이 2.65, 발은 차 발 skin 아래");
+            Assert.AreEqual(1.30f, all[0].Radius, 1e-3f);
+            Debug.Log("[검증] 차량 충돌 캡슐 — ATV 반지름 1.040 / 높이 2.08, 소형·대형 트럭 반지름 1.300 / 높이 3.10, 발은 차 발 skin 아래");
         }
 
         [UnityTest]
@@ -1254,22 +1257,22 @@ namespace ProjectMine.Tests
             var before = (ushort[])World.Field.Density.Clone();
             var sb = new StringBuilder($"[검증] 평탄화 vs 차량 고리 (채울 칸 가장자리에서 d 만큼 동쪽, 웅덩이 바닥에 앉음) — 기대 문턱: {Name(kind)} d < 0.877 / ATV d < 0.687\n");
             var failures = new List<string>();
-            foreach (float d in new[] { 0.55f, 0.78f, 1.05f })
+            foreach (float d in new[] { 0.55f, 0.83f, 1.05f })
             {
                 bool allowed = AllowedWithVehicleAt(kind, d, out string reason);
                 sb.AppendLine($"        {Name(kind)} d={d:0.00}: {(allowed ? "허용" : $"거부 \"{reason}\"")}");
-                if (d < 0.8f && allowed) failures.Add($"{Name(kind)} d={d:0.00}: 캡슐(반지름 1.275)이 채울 칸에 겹치는데 평탄화가 허용됐다");
+                if (d < 0.85f && allowed) failures.Add($"{Name(kind)} d={d:0.00}: 캡슐(반지름 1.275)이 채울 칸에 겹치는데 평탄화가 허용됐다");
                 if (!allowed && reason != TerrainFlattener.VehicleInTheWayReason) failures.Add($"{Name(kind)} d={d:0.00}: 거부 사유가 차량이 아니다 — {reason}");
                 if (d > 1.0f && !allowed) failures.Add($"{Name(kind)} d={d:0.00}: 캡슐 밖인데 거부됐다 — {reason}");
             }
             Garage.Get(kind).Halt();
             Assert.IsTrue(Garage.Remove(kind), "무대 정리: 트럭 철거");
-            foreach (float d in new[] { 0.55f, 0.78f, 1.05f })
+            foreach (float d in new[] { 0.55f, 0.83f, 1.05f })
             {
                 bool allowed = AllowedWithVehicleAt(VehicleKind.Atv, d, out string reason);
                 sb.AppendLine($"        ATV d={d:0.00}: {(allowed ? "허용" : $"거부 \"{reason}\"")}");
                 if (d < 0.6f && allowed) failures.Add($"ATV d={d:0.00}: 캡슐(반지름 0.85)이 채울 칸에 겹치는데 평탄화가 허용됐다");
-                if (d > 0.7f && !allowed) failures.Add($"ATV d={d:0.00}: 캡슐 밖인데 거부됐다 — {reason}");
+                if (d > 0.82f && !allowed) failures.Add($"ATV d={d:0.00}: 캡슐 밖인데 거부됐다 — {reason}");
             }
             Debug.Log(sb.ToString());
             Assert.IsEmpty(failures, string.Join(" / ", failures));

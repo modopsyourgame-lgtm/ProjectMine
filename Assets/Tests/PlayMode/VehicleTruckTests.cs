@@ -18,8 +18,8 @@ namespace ProjectMine.Tests
     /// <summary>
     /// **4단계 — 실제 소형·대형 트럭 (<see cref="Vehicle"/> + <see cref="VehicleMotor"/> + <see cref="VehicleYard.Step"/>)** 으로 3단계가 ATV 로 증명한 것을 되풀이한다.
     /// 3단계는 트럭 입구 게이트를 같은 치수의 스탠드인 CharacterController(EntrancePassageTests)로만 증명했고, 설치물·차량끼리는 ATV 로만 돌렸다. 이 파일이 그 빈 칸을 닫는다.
-    ///  - 입구: 진짜 GameBootstrap 지형 + 상점에서 산 단계로, 트럭을 지상에서 전속으로 입구에 몬다 — 1단계 끝 벽 / 2단계 문틀(폭 2.2 &lt; 2r=2.45, 높이 2.2 &lt; CC 높이 2.55 둘 다) 막힘 / 3단계 통과, 되돌아 나오기
-    ///    + 문 한 치수만 바꿔 임계 ±0.05 (폭 2r=2.45 / 높이 CC 높이 2.55)에서 문틀 막힘/통과 — 스탠드인(EntrancePassageTests)이 아니라 실제 Vehicle 의 모터로
+    ///  - 입구: 진짜 GameBootstrap 지형 + 상점에서 산 단계로, 트럭을 지상에서 전속으로 입구에 몬다 — 1단계 끝 벽 / 2단계 문틀(폭 2.2 &lt; 2r=2.50, 높이 2.2 &lt; CC 높이 3.00 둘 다) 막힘 / 3단계 통과, 되돌아 나오기
+    ///    + 문 한 치수만 바꿔 임계 ±0.05 (폭 2r=2.50 / 높이 CC 높이 3.00)에서 문틀 막힘/통과 — 스탠드인(EntrancePassageTests)이 아니라 실제 Vehicle 의 모터로
     ///    + 1단계는 닫힌 벽 앞(13.73)에서 서고 문틀(14.1)이 아니다 / 2단계 문은 폭만 남겨도 높이만 남겨도 막는다(한 치수씩 3단계 값으로 풀어 몬다)
     ///  - 설치물은 장애물: 컨베이어 줄·상자 줄·평 레일 줄·경사 레일 줄에 전속 돌진 → 침투 ≤ 5mm · 설치물 불변, 트럭 키(2.65m → 칸 3층)의 **윗층 칸**(발 위 2m)도 막고 ATV 는 그 밑을 지난다
     ///  - 차량이 선 칸 · 설치물이 있는 칸: 트럭을 칸 경계(정수 중심)에 세워 발자국 반지름 1.275(12열 x 3층)가 맞는지, 그 칸의 설치 거부 · 설치물이 있는 칸에 트럭 설치 거부(옆 열 1.0m · 윗층 발 위 2m) · 같은 자리 ATV 대조
@@ -219,7 +219,7 @@ namespace ProjectMine.Tests
             [Values(VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
         {
             yield return BuyEntranceStage(2);
-            // 문 2.2 x 2.2 — 트럭은 폭(2.2 < 2r=2.45)도 높이(2.2 < CC 높이 2.55)도 모자라 두 가지가 다 막는다.
+            // 문 2.2 x 2.2 — 트럭은 폭(2.2 < 2r=2.50)도 높이(2.2 < CC 높이 3.00)도 모자라 두 가지가 다 막는다.
             Assert.Less(EntranceStages.DoorWidth(2), VehicleSpec.PassThroughWidth(kind), "무대: 문 폭이 트럭 통과 임계보다 좁아야 한다");
             Assert.Less(EntranceStages.DoorHeight(2), VehicleSpec.PassThroughHeight(kind), "무대: 문 높이가 트럭 통과 임계보다 낮아야 한다");
 
@@ -233,7 +233,7 @@ namespace ProjectMine.Tests
             Assert.Less(run.EndX, 15f, "트럭이 문 평면(x=15)을 넘었다");
             Assert.GreaterOrEqual(run.EndX, wallStop - 0.3f, $"문틀 앞({wallStop:0.00})까지도 못 갔다 — 문이 아니라 트렌치 어디선가 막혔다");
             // 문이 열려 있다는 증거: 1단계 닫힌 벽에서는 정확히 wallStop 에 서지만, 2단계에서는 둥근 몸(구)이 문 입구에 부분적으로 파고든 뒤(약 0.4m) 문틀에서 멈춘다.
-            Assert.GreaterOrEqual(run.EndX, wallStop + 0.2f, $"끝 벽 앞({wallStop:0.00})에서 멈췄다 — 문이 안 열려 있다(벽에서 막힘). 문틀에서 막혀야 한다");
+            Assert.GreaterOrEqual(run.EndX, wallStop + 0.05f, $"끝 벽 앞({wallStop:0.00})에서 멈췄다 — 문이 안 열려 있다(벽에서 막힘). 문틀에서 막혀야 한다");
             Assert.Less(run.EndX, 14.6f, "문틀을 한참 지나 안으로 들어간 채 막혔다");
             Assert.AreEqual(-SurfaceWorld.TrenchDepth, run.EndY, 0.25f, "트럭이 착지면(y=-5)에 서지 못했다");
             Assert.Greater(run.MaxSpeed, VehicleSpec.MaxSpeed(kind) - 0.5f, "전속으로 입구를 만나지 않았다 — 무대 문제");
@@ -275,11 +275,11 @@ namespace ProjectMine.Tests
                       $"        둘 다 푼 문 {w3:0.0} x {h3:0.0}: {Describe(both)}");
             Assert.IsFalse(widthOnly.Reached, $"{Name(kind)}: 폭 {w2:0.0}(< 2r={VehicleSpec.PassThroughWidth(kind):0.00})만 남은 문에 들어갔다: {Describe(widthOnly)}");
             Assert.IsTrue(widthOnly.Blocked, $"{Name(kind)}: 폭이 막았는데 스톨 가드가 안 섰다");
-            Assert.GreaterOrEqual(widthOnly.EndX, wallStop + 0.2f, $"{Name(kind)}: 폭만 남은 문인데 끝 벽 앞에서 멈췄다 — 문이 안 열려 있다");
+            Assert.GreaterOrEqual(widthOnly.EndX, wallStop + 0.05f, $"{Name(kind)}: 폭만 남은 문인데 끝 벽 앞에서 멈췄다 — 문이 안 열려 있다");
             Assert.Less(widthOnly.EndX, 15f, $"{Name(kind)}: 문 평면(x=15)을 넘었다");
             Assert.IsFalse(heightOnly.Reached, $"{Name(kind)}: 높이 {h2:0.0}(< CC 높이 {VehicleSpec.PassThroughHeight(kind):0.00})만 남은 문에 들어갔다: {Describe(heightOnly)}");
             Assert.IsTrue(heightOnly.Blocked, $"{Name(kind)}: 높이가 막았는데 스톨 가드가 안 섰다");
-            Assert.GreaterOrEqual(heightOnly.EndX, wallStop + 0.2f, $"{Name(kind)}: 높이만 남은 문인데 끝 벽 앞에서 멈췄다 — 문이 안 열려 있다");
+            Assert.GreaterOrEqual(heightOnly.EndX, wallStop + 0.05f, $"{Name(kind)}: 높이만 남은 문인데 끝 벽 앞에서 멈췄다 — 문이 안 열려 있다");
             Assert.Less(heightOnly.EndX, 15f, $"{Name(kind)}: 문 평면(x=15)을 넘었다");
             Assert.IsTrue(both.Reached, $"{Name(kind)}: 둘 다 푼 문({w3:0.0} x {h3:0.0})도 못 지났다 — 막힘이 문이 아니다: {Describe(both)}");
             Assert.AreEqual(0, both.BlockedFrames, $"{Name(kind)}: 둘 다 푼 문을 지나며 막힘 플래그가 섰다");
@@ -904,15 +904,15 @@ namespace ProjectMine.Tests
 
             // (a) 상자 — 트럭 중심 (30, 31) 에서 칸 가장자리까지 정확히 1.0 인 옆 열 (28, FloorY, 31). 발자국 1.275 는 닿고 ATV 0.85 는 안 닿는다 (설치 판정 ④ 가 반지름을 틀리면 놓인다).
             Assert.IsNotNull(Yard.InstallBox(new Vector3Int(28, FloorY, 31)), "무대: 상자");
-            AssertTruckRefusedAtvAllowed(kind, FloorPoint(30f, 31f), "상자 옆 열(1.0m)");
+            AssertTruckRefusedAtvAllowed(kind, FloorPoint(30.1f, 31f), "상자 옆 열(1.1m)");
 
             // (b) 컨베이어 — 같은 식으로 중심 (40, 31) 의 왼쪽 열 (38, FloorY, 31).
             Assert.GreaterOrEqual(Yard.Conveyors.Place(new Vector3Int(38, FloorY, 31), ConveyorKind.Straight, Facing.North, true), 0, "무대: 컨베이어");
-            AssertTruckRefusedAtvAllowed(kind, FloorPoint(40f, 31f), "컨베이어 옆 열(1.0m)");
+            AssertTruckRefusedAtvAllowed(kind, FloorPoint(40.1f, 31f), "컨베이어 옆 열(1.1m)");
 
             // (c) 평 레일 — 0.08m 높이라도 칸 전체 높이 벽이다. 중심 (46, 31) 의 왼쪽 열 (44, FloorY, 31).
             Assert.IsTrue(Yard.Rails.Place(new Vector3Int(44, FloorY, 31), RailKind.Flat, Facing.East), "무대: 평 레일");
-            AssertTruckRefusedAtvAllowed(kind, FloorPoint(46f, 31f), "평 레일 옆 열(1.0m)");
+            AssertTruckRefusedAtvAllowed(kind, FloorPoint(46.1f, 31f), "평 레일 옆 열(1.1m)");
 
             // (d) 윗층 — 발 위 2m 칸(FloorY+2, 트럭 몸 3층째)에만 설치물(공중에 뜬 상자 줄)이 있어도 거부된다. ATV 는 2층이라 그 칸에 안 닿는다.
             var floating2 = new List<Vector3Int>();
@@ -1063,7 +1063,7 @@ namespace ProjectMine.Tests
             var small = Place(VehicleKind.SmallTruck, FloorPoint(44f, 35f));
             Vector3 largeStart = large.Foot, smallStart = small.Foot;
             float gap = (small.Foot.z - small.Footprint) - (large.Foot.z + large.Footprint);
-            Assert.AreEqual(4.45f, gap, 0.02f, "무대: 두 트럭 사이 틈");
+            Assert.AreEqual(4.40f, gap, 0.02f, "무대: 두 트럭 사이 틈");
 
             // ATV 는 틈 한가운데(z 31.5)로 지나간다 (ATV 폭 1.7 < 4.45)
             var atv = Place(VehicleKind.Atv, FloorPoint(24f, 31.5f));

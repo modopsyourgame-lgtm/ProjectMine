@@ -893,7 +893,7 @@ namespace ProjectMine.World
                 Vector3 pos = t.position;
                 int x0 = Mathf.FloorToInt(pos.x - rho), x1 = Mathf.FloorToInt(pos.x + rho);
                 int z0 = Mathf.FloorToInt(pos.z - rho), z1 = Mathf.FloorToInt(pos.z + rho);
-                int y0 = Mathf.FloorToInt(pos.y + 0.25f), y1 = Mathf.FloorToInt(pos.y + P.EffectiveHeight - 0.001f);
+                int y0 = Mathf.FloorToInt(pos.y + 0.25f), y1 = Mathf.FloorToInt(pos.y + P.Height - P.SkinWidth - 0.001f);
 
                 float bestPen = 0f;
                 Vector3 bestPush = Vector3.zero;

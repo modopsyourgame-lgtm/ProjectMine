@@ -54,14 +54,14 @@ namespace ProjectMine.Tests
                 float h = VehicleSpec.ControllerHeight(kind);
                 float eh = VehicleSpec.EffectiveHeight(kind);
 
-                Assert.AreEqual(VehicleSpec.BodyWidth(kind) * VehicleSpec.CollisionWidthRatio, e, Eps, $"{kind}: E = 명세 폭 x 0.85");
+                Assert.AreEqual(VehicleSpec.BodyWidth(kind), 2f * r, Eps, $"{kind}: 시각과 충돌 폭");
+                Assert.AreEqual(VehicleSpec.BodyHeight(kind), h, Eps, $"{kind}: 시각과 충돌 높이");
                 Assert.AreEqual(e * 0.5f - skin, r, Eps, $"{kind}: r = E/2 - skin");
                 Assert.AreEqual(2f * (r + skin), e, Eps, $"{kind}: E = 2(r + skin)");
                 Assert.AreEqual(h + 2f * skin, eh, Eps, $"{kind}: 유효 높이 = CC 높이 + 2 skin");
                 Assert.GreaterOrEqual(h + Eps, 2f * r, $"{kind}: CharacterController 높이는 지름(2r) 이상이어야 한다");
                 Assert.Greater(skin, 0f);
                 Assert.Less(skin, r, $"{kind}: skinWidth 는 반지름보다 작아야 한다");
-                Assert.LessOrEqual(e, VehicleSpec.BodyWidth(kind), $"{kind}: 충돌 몸체는 시각 상자보다 크지 않다");
                 sb.AppendLine($"        {VehicleSpec.DisplayName(kind),-6} 명세 폭 {VehicleSpec.BodyWidth(kind):0.00} → E {e:0.000}  r {r:0.000}  skin {skin:0.00}  CC 높이 {h:0.000}  유효 높이 {eh:0.000}");
             }
             Debug.Log(sb.ToString());
@@ -72,23 +72,23 @@ namespace ProjectMine.Tests
         {
             // 설계 확정본 §1-2
             Assert.AreEqual(2.0f, VehicleSpec.BodyWidth(VehicleKind.Atv), Eps);
-            Assert.AreEqual(3.0f, VehicleSpec.BodyWidth(VehicleKind.SmallTruck), Eps);
-            Assert.AreEqual(3.0f, VehicleSpec.BodyWidth(VehicleKind.LargeTruck), Eps);
-            Assert.AreEqual(1.6f, VehicleSpec.BodyHeight(VehicleKind.Atv), Eps);
+            Assert.AreEqual(2.5f, VehicleSpec.BodyWidth(VehicleKind.SmallTruck), Eps);
+            Assert.AreEqual(2.5f, VehicleSpec.BodyWidth(VehicleKind.LargeTruck), Eps);
+            Assert.AreEqual(2.0f, VehicleSpec.BodyHeight(VehicleKind.Atv), Eps);
             Assert.AreEqual(3.0f, VehicleSpec.BodyHeight(VehicleKind.SmallTruck), Eps);
             Assert.AreEqual(3.0f, VehicleSpec.BodyHeight(VehicleKind.LargeTruck), Eps);
-            Assert.AreEqual(new Vector3(2f, 1.6f, 2f), VehicleSpec.BodySize(VehicleKind.Atv));
-            Assert.AreEqual(new Vector3(3f, 3f, 3f), VehicleSpec.BodySize(VehicleKind.LargeTruck));
+            Assert.AreEqual(new Vector3(2f, 2f, 2f), VehicleSpec.BodySize(VehicleKind.Atv));
+            Assert.AreEqual(new Vector3(2.5f, 3f, 2.5f), VehicleSpec.BodySize(VehicleKind.LargeTruck));
 
-            Assert.AreEqual(1.70f, VehicleSpec.EffectiveWidth(VehicleKind.Atv), Eps);
-            Assert.AreEqual(2.55f, VehicleSpec.EffectiveWidth(VehicleKind.SmallTruck), Eps);
-            Assert.AreEqual(2.55f, VehicleSpec.EffectiveWidth(VehicleKind.LargeTruck), Eps);
-            Assert.AreEqual(0.81f, VehicleSpec.ControllerRadius(VehicleKind.Atv), Eps);
-            Assert.AreEqual(1.225f, VehicleSpec.ControllerRadius(VehicleKind.SmallTruck), Eps);
-            Assert.AreEqual(1.70f, VehicleSpec.ControllerHeight(VehicleKind.Atv), Eps);
-            Assert.AreEqual(2.55f, VehicleSpec.ControllerHeight(VehicleKind.LargeTruck), Eps);
-            Assert.AreEqual(1.78f, VehicleSpec.EffectiveHeight(VehicleKind.Atv), Eps);
-            Assert.AreEqual(2.65f, VehicleSpec.EffectiveHeight(VehicleKind.SmallTruck), Eps);
+            Assert.AreEqual(2.08f, VehicleSpec.EffectiveWidth(VehicleKind.Atv), Eps);
+            Assert.AreEqual(2.60f, VehicleSpec.EffectiveWidth(VehicleKind.SmallTruck), Eps);
+            Assert.AreEqual(2.60f, VehicleSpec.EffectiveWidth(VehicleKind.LargeTruck), Eps);
+            Assert.AreEqual(1.00f, VehicleSpec.ControllerRadius(VehicleKind.Atv), Eps);
+            Assert.AreEqual(1.25f, VehicleSpec.ControllerRadius(VehicleKind.SmallTruck), Eps);
+            Assert.AreEqual(2.00f, VehicleSpec.ControllerHeight(VehicleKind.Atv), Eps);
+            Assert.AreEqual(3.00f, VehicleSpec.ControllerHeight(VehicleKind.LargeTruck), Eps);
+            Assert.AreEqual(2.08f, VehicleSpec.EffectiveHeight(VehicleKind.Atv), Eps);
+            Assert.AreEqual(3.10f, VehicleSpec.EffectiveHeight(VehicleKind.SmallTruck), Eps);
 
             Assert.AreEqual(40f, VehicleSpec.MaxSlopeDegrees, "최대 오르막 40° (입구 경사로 29.05° 를 오르고 직선 갱도 깊이 35 를 광산 폭 안에서 오르는 데 필요한 35.5° 보다 위)");
             Assert.AreEqual(1.0f, VehicleSpec.MaxStepHeight, "넘는 턱 높이 상한 1.0m");
@@ -107,9 +107,9 @@ namespace ProjectMine.Tests
             // 여기서는 값 자체를 본다 (대형 트럭 CC 반지름, 소형 트럭 CC 높이·차체 길이, 두 트럭의 skinWidth 가 듬성했다).
             var table = new (VehicleKind kind, float bodyW, float bodyH, float bodyL, float e, float skin, float r, float ccH, float effH, float passW, float passH, float eye)[]
             {
-                (VehicleKind.Atv,        2.0f, 1.6f, 2.0f, 1.70f, 0.04f, 0.810f, 1.70f, 1.78f, 1.62f, 1.70f, 1.5f),
-                (VehicleKind.SmallTruck, 3.0f, 3.0f, 3.0f, 2.55f, 0.05f, 1.225f, 2.55f, 2.65f, 2.45f, 2.55f, 2.2f),
-                (VehicleKind.LargeTruck, 3.0f, 3.0f, 3.0f, 2.55f, 0.05f, 1.225f, 2.55f, 2.65f, 2.45f, 2.55f, 2.2f),
+                (VehicleKind.Atv,        2.0f, 2.0f, 2.0f, 2.08f, 0.04f, 1.000f, 2.00f, 2.08f, 2.00f, 2.00f, 1.5f),
+                (VehicleKind.SmallTruck, 2.5f, 3.0f, 2.5f, 2.60f, 0.05f, 1.250f, 3.00f, 3.10f, 2.50f, 3.00f, 2.2f),
+                (VehicleKind.LargeTruck, 2.5f, 3.0f, 2.5f, 2.60f, 0.05f, 1.250f, 3.00f, 3.10f, 2.50f, 3.00f, 2.2f),
             };
             Assert.AreEqual(VehicleSpec.KindCount, table.Length);
             foreach (var row in table)

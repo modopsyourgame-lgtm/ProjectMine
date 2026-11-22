@@ -177,22 +177,24 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 몸통은_명세_크기_상자이고_콜라이더가_없다_앞쪽에_방향_표식이_있다()
+        public IEnumerator 몸통_캡슐과_충돌_치수와_중심이_같고_앞쪽에_방향_표식이_있다()
         {
             foreach (var kind in new[] { VehicleKind.Atv, VehicleKind.SmallTruck, VehicleKind.LargeTruck })
             {
                 var v = yard.Get(kind);
                 var body = v.transform.Find("Body");
-                var marker = v.transform.Find("Marker");
-                Assert.IsNotNull(body, $"{kind}: 몸통 상자");
-                Assert.IsNotNull(marker, $"{kind}: 방향 표식");
-                Assert.AreEqual(VehicleSpec.BodySize(kind).x, body.localScale.x, 1e-4f, $"{kind}: 몸통 폭");
-                Assert.AreEqual(VehicleSpec.BodySize(kind).y, body.localScale.y, 1e-4f, $"{kind}: 몸통 높이");
-                Assert.AreEqual(VehicleSpec.BodySize(kind).z, body.localScale.z, 1e-4f, $"{kind}: 몸통 길이");
-                // 발 skin 만큼 내려 앉힌다: 윗면 = 높이 - skin, 아랫면 = -skin
-                Assert.AreEqual(-VehicleSpec.SkinWidth(kind), body.localPosition.y - body.localScale.y * 0.5f, 1e-4f, $"{kind}: 몸통 아랫면 = -skin");
-                Assert.Greater(marker.localPosition.z, 0f, $"{kind}: 표식이 앞(+z)");
-                // 콜라이더는 CharacterController 하나뿐이다 (프리미티브 콜라이더를 지웠다 — 둘이면 차가 자기 상자에 걸린다)
+                Assert.IsNotNull(body, $"{kind}: 몸통 캡슐");
+                Mesh mesh = body.GetComponent<MeshFilter>().sharedMesh;
+                Vector3 size = Vector3.Scale(mesh.bounds.size, body.localScale);
+                Assert.AreEqual(v.Controller.radius * 2f, size.x, 1e-4f, $"{kind}: 몸통 폭");
+                Assert.AreEqual(v.Controller.height, size.y, 1e-4f, $"{kind}: 몸통 높이");
+                Assert.AreEqual(v.Controller.radius * 2f, size.z, 1e-4f, $"{kind}: 몸통 길이");
+                Assert.AreEqual(v.Controller.center, body.localPosition, $"{kind}: 몸통 중심");
+                Assert.AreEqual(2, mesh.subMeshCount, $"{kind}: 몸통과 표식");
+                Assert.Greater(mesh.GetIndexCount(1), 0u, $"{kind}: 표식 면");
+                var vertices = mesh.vertices;
+                foreach (int index in mesh.GetTriangles(1))
+                    Assert.Greater(vertices[index].z, 0f, $"{kind}: 표식이 앞(+z)");
                 var colliders = v.GetComponentsInChildren<Collider>(true);
                 Assert.AreEqual(1, colliders.Length, $"{kind}: 콜라이더 수 (CharacterController 만)");
                 Assert.IsInstanceOf<CharacterController>(colliders[0]);
@@ -355,7 +357,7 @@ namespace ProjectMine.Tests
         {
             var v = InstallAtv(20f, LaneZ);
             float edge = v.Footprint;
-            Assert.AreEqual(0.85f, edge, 1e-4f, "ATV 발자국 반지름 = E/2");
+            Assert.AreEqual(1.04f, edge, 1e-4f, "ATV 발자국 반지름 = E/2");
             Assert.AreEqual(3f, Vehicle.InteractRange);
 
             Vector3 f = v.Foot;
@@ -379,15 +381,15 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 조준_Raycast_는_CharacterController_로_맞힌다_꺼진_차량은_안_맞는다()
+        public IEnumerator 조준_Raycast_는_보이는_캡슐을_맞힌다_꺼진_차량은_안_맞는다()
         {
             var v = InstallAtv(20f, LaneZ);
             Vector3 f = v.Foot;
             var ray = new Ray(new Vector3(f.x + 5f, f.y + 0.8f, f.z), Vector3.left);
             Assert.IsTrue(v.Raycast(ray, 10f, out var hit), "옆에서 쏜 레이가 맞는다");
-            Assert.AreSame(v.Controller, hit.collider);
-            // CC 의 물리 몸(PhysX 운동학 프록시)은 CC 크기의 80% 다 (PxCapsuleControllerDesc.scaleCoeff 기본값) — 조준 레이는 그 프록시를 맞힌다. 캡슐 반지름이 아니라 0.8r 까지 들어와야 닿는다.
-            Assert.AreEqual(5f - 0.8f * VehicleSpec.ControllerRadius(K), hit.distance, 0.05f, "프록시(0.8r) 겉면까지 거리");
+            float radius = VehicleSpec.ControllerRadius(K);
+            float y = 0.8f - Vehicle.BodyCenterOffsetY(K);
+            Assert.AreEqual(5f - Mathf.Sqrt(radius * radius - y * y), hit.distance, 0.003f, "보이는 캡슐 겉면까지 거리");
             Assert.Less(hit.distance, 5f, "레이가 차 가까이 닿는다");
             Assert.IsFalse(v.Raycast(new Ray(new Vector3(f.x + 5f, f.y + 0.8f, f.z + 4f), Vector3.left), 10f, out _), "빗나간 레이");
             Assert.IsFalse(v.Raycast(ray, 3f, out _), "닿지 않는 거리");
@@ -401,7 +403,7 @@ namespace ProjectMine.Tests
             var truck = yard.Get(VehicleKind.SmallTruck);
             var line = new Ray(new Vector3(45f, F0 + 0.8f, LaneZ), Vector3.left);
             Assert.AreSame(truck, yard.RaycastNearest(line, 40f, out var nearest), "가까운 트럭이 먼저");
-            Assert.AreSame(truck.Controller, nearest.collider);
+            Assert.Less(nearest.distance, 15f, "트럭의 보이는 표면을 먼저 맞혔다");
             Assert.AreSame(v, yard.RaycastNearest(new Ray(new Vector3(12f, F0 + 0.8f, LaneZ), Vector3.right), 40f, out _), "반대쪽에서는 ATV 가 먼저");
             Assert.IsNull(yard.RaycastNearest(new Ray(new Vector3(45f, F0 + 0.8f, LaneZ + 8f), Vector3.left), 40f, out _), "빗나간 줄");
             yard.Remove(VehicleKind.SmallTruck);

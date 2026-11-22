@@ -1084,25 +1084,24 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 트럭이_서야_할_자리를_설치물이_막고_있으면_환수되고_상자는_그대로_선다_발자국_반지름_1점275_안쪽_열도_막는다(
+        public IEnumerator 트럭이_서야_할_자리를_설치물이_막고_있으면_환수되고_상자는_그대로_선다_발자국_반지름_1점30_안쪽_열도_막는다(
             [Values(VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
         {
             // 3단계 ATV 시험(차량이_서야_할_자리를_설치물이_막고_있으면…)의 트럭판. 트럭을 칸 경계(정수 x, z)에 세우면 발자국 반지름 1.275 가 중심에서 칸 가장자리까지 1.0 인 열까지 걸친다 —
             // ATV 의 0.85 였다면 안 닿는 칸이다. 그 칸에 상자가 있는 파일을 불러오면 트럭이 거부되고 환수돼야 한다.
             string name = VehicleSpec.DisplayName(kind);
-            var v = PlaceVehicle(kind, kind == VehicleKind.SmallTruck ? new Vector3(-48f, 0f, 41f) : new Vector3(-57f, 0f, 41f), 90f);
+            var v = PlaceVehicle(kind, kind == VehicleKind.SmallTruck ? new Vector3(-47.9f, 0f, 41f) : new Vector3(-56.9f, 0f, 41f), 90f);
             v.Inventory.Add(ItemType.CopperOre, 250);
             v.Inventory.Add(ItemType.GoldOre, 7);
             Vector3 foot = v.Foot;
-            Assert.AreEqual(Mathf.Round(foot.x), foot.x, 0.01f, "무대: 트럭 중심이 정수 x");
             Assert.AreEqual(Mathf.Round(foot.z), foot.z, 0.01f, "무대: 트럭 중심이 정수 z");
             var file = CaptureNow();
             Assert.AreEqual(1, file.vehicles.Length);
 
             var cell = new Vector3Int(Mathf.RoundToInt(foot.x) - 2, 0, Mathf.RoundToInt(foot.z));   // [x-2, x-1] 칸: 중심에서 칸 가장자리까지 정확히 1.0
-            Assert.AreEqual(1.0f, foot.x - (cell.x + 1), 0.01f, "무대: 상자 칸 가장자리까지 1.0m");
-            Assert.Less(VehicleSpec.EffectiveWidth(VehicleKind.Atv) * 0.5f, 1.0f, "무대: ATV 발자국(0.85)이라면 이 칸에 안 닿는다");
-            Assert.Greater(v.Footprint, 1.0f, "무대: 트럭 발자국(1.275)은 이 칸에 닿는다");
+            Assert.AreEqual(1.1f, foot.x - (cell.x + 1), 0.01f, "무대: 상자 칸 가장자리까지 1.1m");
+            Assert.Less(VehicleSpec.EffectiveWidth(VehicleKind.Atv) * 0.5f, 1.1f, "무대: ATV 발자국(1.04)이라면 이 칸에 안 닿는다");
+            Assert.Greater(v.Footprint, 1.1f, "무대: 트럭 발자국(1.30)은 이 칸에 닿는다");
             file.machines.boxes = file.machines.boxes.Concat(new[] { new BoxSave { cellX = cell.x, cellY = cell.y, cellZ = cell.z, tier = 0, slotTypes = new int[0], slotCounts = new int[0] } }).ToArray();
             WriteFile(file);
 

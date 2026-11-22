@@ -61,8 +61,8 @@ namespace ProjectMine.Items
         // 차량 (3단계 ATV, 4단계 트럭 두 종, SPEC 22장) — 수레 묶음의 다음 빈 값. 종류당 한 대라 개별 데이터가 없다 (Slot{Type,Count} 에는 변형 필드가 없어 종류마다 ItemType 하나다).
         // 값은 VehicleKind 순서와 같다: Atv 0, SmallTruck 1, LargeTruck 2 → 61 + kind. 세이브가 (int) 로 그대로 쓰는 값이라 바꾸지 마라.
         Atv = 61,         // ATV (VehicleKind.Atv) — 인벤 15칸, 폭 2m
-        SmallTruck = 62,  // 소형 트럭 (VehicleKind.SmallTruck) — 인벤 50칸, 폭 3m
-        LargeTruck = 63,  // 대형 트럭 (VehicleKind.LargeTruck) — 인벤 100칸, 폭 3m
+        SmallTruck = 62,  // 소형 트럭 (VehicleKind.SmallTruck) — 인벤 50칸, 폭 2.5m
+        LargeTruck = 63,  // 대형 트럭 (VehicleKind.LargeTruck) — 인벤 100칸, 폭 2.5m
 
         // 2d-2 가공품 — 새 블록(70대). 설치물이 아니다, 판매기·상점·상자·수레·정밀 컨베이어에서만 다룬다.
         CopperIngot = 70,

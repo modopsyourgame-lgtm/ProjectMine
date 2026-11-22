@@ -1154,7 +1154,7 @@ namespace ProjectMine.EditorTools
         }
 
         /// <summary>
-        /// 진짜 <see cref="Vehicle"/>(명세 크기 상자 자리표시자 + 앞 표식)을 이 장면에 세운다. 게임이 쓰는 것과 같은 머티리얼 공장(<see cref="SurfaceWorld.CreateUnlitMaterial"/>)과 몸통 색을 쓴다.
+        /// 진짜 <see cref="Vehicle"/>(충돌 크기의 캡슐 자리표시자 + 앞 표식)을 이 장면에 세운다. 게임이 쓰는 것과 같은 머티리얼 공장(<see cref="SurfaceWorld.CreateUnlitMaterial"/>)과 몸통 색을 쓴다.
         /// 배치모드(에디터, 재생 아님)라 물리 틱은 돌지 않는다 — 발 위치와 방향을 직접 놓는다. foot 은 CharacterController 원점(지면 + skin)이다.
         /// </summary>
         static Vehicle SpawnVehicle(TerrainScene s, SurfaceWorld surface, VehicleKind kind, Vector3 foot, float yawDeg)
@@ -1172,7 +1172,7 @@ namespace ProjectMine.EditorTools
         }
 
         /// <summary>
-        /// 입구 2단계 문(2.2 x 2.2m)과 **진짜 ATV**(차체 상자 2.0 x 1.6 x 2.0m). 문 폭 여유는 한쪽 0.1m, 문 위 여유는 0.6m — 충돌 몸체(폭의 85%)는 그보다 작아 실제로는 지난다.
+        /// 입구 2단계 문(2.2 x 2.2m)과 **진짜 ATV**(차체 캡슐 2.0 x 2.0 x 2.0m). 문 폭 여유는 한쪽 0.1m, 높이 여유는 0.2m다.
         /// 컷 a: 문 앞에 선 모습(착지에서 비스듬히) / b: 문틀 안으로 들어간 모습(정면) / c: 트렌치 위에서 내려다본 모습.
         /// </summary>
         static TerrainScene BuildVehicleDoorScene()
@@ -1220,9 +1220,8 @@ namespace ProjectMine.EditorTools
         }
 
         /// <summary>
-        /// 사람이 드릴로 판 것과 같은 모양의 경사 갱도(37도, 드릴 구 r=1.6 을 1.5m 간격으로 이어 팜 — 진짜 PlayerMiner 가 한 구를 다 파고 조준점이 물러난 만큼 앞으로 나가는 간격)와 그 안의 **진짜 ATV**.
-        /// 차체 상자는 월드 up 직립(충돌 몸체가 직립 캡슐이라) 그대로 경사에 놓이므로 앞뒤 모서리가 바닥을 파고들거나 뜰 수 있다 — 그 모습을 숨기지 않고 찍는다.
-        /// 컷 a: 위쪽(지상 쪽)에서 ATV 앞면을 본 모습(굴 단면 대 차체 폭) / b: 굴을 축 평면으로 반쯤 잘라 옆에서 본 단면.
+        /// 37도 굴과 실제 차량을 촬영한다. ATV는 한 줄, 트럭은 같은 중심선에서 1m 높여 두 줄을 판다.
+        /// 앞면과 축 평면으로 자른 옆 단면에서 차체와 갱도의 여유를 확인한다.
         /// </summary>
         static TerrainScene BuildVehicleTunnelScene(VehicleKind kind = VehicleKind.Atv, string number = "84", string stem = "vehicle_tunnel")
         {
@@ -1239,9 +1238,13 @@ namespace ProjectMine.EditorTools
             int cleared = ClearVeins(w, new Vector3(x0 - 2f, -22f, z - 3.5f), new Vector3(x0 + 26f, 2f, z + 3.5f));
             var stats = new DigStats();
             int spheres = 0;
+            bool needsRoofRow = kind != VehicleKind.Atv;
             for (float t = 1.5f; t <= length; t += 1.5f)
             {
                 Dig(w, eye0 + dir * t, r, PickaxeTier.Drill, null, stats);
+                spheres++;
+                if (!needsRoofRow) continue;
+                Dig(w, eye0 + dir * t + Vector3.up, r, PickaxeTier.Drill, null, stats);
                 spheres++;
             }
             w.FlushDirtyChunks();
@@ -1264,7 +1267,7 @@ namespace ProjectMine.EditorTools
                 Position = upAxis + Vector3.up * 0.2f,
                 LookAt = bodyCenter,
                 Fov = 62f,
-                Caption = $"{angle:0}도 드릴 갱도(지름 약 3.1m) 안의 {who} — 위쪽에서 앞면을 본 모습. 차체 상자 폭 {VehicleSpec.BodyWidth(kind):0.#}m, 상자는 직립(경사 {angle:0}도 바닥)",
+                Caption = $"{angle:0}도 드릴 {(needsRoofRow ? "두 줄" : "한 줄")} 갱도 안의 {who} — 위쪽에서 앞면을 본 모습. 차체 캡슐 폭 {VehicleSpec.BodyWidth(kind):0.#}m, 캡슐은 직립(경사 {angle:0}도 바닥)",
             });
 
             int cutSamples = 0;
@@ -1292,7 +1295,7 @@ namespace ProjectMine.EditorTools
                     w.FlushDirtyChunks();
                     Debug.Log($"[검증] 차량 갱도 단면: 축 평면 앞쪽 표본 {cutSamples:N0}개를 잘라 냈다");
                 },
-                Caption = $"{angle:0}도 갱도를 축 평면으로 반 잘라 옆에서 본 단면 — {who} 차체 상자(길이 {VehicleSpec.BodyLength(kind):0.#}m x 높이 {VehicleSpec.BodyHeight(kind):0.#}m)가 경사 바닥과 맺는 관계",
+                Caption = $"{angle:0}도 갱도를 축 평면으로 반 잘라 옆에서 본 단면 — {who} 차체 캡슐(길이 {VehicleSpec.BodyLength(kind):0.#}m x 높이 {VehicleSpec.BodyHeight(kind):0.#}m)가 경사 바닥과 맺는 관계",
             });
             return s;
         }
@@ -1350,7 +1353,7 @@ namespace ProjectMine.EditorTools
         }
 
         /// <summary>
-        /// 입구 3단계 문(3.0 x 3.5m)과 **진짜 대형 트럭**(차체 상자 3 x 3 x 3m, 어두운 빨강). 문 폭은 차체 폭과 같다 — 충돌 몸체는 폭의 85%(2.55m)라 한쪽 0.275m 여유로 지난다.
+        /// 입구 3단계 문(3.0 x 3.5m)과 대형 트럭(차체 캡슐 2.5 x 3.0 x 2.5m). 문 폭 여유는 한쪽 0.25m다.
         /// 컷 a: 문 앞 착지에 선 트럭을 트렌치 옆 위(지표)에서 비스듬히 내려다본 모습 / b: 문 안으로 들어간 트럭을 착지에서 정면으로 / c: 문턱을 반쯤 넘은 트럭을 위에서.
         /// 문 안쪽(x>15)은 지표(y=0) 흙 속이라 위에서는 안 보인다 — b 컷이 문 안을 본다.
         /// </summary>
@@ -1388,7 +1391,7 @@ namespace ProjectMine.EditorTools
                 LookAt = new Vector3(16.5f, floor + 1.4f, z),
                 Fov = 60f,
                 Prepare = () => truck.transform.position = new Vector3(16.5f, floor + skin, z),
-                Caption = $"문 안(차체 x 15~18)으로 들어간 대형 트럭 — 착지(x=11.3)에서 정면. 차체 폭이 문 폭과 같고 충돌 몸체(2.55m)가 한쪽 0.275m 여유로 지난다. {size}",
+                Caption = $"문 안(차체 x 15~18)으로 들어간 대형 트럭 — 착지(x=11.3)에서 정면. 2.5m 차체가 3.0m 문을 지나며 한쪽 0.25m 여유가 있다. {size}",
             });
             s.Shots.Add(new ShotSpec
             {
@@ -1403,7 +1406,7 @@ namespace ProjectMine.EditorTools
         }
 
         /// <summary>
-        /// 입구 2단계 문(2.2 x 2.2m)에서 막힌 **진짜 소형 트럭**(차체 상자 3 x 3 x 3m, 주황). 충돌 몸체(반지름 1.225 구)는 문틀 모서리에 닿아 x=14.1 에서 선다 — 실제 Vehicle 로 돌린 시험
+        /// 입구 2단계 문(2.2 x 2.2m)에서 막힌 소형 트럭(차체 캡슐 2.5 x 3.0 x 2.5m, 주황). 2단계 문은 폭과 높이가 모두 부족하다 — 실제 Vehicle 로 돌린 시험
         /// (VehicleTruckTests 입구_2단계…)이 끝낸 자리(소형 14.12 · 대형 14.10)를 그대로 놓았다. 보이는 상자는 명세 크기라 문 폭(2.2)보다 넓어 문틀 흙 속을 파고든다 — 충돌 몸체가 상자보다 작아서 생기는 모습이다.
         /// 컷 a: 문 안쪽(x=17.9)에서 착지 쪽을 돌아본 모습 — 문틀 사이로 트럭 앞머리가 비집고 나온다 / b: 착지(x=10)에서 정면.
         /// </summary>

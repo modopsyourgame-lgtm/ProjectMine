@@ -369,7 +369,7 @@ namespace ProjectMine.Tests
         }
 
         /// <summary>지표(y=0)에서 시작해 angle 도로 내려가는 구 굴 (TerrainMovementTests.BuildSlopeTunnel 과 같은 모양). 반환: 끝 구 중심 x.</summary>
-        protected IEnumerator BuildSlopeTunnel(float x0, float z, float angleDeg, float horizontalLength, float radius, float step)
+        protected IEnumerator BuildSlopeTunnel(float x0, float z, float angleDeg, float horizontalLength, float radius, float step, float roofLift = 0f)
         {
             float a = angleDeg * Mathf.Deg2Rad;
             float tan = Mathf.Tan(a), cos = Mathf.Cos(a);
@@ -378,6 +378,8 @@ namespace ProjectMine.Tests
             var from = new Vector3(x0, radius / cos, z);
             var to = new Vector3(x0 + horizontalLength, radius / cos - horizontalLength * tan, z);
             rig.CarveLine(from, to, radius, step);
+            if (roofLift > 0f)
+                rig.CarveLine(from + Vector3.up * roofLift, to + Vector3.up * roofLift, radius, step);
             SlopeTunnelEndX = to.x;
             yield return Settle();
         }
@@ -1384,7 +1386,7 @@ namespace ProjectMine.Tests
                 foreach (var kind in new[] { VKind.Atv, VKind.Truck })
                 {
                     var bp = Base(kind);
-                    foreach (float delta in new[] { -0.2f, -0.05f, 0.1f, 0.3f })
+                    foreach (float delta in new[] { -0.2f, -0.05f, 0.1f, 0.55f })
                     {
                         float dTarget = bp.EffectiveWidth + delta;
                         yield return BuildStraightTunnel(dTarget);
@@ -1395,16 +1397,19 @@ namespace ProjectMine.Tests
                         bool pass = log.End.x >= 44f;
                         sb.AppendLine($"  {Name(kind)} E{delta:+0.00;-0.00} (실측 폭 {TunW:0.00}/높이 {TunH:0.00}, 유효폭 {bp.EffectiveWidth:0.00}/유효높이 {bp.EffectiveHeight:0.00}): {(pass ? "통과" : "정지")} x={log.End.x:0.0} 끼임 {log.StuckFrames(Vector3.right, 3f)}");
                         if (delta <= -0.05f && pass) failures.Add($"{Name(kind)} E{delta:0.00} 인데 통과했다 (실측 {TunW:0.00}/{TunH:0.00})");
-                        if (delta >= 0.3f && !pass) failures.Add($"{Name(kind)} E+{delta:0.00} 인데 못 지났다 (x={log.End.x:0.0}, 실측 {TunW:0.00}/{TunH:0.00})");
+                        if (delta >= 0.55f && !pass) failures.Add($"{Name(kind)} E+{delta:0.00} 인데 못 지났다 (x={log.End.x:0.0}, 실측 {TunW:0.00}/{TunH:0.00})");
                     }
                 }
 
-                // 곡괭이 한 줄 굴: 둘 다 불통 / 드릴 한 줄 굴: 둘 다 통과 (설계 가정)
-                foreach (var spec in new[] { ("곡괭이", 0.8f, false), ("드릴", 1.6f, true) })
+                // 드릴 한 줄은 ATV용이다. 트럭은 두 번째 줄로 천장을 높인다.
+                foreach (var spec in new[] { ("곡괭이", 0.8f, false), ("드릴 한 줄", 1.6f, false), ("드릴 두 줄", 1.6f, true) })
                 {
                     rig.SetSdfXYZ(TunMin, TunMax, (x, y, z) => Mathf.Max(-5f, Mathf.Min(Mathf.Min(TunnelMouthX - x, y - F0), Mathf.Min((F0 + 8f) - y, Mathf.Min(z - 27f, 37f - z)))));
                     float yc = F0 + spec.Item2 * 0.97f;
-                    rig.CarveLine(new Vector3(6f, yc, LaneZ), new Vector3(58f, yc, LaneZ), spec.Item2, 0.8f);
+                    var start = new Vector3(6f, yc, LaneZ);
+                    var end = new Vector3(58f, yc, LaneZ);
+                    rig.CarveLine(start, end, spec.Item2, 1.5f);
+                    if (spec.Item3) rig.CarveLine(start + Vector3.up * 1.25f, end + Vector3.up * 1.25f, spec.Item2, 1.5f);
                     yield return Settle();
                     MeasureTunnel(yc, out float w, out float h);
                     foreach (var kind in new[] { VKind.Atv, VKind.Truck })
@@ -1414,9 +1419,10 @@ namespace ProjectMine.Tests
                         rig.Idle(20);
                         var log = rig.DriveInput(900, Vector2.up, 90f, l => l.End.x >= 44f);
                         bool pass = log.End.x >= 44f;
-                        sb.AppendLine($"  {spec.Item1} 한 줄 굴(실측 {w:0.00}/{h:0.00}) {Name(kind)}: {(pass ? "통과" : "정지")} x={log.End.x:0.0}");
-                        if (!spec.Item3 && pass) failures.Add($"{spec.Item1} 굴을 {Name(kind)} 가 지났다");
-                        if (spec.Item3 && !pass) failures.Add($"{spec.Item1} 굴을 {Name(kind)} 가 못 지났다 (x={log.End.x:0.0})");
+                        sb.AppendLine($"  {spec.Item1} 굴(실측 {w:0.00}/{h:0.00}) {Name(kind)}: {(pass ? "통과" : "정지")} x={log.End.x:0.0}");
+                        bool expected = spec.Item2 == 1.6f && (spec.Item3 || kind == VKind.Atv);
+                        if (!expected && pass) failures.Add($"{spec.Item1} 굴을 {Name(kind)} 가 지났다");
+                        if (expected && !pass) failures.Add($"{spec.Item1} 굴을 {Name(kind)} 가 못 지났다 (x={log.End.x:0.0})");
                     }
                 }
             }
@@ -1435,7 +1441,7 @@ namespace ProjectMine.Tests
                 foreach (float angle in new[] { 25f, 30f, 35f })
                 {
                     const float x0 = 18f, length = 26f;
-                    yield return BuildSlopeTunnel(x0, z, angle, length, 1.6f, 0.8f);
+                    yield return BuildSlopeTunnel(x0, z, angle, length, 1.6f, 0.8f, roofLift: 1.25f);
                     float endX = SlopeTunnelEndX;
                     foreach (var kind in new[] { VKind.Atv, VKind.Truck })
                     foreach (bool steer in new[] { true, false })
@@ -1848,7 +1854,7 @@ namespace ProjectMine.Tests
         {
             // P7 은 장애물을 발 높이 한 층에만 둔다 — 키가 칸 두세 층인 차량의 윗층 칸(상자 2단 쌓기 · 단 위 레일 · 머리 높이 레버)을 모터가 보는지 검증이 없었다
             // (변이 C2: 모터 y1 을 pos.y+0.9 로 줄여도 스위트가 통과). 여기서는 **한 층에만** 벽을 둔다: 발 칸이 비어 있어도 윗층 벽에 막히고, 몸 위 칸의 벽 밑은 지나간다.
-            // 몸이 걸치는 층 수는 프로덕션 함수(Vehicle.CellYRange)를 빌리지 않고 몸의 실제 높이 [발 + skin, + 유효 높이] 로 독립하게 센다.
+            // 몸이 걸치는 층 수는 프로덕션 함수(Vehicle.CellYRange)를 빌리지 않고 평탄한 지면에서 실제 차체 높이로 독립하게 센다.
             var failures = new List<string>();
             var sb = new StringBuilder();
             try
@@ -1859,7 +1865,7 @@ namespace ProjectMine.Tests
                 {
                     var p = Base(kind);
                     float rho = p.Radius + p.SkinWidth;
-                    int topLayer = Mathf.CeilToInt(F0 + p.SkinWidth + p.EffectiveHeight) - 1 - floorCell;   // 0 = 발 칸. ATV 1, 트럭 2.
+                    int topLayer = Mathf.CeilToInt(p.Height) - 1;   // 0 = 발 칸. ATV 1, 트럭 2.
                     rig.Configure(p);
                     for (int layer = 0; layer <= topLayer + 1; layer++)
                     {

@@ -9,12 +9,12 @@ namespace ProjectMine.World
     /// 종류당 한 대뿐이고 실체는 <see cref="VehicleYard"/> 가 시작할 때 3개를 만들어 꺼 둔다(수레 BuildCart 선례) — 설치/철거는 켜고 끄는 것이다.
     ///
     /// **무엇이 어디 있나.** 움직임(조향·가속·경사·턱·접지·스톨·설치물/차량 밀어내기)은 <see cref="VehicleMotor"/>, 수치는 전부 <see cref="VehicleSpec"/>, 설치·철거·복원·조회는 <see cref="VehicleYard"/>.
-    /// 이 컴포넌트는 그 셋을 잇는 몸이다: CharacterController 소유, 레이어, 명세 크기 상자 자리표시자, 인벤, 좌석, 범위 질의, 조준용 레이캐스트.
+    /// 이 컴포넌트는 그 셋을 잇는 몸이다: CharacterController 소유, 레이어, 충돌 캡슐과 같은 크기의 자리표시자, 인벤, 좌석, 범위 질의, 조준용 레이캐스트.
     ///
     /// **CC 설정은 한 번 복사하고 마는 게 아니다** (수레의 <c>EnsureController</c> 는 한 번만 복사해 값이 바뀌면 어긋났다 — H17). 모터가 매 틱 <see cref="VehicleSpec"/> 에서 만든 파라미터를 CC 에 다시 써 넣고,
     /// <see cref="SyncFromSpec"/> 이 설치·복원 때 파라미터 자체를 표에서 다시 읽는다.
     ///
-    /// 레이어 10(<see cref="PhysicsLayers.Vehicle"/>) — 플레이어·수레·다른 차량과 충돌하지 않고 지형·지상·박스와만 부딪힌다. 시각 상자는 콜라이더가 없다(있으면 자기 CC 에 걸린다).
+    /// 레이어 10(<see cref="PhysicsLayers.Vehicle"/>) — 플레이어·수레·다른 차량과 충돌하지 않고 지형·지상·박스와만 부딪힌다. 시각 몸체에는 별도 콜라이더가 없다(있으면 자기 CC 에 걸린다).
     /// </summary>
     [RequireComponent(typeof(CharacterController))]
     public sealed class Vehicle : MonoBehaviour
@@ -110,8 +110,8 @@ namespace ProjectMine.World
         }
 
         /// <summary>
-        /// 종류를 정하고 몸을 만든다: 인벤, CharacterController 설정, 모터, 상자 자리표시자. 한 번만 부른다.
-        /// <paramref name="bodyMaterial"/> 은 몸통, <paramref name="markerMaterial"/> 은 앞쪽 방향 표식 — 없으면 몸통 재질을 쓴다(둘이 같아 표식이 안 보일 뿐).
+        /// 종류를 정하고 몸을 만든다: 인벤, CharacterController 설정, 모터, 캡슐 자리표시자. 한 번만 부른다.
+        /// <paramref name="bodyMaterial"/> 은 몸통, <paramref name="markerMaterial"/> 은 앞쪽 방향 표식 — 없으면 몸통 재질을 쓴다.
         /// </summary>
         public void Configure(VehicleKind kind, Material bodyMaterial = null, Material markerMaterial = null)
         {
@@ -139,43 +139,70 @@ namespace ProjectMine.World
             Motor.QueryMask = PhysicsLayers.VehicleMask();
         }
 
-        /// <summary>
-        /// 눈에 보이는 몸통 — **명세 크기 상자 자리표시자**(새 3D 에셋 금지). 폭 x 높이 x 길이 = <see cref="VehicleSpec.BodySize"/>, 앞(+z)에 작은 방향 표식 상자 하나.
-        /// 콜라이더는 만들자마자 끈 뒤 지운다(<see cref="Minecart.BuildBody"/> 와 같다) — 둘이면 차가 자기 상자에 걸린다.
-        /// 상자는 발 skin 만큼 내려 앉힌다: CC 는 지면 위 skin 에 서므로 그대로 두면 바퀴가 skin 만큼 떠 보인다.
-        /// 충돌 몸체는 명세 폭의 85% 라 좁은 굴에서는 상자가 벽을 0.15~0.25m 파고든 것처럼 보인다 (실제 모델이 오면 다시 정한다).
-        /// </summary>
+        Mesh bodyMesh;
+
+        // Unity 기본 캡슐의 끝 반구를 등비로 키우고 가운데 직선 구간만 조절한다.
+        // 방향은 앞쪽 면의 기존 표식 재질로 보인다.
         void BuildBody(Material body, Material marker)
         {
-            if (transform.Find("Body") != null) return;
+            if (bodyMesh != null) return;
+
+            var placeholder = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            placeholder.name = "Body";
+            var collider = placeholder.GetComponent<Collider>();
+            collider.enabled = false;
+            if (Application.isPlaying) Destroy(collider);
+            else DestroyImmediate(collider);
 
             Vector3 size = VehicleSpec.BodySize(Kind);
-            float skin = VehicleSpec.SkinWidth(Kind);
+            placeholder.transform.SetParent(transform, false);
+            placeholder.transform.localPosition = Vector3.up * BodyCenterOffsetY(Kind);
+            placeholder.transform.localScale = size;
 
-            var box = MakeBox("Body", body);
-            box.localScale = size;
-            box.localPosition = new Vector3(0f, BodyCenterOffsetY(Kind), 0f);
+            var meshFilter = placeholder.GetComponent<MeshFilter>();
+            bodyMesh = Instantiate(meshFilter.sharedMesh);
+            meshFilter.sharedMesh = bodyMesh;
+            var vertices = bodyMesh.vertices;
+            float diameterRatio = size.x / size.y;
+            for (int i = 0; i < vertices.Length; i++)
+            {
+                float y = vertices[i].y;
+                float segment = Mathf.Clamp(y, -0.5f, 0.5f);
+                vertices[i].y = (y - segment) * diameterRatio + segment * (1f - diameterRatio);
+            }
+            var normals = bodyMesh.normals;
+            for (int i = 0; i < normals.Length; i++)
+                normals[i] = Vector3.Scale(normals[i], size).normalized;
+            bodyMesh.normals = normals;
+            bodyMesh.vertices = vertices;
+            bodyMesh.RecalculateBounds();
 
-            // 방향 표식: 지붕 앞쪽 가장자리의 납작한 상자. 폭 절반, 높이 0.25, 길이 0.4 — 어느 쪽이 앞인지만 알아보면 된다.
-            var mark = MakeBox("Marker", marker);
-            mark.localScale = new Vector3(size.x * 0.5f, 0.25f, 0.4f);
-            mark.localPosition = new Vector3(0f, size.y - skin + 0.125f, size.z * 0.5f - 0.3f);
+            var renderer = placeholder.GetComponent<MeshRenderer>();
+            var triangles = bodyMesh.triangles;
+            var bodyTriangles = new List<int>(triangles.Length);
+            var markerTriangles = new List<int>();
+            for (int i = 0; i < triangles.Length; i += 3)
+            {
+                int a = triangles[i], b = triangles[i + 1], c = triangles[i + 2];
+                Vector3 center = (vertices[a] + vertices[b] + vertices[c]) / 3f;
+                var region = center.z > 0.25f && center.y > 0.15f && Mathf.Abs(center.x) < 0.2f
+                    ? markerTriangles : bodyTriangles;
+                region.Add(a);
+                region.Add(b);
+                region.Add(c);
+            }
+            bodyMesh.subMeshCount = 2;
+            bodyMesh.SetTriangles(bodyTriangles, 0, false);
+            bodyMesh.SetTriangles(markerTriangles, 1, false);
+            Material bodyMaterial = body ?? renderer.sharedMaterial;
+            renderer.sharedMaterials = new[] { bodyMaterial, marker ?? bodyMaterial };
         }
 
-        Transform MakeBox(string boxName, Material material)
+        void OnDestroy()
         {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            go.name = boxName;
-            var boxCollider = go.GetComponent<Collider>();
-            if (boxCollider != null)
-            {
-                boxCollider.enabled = false;   // Destroy 는 프레임 끝까지 미뤄진다 — 그 사이 차량·레이가 걸리지 않게 바로 끈다
-                if (Application.isPlaying) Destroy(boxCollider);
-                else DestroyImmediate(boxCollider);   // 에디터 배치모드 스크린샷도 이걸 부른다
-            }
-            go.transform.SetParent(transform, false);
-            if (material != null) go.GetComponent<MeshRenderer>().sharedMaterial = material;
-            return go.transform;
+            if (bodyMesh == null) return;
+            if (Application.isPlaying) Destroy(bodyMesh);
+            else DestroyImmediate(bodyMesh);
         }
 
         // ── 놓기 ──
@@ -243,47 +270,51 @@ namespace ProjectMine.World
             return d.magnitude - Footprint;
         }
 
-        /// <summary>
-        /// 조준 레이가 이 차량을 맞히는가 — CharacterController.Raycast (지형 레이는 차를 못 본다). 꺼져 있으면 false.
-        /// 맞은 점은 캡슐 겉면이다 (시각 상자와 다를 수 있다).
-        ///
-        /// **캡슐이 못 맞힌 레이는 눈에 보이는 상자(명세 크기 자리표시자)로 한 번 더 본다.** 충돌 몸체는 명세 폭의 85% 이고 PhysX 프록시는 그것의 80% 라
-        /// 상자 가장자리를 겨눠도 캡슐은 빗나간다 — 보이는 곳을 겨눴는데 "철거할 것을 조준하라" 가 뜨는 일이 없게 한다. 캡슐이 맞혔으면 캡슐 결과를 그대로 쓴다
-        /// (이때 <c>hit.collider</c> 는 이 CharacterController 다. 상자 판정일 때는 null 이고 거리·점·법선만 채운다).
-        /// </summary>
+        /// <summary>조준 레이를 표시 몸체와 같은 캡슐에 쏜다.</summary>
         public bool Raycast(Ray ray, float maxDistance, out RaycastHit hit)
         {
             hit = default;
             if (!IsPlaced || Controller == null || !Controller.enabled) return false;
-            if (Controller.Raycast(ray, out hit, maxDistance)) return true;
-            return RaycastBody(ray, maxDistance, out hit);
-        }
 
-        /// <summary>눈에 보이는 상자(<see cref="BodyCenterOffsetY"/> 높이에 선 <see cref="VehicleSpec.BodySize"/>, 차체 방향으로 돎)에 대한 레이 판정. 레이 시작점이 상자 안이면 빗나간 것으로 본다(Collider.Raycast 와 같다).</summary>
-        bool RaycastBody(Ray ray, float maxDistance, out RaycastHit hit)
-        {
-            hit = default;
-            Quaternion inverse = Quaternion.Inverse(transform.rotation);
-            Vector3 origin = inverse * (ray.origin - transform.position);
-            Vector3 direction = inverse * ray.direction;
-            Vector3 size = VehicleSpec.BodySize(Kind);
-            var bounds = new Bounds(new Vector3(0f, BodyCenterOffsetY(Kind), 0f), size);
-            if (bounds.Contains(origin)) return false;
-            if (!bounds.IntersectRay(new Ray(origin, direction), out float distance) || distance > maxDistance) return false;
+            float radius = VehicleSpec.ControllerRadius(Kind);
+            float halfSegment = BodyCenterOffsetY(Kind) - radius;
+            Vector3 origin = ray.origin - (Foot + Vector3.up * BodyCenterOffsetY(Kind));
+            Vector3 direction = ray.direction;
+            float y = Mathf.Clamp(origin.y, -halfSegment, halfSegment);
+            if ((origin - Vector3.up * y).sqrMagnitude <= radius * radius) return false;
 
-            Vector3 rel = origin + direction * distance - bounds.center;
-            float ax = Mathf.Abs(rel.x) / (size.x * 0.5f), ay = Mathf.Abs(rel.y) / (size.y * 0.5f), az = Mathf.Abs(rel.z) / (size.z * 0.5f);
-            Vector3 normal = ax >= ay && ax >= az ? new Vector3(Mathf.Sign(rel.x), 0f, 0f)
-                           : ay >= az ? new Vector3(0f, Mathf.Sign(rel.y), 0f)
-                           : new Vector3(0f, 0f, Mathf.Sign(rel.z));
+            float distance = SphereRayDistance(origin + Vector3.up * halfSegment, direction, radius);
+            distance = Mathf.Min(distance, SphereRayDistance(origin - Vector3.up * halfSegment, direction, radius));
+            float a = direction.x * direction.x + direction.z * direction.z;
+            float b = origin.x * direction.x + origin.z * direction.z;
+            float c = origin.x * origin.x + origin.z * origin.z - radius * radius;
+            float discriminant = b * b - a * c;
+            if (a > 1e-6f && discriminant >= 0f)
+            {
+                float side = (-b - Mathf.Sqrt(discriminant)) / a;
+                if (side >= 0f && Mathf.Abs(origin.y + side * direction.y) <= halfSegment)
+                    distance = Mathf.Min(distance, side);
+            }
+            if (distance > maxDistance || float.IsPositiveInfinity(distance)) return false;
+
+            Vector3 touch = origin + direction * distance;
+            touch.y -= Mathf.Clamp(touch.y, -halfSegment, halfSegment);
             hit.distance = distance;
-            hit.point = ray.origin + ray.direction * distance;
-            hit.normal = transform.rotation * normal;
+            hit.point = ray.GetPoint(distance);
+            hit.normal = touch.normalized;
             return true;
         }
 
-        /// <summary>시각 상자 중심의 발 기준 높이 (m) — <see cref="BuildBody"/> 가 상자를 놓는 높이이고 설치 고스트가 같은 값을 쓴다. 상자는 CC 가 지면 위 skin 에 서므로 skin 만큼 내려 앉힌다.</summary>
-        public static float BodyCenterOffsetY(VehicleKind kind) => VehicleSpec.BodyHeight(kind) * 0.5f - VehicleSpec.SkinWidth(kind);
+        static float SphereRayDistance(Vector3 origin, Vector3 direction, float radius)
+        {
+            float b = Vector3.Dot(origin, direction);
+            float discriminant = b * b - origin.sqrMagnitude + radius * radius;
+            if (discriminant < 0f) return float.PositiveInfinity;
+            float t = -b - Mathf.Sqrt(discriminant);
+            return t < 0f ? float.PositiveInfinity : t;
+        }
+
+        public static float BodyCenterOffsetY(VehicleKind kind) => VehicleSpec.BodyHeight(kind) * 0.5f;
 
         /// <summary>그 자리에서 즉시 멈추고 운전 입력을 비운다 (F 로 내릴 때 — 차가 관성으로 더 미끄러지지 않게).</summary>
         public void Halt()
@@ -308,7 +339,7 @@ namespace ProjectMine.World
         public static void CellYRange(Vector3 foot, VehicleKind kind, out int y0, out int y1)
         {
             y0 = Mathf.FloorToInt(foot.y + 0.25f);
-            y1 = Mathf.FloorToInt(foot.y + VehicleSpec.EffectiveHeight(kind) - 0.001f);
+            y1 = Mathf.FloorToInt(foot.y + VehicleSpec.BodyHeight(kind) - VehicleSpec.SkinWidth(kind) - 0.001f);
         }
 
         /// <summary>

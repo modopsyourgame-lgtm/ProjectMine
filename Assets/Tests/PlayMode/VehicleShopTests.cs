@@ -23,7 +23,7 @@ namespace ProjectMine.Tests
     /// "트럭" 이 이름에 든 시험이 4단계에서 소형·대형 트럭으로 같은 일을 되풀이한다 ([Values] 로 두 종류를 다 돈다).
     ///  - 구매: 실제 클릭으로 돈이 줄고(2,500 / 6,000 / 12,000) 인벤 한 칸에 들어오고 "보유 중" 이 된다 / 설치돼 있어도 "보유 중" / 70% 재판매(1,750 / 4,200 / 8,400)는 인벤에 든 것만
     ///  - 판매 합산: 상점 문에서 8m 안(차량 **발 위치** 수평거리)에 선 차량의 광석만 인벤과 합쳐 팔린다 — 세 대가 동시에 서 있어도 각자의 인벤(15 / 50 / 100칸)이 합산에 든다
-    ///  - 상점 UI: 행 문구가 칸 폭 안에 들고("15칸 · 폭 2m" / "50칸 · 폭 3m" / "100칸 · 폭 3m"), 차량 3행이 들어와도 패널(1080 천장) 안이며 세 행의 구매·판매 버튼에 레이캐스트가 닿는다
+    ///  - 상점 UI: 행 문구가 칸 폭 안에 들고("15칸 · 폭 2m" / "50칸 · 폭 2.5m" / "100칸 · 폭 2.5m"), 차량 3행이 들어와도 패널(1080 천장) 안이며 세 행의 구매·판매 버튼에 레이캐스트가 닿는다
     ///  - 핫바: 차량 칸을 고르면 차량 설치물로 읽히고(상자로 새지 않는다) 설치가 그 칸에서 아이템을 쓴다
     ///  - F8 치트: 세 대를 종류마다 한 대씩만 주고, 인벤에 있거나 설치돼 있으면 그 종류는 더 주지 않는다
     /// 세이브 왕복은 VehicleSaveTests. 시간은 60fps 고정, Update 는 끄고 Step 을 직접 부른다.
@@ -493,7 +493,7 @@ namespace ProjectMine.Tests
             StringAssert.Contains(name, rowBefore);
             StringAssert.Contains($"{price:N0}", rowBefore);
             StringAssert.Contains(rowSlots, rowBefore);
-            StringAssert.Contains("폭 3m", rowBefore);
+            StringAssert.Contains("폭 2.5m", rowBefore);
             StringAssert.Contains("미보유", rowBefore);
             StringAssert.Contains("보유", rowAfter);
             StringAssert.DoesNotContain("미보유", rowAfter);
@@ -756,7 +756,7 @@ namespace ProjectMine.Tests
                 StringAssert.Contains(name, row);
                 StringAssert.Contains($"{price:N0}", row);
                 StringAssert.Contains(rowSlots, row);
-                StringAssert.Contains(kind == VehicleKind.Atv ? "폭 2m" : "폭 3m", row);
+                StringAssert.Contains(kind == VehicleKind.Atv ? "폭 2m" : "폭 2.5m", row);
                 StringAssert.Contains("미보유", row);
                 Assert.LessOrEqual(label.preferredWidth, box, $"\"{row}\" 가 칸 폭을 넘어 구매 버튼 밑으로 흘러 들어간다");
             }

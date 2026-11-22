@@ -26,7 +26,7 @@ namespace ProjectMine.Tests
     /// HandleDemolitionClick/TickPendingRemovals · UpdateVehicleInput)를 직접 부른다. 키보드는 배치모드에 없으므로 입력은 <see cref="VehicleInput"/> / 이음매로 준다.
     /// 무대: 지상 평지(x &lt; 0, 진짜 부트스트랩 그대로) · 지하 방(깊이 20 에 정수 평면 바닥) · 밀도 SDF 로 판 경사·좁은 갱도·벽장. 시간은 60fps 고정, Update 는 끄고 Step 을 직접 부른다.
     ///  - Q: 핫바 ATV → 조준한 점에 시선 방향으로 놓임, 고스트(초록/빨강+사유)가 실물과 같은 자리 · 방향, 아이템 1개 소비, 재고 0 안내, 상자로 새지 않는다, 계획 할당 0
-    ///  - X: 내용물 포함 회수(보존), 인벤 가득이면 거부 · 아무것도 안 바뀜, 탑승 중/달리는 중 거부, 1초 지연 · 취소 · 하이라이트, 상자 가장자리 조준
+    ///  - X: 내용물 포함 회수(보존), 인벤 가득이면 거부 · 아무것도 안 바뀜, 탑승 중/달리는 중 거부, 1초 지연 · 취소 · 하이라이트, 캡슐 가장자리 조준
     ///  - F: 3m 안 탑승 · 3m 밖 거부 사유 · 재차 F 하차 · 달리는 중 F 즉시 정지, 카메라 따라가기 어긋남 0, 하차 자리가 안전(평지 · 29° · 좁은 갱도 · 막히면 거부), 서기, 수레와 차량 우선순위 · 힌트 = 동작
     ///  - E: 탑승 중 E = 그 차량 인벤(탑승 유지), 근처 E, 달리는 차량 거부, 상점 6m 우선
     ///  - 탑승 중 굴착 · 설치 · 철거 차단 · 안내, 모달 중 입력 0, 조향 입력 매핑, 탑승 고착 방지, 탑승 중 저장 · 불러오기
@@ -587,25 +587,25 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator X_보이는_상자_가장자리를_겨눠도_차량이_잡힌다_캡슐이_빗나가는_자리에서도()
+        public IEnumerator X_보이는_캡슐_가장자리를_겨눠도_차량이_잡힌다()
         {
             var v = PlaceAtv(new Vector3(-30f, 0f, 46f), 90f);
-            // 차체 방향 90: 상자의 폭 2.0 은 월드 z, 길이 2.0 은 월드 x. 서쪽 면(x=-31)의 z=46.9 지점(중심에서 0.9) — 상자 안, CC 프록시(≈0.65) 밖.
+            // z=46.9: 보이는 캡슐 반지름 1 안, 작은 PhysX 레이 프록시 밖.
             PutPlayer(new Vector3(-34f, 0.02f, 46.9f), 90f);
-            Aim(new Vector3(-31f, 0.8f, 46.9f));
+            Aim(new Vector3(-30f, 1.04f, 46.9f));
             var cam = bootstrap.PlayerCamera.transform;
             var ray = new Ray(cam.position, cam.forward);
 
             bool capsuleHit = v.Controller.Raycast(ray, out _, 5f);
             bool vehicleHit = v.Raycast(ray, 5f, out var hit);
-            Debug.Log($"[검증] 상자 가장자리 조준: CC 캡슐 맞음={capsuleHit}, Vehicle.Raycast 맞음={vehicleHit} (거리 {hit.distance:0.00}, 법선 {hit.normal:0.0}, collider {(hit.collider == null ? "없음(상자 판정)" : hit.collider.name)})");
-            Assert.IsFalse(capsuleHit, "무대: 캡슐이 맞히면 상자 가장자리 검증이 안 된다");
-            Assert.IsTrue(vehicleHit, "보이는 상자의 가장자리를 겨눴는데 차량이 안 잡힌다");
-            Assert.AreEqual(3f - 0.0f, hit.distance, 0.2f, "상자 서쪽 면(x=-31)까지의 거리");
-            Assert.AreEqual(-1f, hit.normal.x, 0.01f, "서쪽 면의 법선");
+            Debug.Log($"[검증] 캡슐 가장자리 조준: CC 캡슐 맞음={capsuleHit}, Vehicle.Raycast 맞음={vehicleHit} (거리 {hit.distance:0.00}, 법선 {hit.normal:0.0}, collider {(hit.collider == null ? "없음(시각 캡슐 판정)" : hit.collider.name)})");
+            Assert.IsFalse(capsuleHit, "무대: 캡슐이 맞히면 캡슐 가장자리 검증이 안 된다");
+            Assert.IsTrue(vehicleHit, "보이는 캡슐의 가장자리를 겨눴는데 차량이 안 잡힌다");
+            Assert.AreEqual(3.56f, hit.distance, 0.06f, "캡슐 표면까지의 거리");
+            Assert.Less(hit.normal.x, -0.35f, "서쪽을 향한 캡슐 법선");
 
             Interactor.ToggleDemolitionMode();
-            Assert.IsTrue(Interactor.TryGetRemovalTarget(out var target), "상자 가장자리를 겨눴는데 철거 대상이 없다");
+            Assert.IsTrue(Interactor.TryGetRemovalTarget(out var target), "캡슐 가장자리를 겨눴는데 철거 대상이 없다");
             Assert.AreSame(v, target.Object);
 
             // 상자 밖은 안 잡힌다 (아무거나 잡히는 게 아님)
@@ -674,7 +674,7 @@ namespace ProjectMine.Tests
 
             // 수레는 낮아(몸통 높이 0.34) 서서 쏘는 시선은 차량을 지나치므로 엎드려(눈높이 0.56) 거의 수평으로 쏜다 (F_E_힌트 시험과 같은 기법).
             // C1. 수레(앞)·차량(뒤) → 가까운 수레.
-            var v = PlaceAtv(new Vector3(33f, FloorY, 30.5f), 90f);
+            var v = PlaceAtv(new Vector3(33.2f, FloorY, 30.5f), 90f);
             PutPlayer(new Vector3(28f, FloorY + 0.02f, 30.5f), 90f);
             Player.Tick(Vector2.zero, false, false, true, Dt);
             Assert.IsTrue(Player.IsProne, "무대: 엎드려야 한다");
@@ -710,7 +710,7 @@ namespace ProjectMine.Tests
             var v = PlaceAtv(new Vector3(-30f, 0f, 46f), 90f);
 
             // 3m 밖 (가장자리 3.15m): 조준 안 했으면 조용하고, 조준했으면 사유를 알린다
-            PutPlayer(new Vector3(-34f, 0.02f, 46f), 90f);
+            PutPlayer(new Vector3(-34.15f, 0.02f, 46f), 90f);
             Aim(new Vector3(-40f, 0f, 52f));
             Hud.HideBlocker();
             Interactor.HandleRideToggle();
@@ -828,10 +828,10 @@ namespace ProjectMine.Tests
         [UnityTest]
         public IEnumerator F_하차_자리는_좁은_갱도에서_옆이_벽이면_갱도_방향_앞뒤에_잡힌다()
         {
-            // 폭 2.0 x 높이 2.4 의 곧은 갱도 (ATV 통과 임계 1.62) — 오른쪽·왼쪽 후보는 벽 속이다
+            // 폭 2.2 x 높이 2.4 의 곧은 갱도 (ATV 통과 임계 2.0) — 오른쪽·왼쪽 후보는 벽 속이다
             SetSdf(RegionMin, RegionMax, (x, y, z) =>
             {
-                float dz = Mathf.Abs(z - 32f) - 1.0f;
+                float dz = Mathf.Abs(z - 32f) - 1.1f;
                 float dy = Mathf.Abs(y - (F0 + 1.2f)) - 1.2f;
                 return -Mathf.Max(dz, dy);
             });
@@ -961,12 +961,12 @@ namespace ProjectMine.Tests
         }
 
         /// <summary>ATV 를 평지에 놓고 대조군을 본다: 아무것도 안 막았으면 첫 후보인 오른쪽을 고른다. (오른쪽, 왼쪽) 후보를 돌려준다.</summary>
-        (Vehicle v, Vector3 right, Vector3 left) PlaceAtvForDismountChecks(string label)
+        (Vehicle v, Vector3 right, Vector3 left) PlaceAtvForDismountChecks(string label, float centerZ = DismountZ)
         {
-            var v = PlaceAtv(new Vector3(DismountX, F0, DismountZ), 90f);
+            var v = PlaceAtv(new Vector3(DismountX, F0, centerZ), 90f);
             Vector3 right = DismountCandidate(v, 90f), left = DismountCandidate(v, -90f);
-            Assert.AreEqual(DismountZ - 1.5f, right.z, 0.01f, "무대: 오른쪽 후보는 -z 쪽 1.5m 다");
-            Assert.AreEqual(DismountZ + 1.5f, left.z, 0.01f, "무대: 왼쪽 후보는 +z 쪽 1.5m 다");
+            Assert.AreEqual(centerZ - 1.69f, right.z, 0.01f, "무대: 오른쪽 후보는 -z 쪽 1.69m 다");
+            Assert.AreEqual(centerZ + 1.69f, left.z, 0.01f, "무대: 왼쪽 후보는 +z 쪽 1.69m 다");
             AssertDismountAt($"{label} 대조군(아무것도 안 막음)", v, right);
             return (v, right, left);
         }
@@ -1059,7 +1059,8 @@ namespace ProjectMine.Tests
         public IEnumerator 하차_검사_5_설치물_오른쪽_후보가_설치물_칸이면_콜라이더가_없어도_건너뛰고_왼쪽에_내린다()
         {
             yield return FlatDismountStage();
-            var (v, right, left) = PlaceAtvForDismountChecks("설치물");
+            // 오른쪽 하차 칸은 ATV가 점유한 칸의 바깥이어야 상자를 놓을 수 있다.
+            var (v, right, left) = PlaceAtvForDismountChecks("설치물", DismountZ + 0.1f);
 
             // 상자는 콜라이더가 없다 — 물리 질의(① ② ③)는 상자를 못 본다. 설치물 칸 점유 검사만 막는다.
             Inv.Add(ItemType.StorageBox, 1);
@@ -1161,7 +1162,7 @@ namespace ProjectMine.Tests
             //    C1. 수레(앞)·차량(뒤) → 가까운 수레.  C2. 차량(앞)·수레(뒤) → 가까운 차량.
             Garage.Remove(K); GiveAtvItem();
             PutPlayer(new Vector3(23f, FloorY + 0.02f, 25f), 90f);
-            v = PlaceAtv(new Vector3(33f, FloorY, 30.5f), 90f);
+            v = PlaceAtv(new Vector3(33.2f, FloorY, 30.5f), 90f);
             PutPlayer(new Vector3(28f, FloorY + 0.02f, 30.5f), 90f);
             Player.Tick(Vector2.zero, false, false, true, Dt);
             Assert.IsTrue(Player.IsProne, "무대: 엎드려야 한다");
