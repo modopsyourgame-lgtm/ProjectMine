@@ -20,7 +20,7 @@ using Object = UnityEngine.Object;
 namespace ProjectMine.Tests
 {
     /// <summary>
-    /// **세이브 v16 — 설치된 차량 (SaveFile.vehicles) 과 입구 단계의 왕복**. 앞쪽 시험은 3단계에서 ATV 한 대로 만든 것이고, 파일 끝의 "4단계" 절이 **세 종류(ATV·소형·대형 트럭)가 동시에 놓인**
+    /// **세이브 v17 — 설치된 차량 (SaveFile.vehicles) 과 입구 단계의 왕복**. 앞쪽 시험은 3단계에서 ATV 한 대로 만든 것이고, 파일 끝의 "4단계" 절이 **세 종류(ATV·소형·대형 트럭)가 동시에 놓인**
     /// 상태로 같은 일을 되풀이한다 — 인벤 칸 수가 종류마다 다르다(15 / 50 / 100). 진짜 <see cref="GameBootstrap"/> + 진짜 <see cref="SaveSystem"/> + 임시 파일.
     /// 관례대로 **저장 → 상태를 망침 → 불러오기 → 같은지**: 불러오기 전에 반드시 달라지게 만든다.
     ///  - 왕복: 차량 위치·yaw·인벤·입구 단계가 허용오차 0.01 안에서 돌아온다 (이동 · 철거해 인벤으로 간 상태 둘 다) / 달리던 중 저장해도 선 채 돌아온다
@@ -31,7 +31,7 @@ namespace ProjectMine.Tests
     ///  - 복원 직후 스윕이 차량을 안 옮긴다
     ///  - (4단계) **공중에서 저장해도**(낙하·큰 점프 중 자동 저장) 마지막 접지 자리가 찍혀 가득 찬 세 대(1,500/5,000/10,000개)가 내용물 하나 안 잃고 복원된다 /
     ///    두 대가 함께 환수돼도 차량 아이템이 내용물보다 먼저 자리를 얻는다 / 트럭이 서야 할 칸(발자국 1.275 안쪽 열)에 설치물이 있으면 환수된다.
-    ///    복원이 끝내 거부되는 길(설치물 칸·겹침·손상 파일)에서 내용물이 인벤 자리 부족으로 사라지는 것은 설계 결정 사항이라 그대로고, 사라진 개수를 경고에 적는 것만 지킨다.
+    ///    원래 자리가 막히면 근처 재배치, 환수, 상점 금고 순으로 차량 물품을 보존한다.
     /// </summary>
     public class VehicleSaveTests
     {
@@ -322,7 +322,7 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 차량이_서야_할_자리를_설치물이_막고_있으면_환수되고_상자는_그대로_선다()
+        public IEnumerator 차량이_서야_할_자리를_설치물이_막으면_근처로_옮기고_상자는_그대로_선다()
         {
             var file = StageAndCapture(out var foot);
             // 저장 파일에 그 자리 칸의 상자를 얹는다 — 정상 플레이로는 못 만드는 상태(차가 선 칸엔 설치물을 못 놓는다)라 파일을 직접 만든다.
@@ -330,22 +330,22 @@ namespace ProjectMine.Tests
             file.machines.boxes = file.machines.boxes.Concat(new[] { new BoxSave { cellX = cell.x, cellY = cell.y, cellZ = cell.z, tier = 0, slotTypes = new int[0], slotCounts = new int[0] } }).ToArray();
             WriteFile(file);
 
-            LogAssert.Expect(LogType.Warning, new Regex("ATV.*놓을 수 없다.*상자.*있는 칸이다.*인벤으로 돌렸다"));
             var load = LoadNow();
-
             Assert.IsTrue(load.Ok, load.Message);
-            Assert.AreEqual(0, load.RestoredVehicles);
-            Assert.AreEqual(1, load.ReturnedVehicles);
-            Assert.IsTrue(Yard.HasObstacleAt(cell), "무대: 그 칸에 상자가 복원됐어야 한다");
-            Assert.IsFalse(Garage.IsPlaced(K));
-            Assert.AreEqual(1, Inv.TotalCount(ItemType.Atv));
-            Assert.AreEqual(250, Inv.TotalCount(ItemType.CopperOre));
-            Assert.AreEqual(7, Inv.TotalCount(ItemType.GoldOre));
+            Assert.AreEqual(1, load.RestoredVehicles);
+            Assert.AreEqual(1, load.RelocatedVehicles);
+            Assert.AreEqual(0, load.ReturnedVehicles);
+            Assert.IsTrue(Yard.HasObstacleAt(cell));
+            Assert.IsTrue(Atv.IsPlaced);
+            Assert.That(Vector3.Distance(Atv.Foot, foot), Is.InRange(0.5f, 4.1f));
+            Assert.AreEqual(0, Inv.TotalCount(ItemType.Atv));
+            Assert.AreEqual(250, Atv.Inventory.TotalCount(ItemType.CopperOre));
+            Assert.AreEqual(7, Atv.Inventory.TotalCount(ItemType.GoldOre));
             yield return null;
         }
 
         [UnityTest]
-        public IEnumerator 환수할_인벤_자리가_모자라면_사라진_개수를_경고에_남긴다()
+        public IEnumerator 환수할_인벤_자리가_모자라면_차량_아이템과_화물을_상점_옆_금고에_둔다()
         {
             var file = StageAndCapture(out _);
             // 인벤을 구리로 꽉 채운다 (18칸 x 100) — 차량 아이템 한 칸도, 내용물 구리도 넣을 곳이 없다.
@@ -357,7 +357,7 @@ namespace ProjectMine.Tests
             file.vehicles[0].posY += 6f;
             WriteFile(file);
 
-            LogAssert.Expect(LogType.Warning, new Regex("ATV.*놓을 수 없다.*사라짐.*자리가 없어 .*개는 사라졌다"));
+            LogAssert.Expect(LogType.Warning, new Regex("ATV.*놓을 수 없다.*인벤으로 돌렸다"));
             var load = LoadNow();
 
             Debug.Log($"[검증] 자리 없는 환수 — 인벤 ATV {Inv.TotalCount(ItemType.Atv)} 구리 {Inv.TotalCount(ItemType.CopperOre)} 금 {Inv.TotalCount(ItemType.GoldOre)}");
@@ -365,7 +365,15 @@ namespace ProjectMine.Tests
             Assert.AreEqual(1, load.ReturnedVehicles);
             Assert.IsFalse(Garage.IsPlaced(K));
             Assert.AreEqual(0, Inv.TotalCount(ItemType.Atv), "자리가 없는데 아이템이 들어갔다");
-            Assert.AreEqual(Inv.SlotCount * Inventory.StackSize, Inv.TotalCount(ItemType.CopperOre), "인벤이 파일 시점 그대로여야 한다 (넘치는 것은 버려진다)");
+            Assert.AreEqual(Inv.SlotCount * Inventory.StackSize, Inv.TotalCount(ItemType.CopperOre));
+            Assert.AreEqual(1, load.RecoveryVaults);
+            Assert.AreEqual(258, load.RecoveryStoredItems);
+            Assert.AreEqual(0, load.RecoveryPendingItems);
+            var vault = Yard.Boxes.Single();
+            Assert.AreEqual(StorageTier.Vault, vault.Tier);
+            Assert.AreEqual(1, vault.Inventory.TotalCount(ItemType.Atv));
+            Assert.AreEqual(250, vault.Inventory.TotalCount(ItemType.CopperOre));
+            Assert.AreEqual(7, vault.Inventory.TotalCount(ItemType.GoldOre));
             yield return null;
         }
 
@@ -474,7 +482,7 @@ namespace ProjectMine.Tests
             Assert.AreEqual(LoadStatus.VersionMismatch, load.Status);
             Assert.AreEqual(15, load.FileVersion);
             StringAssert.Contains("15", load.Message);
-            StringAssert.Contains("16", load.Message);
+            StringAssert.Contains(SaveVersion.Expected.ToString(), load.Message);
             Assert.AreEqual(revision, bootstrap.World.Revision, "거부했는데 월드가 다시 생성됐다");
             Assert.IsTrue(v.IsPlaced, "거부했는데 차량이 치워졌다");
             Assert.AreEqual(foot, v.Foot);
@@ -836,111 +844,133 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 같은_자리에_두_차량이_복원되려_하면_먼저_온_쪽만_서고_나머지는_차량과_내용물이_환수된다()
+        public IEnumerator 같은_자리에_두_차량이_복원되면_뒤_차량은_근처에_화물까지_그대로_선다()
         {
-            StageThree(out var atv, out var small, out var large);
+            StageThree(out _, out var small, out var large);
             small.Inventory.Clear();
             large.Inventory.Clear();
             small.Inventory.Add(ItemType.IronOre, 120);
             large.Inventory.Add(ItemType.CopperOre, 340);
-
             var file = CaptureNow();
             var smallSave = file.vehicles[1];
             var largeSave = file.vehicles[2];
-            Assert.AreEqual((int)VehicleKind.SmallTruck, smallSave.kind);
-            Assert.AreEqual((int)VehicleKind.LargeTruck, largeSave.kind);
-            // 대형을 소형과 같은 발 위치로 옮긴다 — 정상 플레이로는 못 만드는 상태(두 차가 한 자리)라 파일을 직접 만든다.
             largeSave.posX = smallSave.posX; largeSave.posY = smallSave.posY; largeSave.posZ = smallSave.posZ;
+            Vector3 original = new Vector3(smallSave.posX, smallSave.posY, smallSave.posZ);
 
-            // 1) 파일 순서 [ATV, 소형, 대형]: 소형이 먼저 서고 대형이 환수된다.
-            WriteFile(file);
-            small.Inventory.Clear(); large.Inventory.Clear();
-            LogAssert.Expect(LogType.Warning, new Regex("대형 트럭.*놓을 수 없다.*있는 자리다.*인벤으로 돌렸다"));
-            var load1 = LoadNow();
-            Debug.Log($"[검증] 같은 자리 (소형 먼저) — 차량 {load1.RestoredVehicles}대 복원 / {load1.ReturnedVehicles}대 환수, 소형 {(small.IsPlaced ? "설치" : "없음")} 대형 {(large.IsPlaced ? "설치" : "없음")}, 인벤: 대형 트럭 {Inv.TotalCount(ItemType.LargeTruck)} 구리 {Inv.TotalCount(ItemType.CopperOre)} 철 {Inv.TotalCount(ItemType.IronOre)}");
-            Assert.IsTrue(load1.Ok, load1.Message);
-            Assert.AreEqual(2, load1.RestoredVehicles);
-            Assert.AreEqual(1, load1.ReturnedVehicles);
-            Assert.IsTrue(small.IsPlaced);
-            Assert.IsFalse(large.IsPlaced, "같은 자리에 두 번째 차량이 겹쳐 섰다");
-            Assert.AreEqual(120, small.Inventory.TotalCount(ItemType.IronOre));
-            Assert.AreEqual(1, Inv.TotalCount(ItemType.LargeTruck));
-            Assert.AreEqual(340, Inv.TotalCount(ItemType.CopperOre), "환수된 대형 트럭의 내용물이 인벤에 없다");
-            Assert.AreEqual(0, Inv.TotalCount(ItemType.SmallTruck), "먼저 선 소형 트럭이 인벤에도 있다 (복제)");
-            Assert.AreEqual(0, large.Inventory.TotalCount());
-
-            // 2) 파일 순서를 뒤집는다 [ATV, 대형, 소형]: 이번엔 대형이 먼저 서고 소형이 환수된다 (순서는 파일이 정한다).
-            file = CaptureNow();   // 1) 뒤의 상태: 인벤에 대형 트럭 아이템이 있다 — 다시 같은 모양으로 맞춘다
-            Assert.IsTrue(Garage.IsPlaced(VehicleKind.SmallTruck));
-            var s2 = file.vehicles.First(v => v.kind == (int)VehicleKind.SmallTruck);
-            var l2 = new VehicleSave
+            foreach (bool smallFirst in new[] { true, false })
             {
-                kind = (int)VehicleKind.LargeTruck, posX = s2.posX, posY = s2.posY, posZ = s2.posZ, yaw = 0f,
-                slotTypes = new int[VehicleSpec.LargeTruckSlots], slotCounts = new int[VehicleSpec.LargeTruckSlots],
-            };
-            l2.slotTypes[0] = (int)ItemType.CopperOre; l2.slotCounts[0] = 77;
-            file.vehicles = new[] { file.vehicles.First(v => v.kind == (int)VehicleKind.Atv), l2, s2 };
-            WriteFile(file);
-
-            Inv.Clear();
-            LogAssert.Expect(LogType.Warning, new Regex("소형 트럭.*놓을 수 없다.*있는 자리다.*인벤으로 돌렸다"));
-            var load2 = LoadNow();
-            Debug.Log($"[검증] 같은 자리 (대형 먼저) — 차량 {load2.RestoredVehicles}대 복원 / {load2.ReturnedVehicles}대 환수, 소형 {(small.IsPlaced ? "설치" : "없음")} 대형 {(large.IsPlaced ? "설치" : "없음")}, 인벤: 소형 트럭 {Inv.TotalCount(ItemType.SmallTruck)} 철 {Inv.TotalCount(ItemType.IronOre)}");
-            Assert.IsTrue(load2.Ok, load2.Message);
-            Assert.AreEqual(2, load2.RestoredVehicles);
-            Assert.AreEqual(1, load2.ReturnedVehicles);
-            Assert.IsTrue(large.IsPlaced, "파일에서 먼저 나온 대형 트럭이 안 섰다");
-            Assert.IsFalse(small.IsPlaced);
-            Assert.AreEqual(77, large.Inventory.TotalCount(ItemType.CopperOre));
-            Assert.AreEqual(1, Inv.TotalCount(ItemType.SmallTruck), "뒤에 나온 소형 트럭이 환수되지 않았다");
-            Assert.AreEqual(120, Inv.TotalCount(ItemType.IronOre), "환수된 소형 트럭의 내용물이 인벤에 없다");
+                file.vehicles = smallFirst
+                    ? new[] { file.vehicles[0], smallSave, largeSave }
+                    : new[] { file.vehicles[0], largeSave, smallSave };
+                WriteFile(file);
+                var load = LoadNow();
+                Assert.IsTrue(load.Ok, load.Message);
+                Assert.AreEqual(3, load.RestoredVehicles);
+                Assert.AreEqual(1, load.RelocatedVehicles);
+                Assert.AreEqual(0, load.ReturnedVehicles);
+                var first = smallFirst ? small : large;
+                var second = smallFirst ? large : small;
+                Assert.AreEqual(original, first.Foot);
+                Assert.That(Vector3.Distance(second.Foot, original), Is.InRange(2.6f, 4.1f));
+                Assert.AreEqual(120, small.Inventory.TotalCount(ItemType.IronOre));
+                Assert.AreEqual(340, large.Inventory.TotalCount(ItemType.CopperOre));
+                Assert.AreEqual(0, Inv.TotalCount(ItemType.SmallTruck) + Inv.TotalCount(ItemType.LargeTruck));
+            }
             yield return null;
         }
 
         [UnityTest]
-        public IEnumerator 대형_트럭_환수는_플레이어_인벤_자리가_모자라면_들어간_만큼만_넣고_사라진_개수를_경고에_남긴다()
+        public IEnumerator 가득_찬_대형_트럭과_인벤의_총량이_두_금고와_세이브_왕복에서_보존된다()
         {
             var large = PlaceVehicle(VehicleKind.LargeTruck, SpotOf(VehicleKind.LargeTruck), YawOf(VehicleKind.LargeTruck));
-            Assert.AreEqual(10000, large.Inventory.Add(ItemType.CopperOre, 10000), "대형 트럭 100칸 가득");
-
-            // 플레이어 인벤에는 이미 구리 3칸이 있다 (저장 시점 인벤이 불러오기에서 복원된다).
+            for (int i = 0; i < large.Inventory.SlotCount; i++)
+                large.Inventory.SetSlot(i, i % 2 == 0 ? ItemType.CopperOre : ItemType.GoldOre, 86);
+            Assert.AreEqual(8600, large.Inventory.TotalCount());
             Inv.Clear();
-            Inv.Add(ItemType.CopperOre, 300);
+            Assert.AreEqual(1800, Inv.Add(ItemType.IronOre, 1800));
+
             var file = CaptureNow();
-            Assert.AreEqual(1, file.vehicles.Length);
-            Assert.AreEqual(100, file.vehicles[0].slotTypes.Length);
-            // 손으로 고친 파일 — 정상 저장은 공중이면 마지막 접지 자리를 찍으므로(VehicleYard.SaveFootOf) 공중 저장 때문에 이 길에 들어오지는 않는다. 그래도 복원이 끝내 거부되는 길은 남아 있다
-            // (설치물 칸 · 다른 차량과 겹침 · 손상된 파일). 그 길에서 플레이어 인벤(18칸 = 1,800개)에 안 들어간 내용물이 **사라지는 것은 설계 결정이 필요한 알려진 한계**다
-            // (월드에 상자로 떨구거나 불러오기를 거부하는 안은 사용자 결정 — DEVLOG 미해결). 이 시험은 그 경로(자리 없음)에서 사라진 개수가 경고에 정확히 적히는지만 지킨다.
-            file.vehicles[0].posY += 6f;   // 공중 — 환수된다
+            file.vehicles[0].posY += 6f;
             WriteFile(file);
-
-            var warnings = new System.Collections.Generic.List<string>();
-            void Capture(string message, string stack, LogType type) { if (type == LogType.Warning) warnings.Add(message); }
-            Application.logMessageReceived += Capture;
-            LogAssert.Expect(LogType.Warning, new Regex("대형 트럭.*놓을 수 없다.*바닥이 필요하다.*인벤으로 돌렸다.*자리가 없어 \\d+개는 사라졌다"));
-            LoadReport load;
-            try { load = LoadNow(); }
-            finally { Application.logMessageReceived -= Capture; }
-
+            LogAssert.Expect(LogType.Warning, new Regex("대형 트럭.*놓을 수 없다.*바닥이 필요하다.*인벤으로 돌렸다"));
+            var load = LoadNow();
             Assert.IsTrue(load.Ok, load.Message);
-            Assert.AreEqual(0, load.RestoredVehicles);
             Assert.AreEqual(1, load.ReturnedVehicles);
-            Assert.IsFalse(Garage.IsPlaced(VehicleKind.LargeTruck));
+            Assert.AreEqual(2, load.RecoveryVaults);
+            Assert.AreEqual(8601, load.RecoveryStoredItems);
+            Assert.AreEqual(0, load.RecoveryPendingItems);
+            StringAssert.Contains("상점 옆 금고", load.Message);
+            Assert.IsFalse(large.IsPlaced);
+            Assert.AreEqual(0, large.Inventory.TotalCount());
 
-            string warning = warnings.FirstOrDefault(w => w.Contains("대형 트럭"));
-            Assert.IsNotNull(warning, "사라진 개수를 알리는 경고가 없다");
-            var m = Regex.Match(warning, @"내용물 (\d+)개를 인벤으로 돌렸다.*자리가 없어 (\d+)개는 사라졌다");
-            Assert.IsTrue(m.Success, $"경고 문구가 예상과 다르다: {warning}");
-            int moved = int.Parse(m.Groups[1].Value), lost = int.Parse(m.Groups[2].Value);
-            int copperNow = Inv.TotalCount(ItemType.CopperOre);
-            Debug.Log($"[검증] 대형 트럭 환수 자리 부족 — 내용물 10,000개 중 {moved:N0}개 들어감 / {lost:N0}개 사라짐(경고), 인벤 구리 {copperNow:N0}개 ({Inv.UsedSlots()}/{Inv.SlotCount}칸), 대형 트럭 아이템 {Inv.TotalCount(ItemType.LargeTruck)}\n        경고: {warning}");
-            Assert.AreEqual(10000, moved + lost, "들어간 개수 + 사라진 개수가 차량 내용물과 다르다 (경고 숫자가 거짓)");
-            Assert.AreEqual(300 + moved, copperNow, "인벤 구리가 파일 시점 300 + 들어간 개수와 다르다");
-            Assert.Greater(lost, 0, "무대: 100칸 차량 내용물은 18칸 인벤에 다 안 들어간다");
-            Assert.AreEqual(0, Inv.RoomFor(ItemType.CopperOre), "자리가 모자란 환수는 인벤을 가득 채운다 (들어갈 수 있는 만큼은 넣는다)");
-            Assert.AreEqual(1, Inv.TotalCount(ItemType.LargeTruck), "차량 아이템이 가장 먼저 자리를 얻어야 한다 — 차를 잃으면 안 된다");
-            Assert.AreEqual(0, large.Inventory.TotalCount(), "치워진 대형 트럭 안에 내용물이 남았다 (복제)");
+            void AssertConserved()
+            {
+                Assert.AreEqual(1800, Inv.TotalCount(ItemType.IronOre));
+                Assert.AreEqual(2, Yard.Boxes.Count);
+                Assert.AreEqual(4300, Yard.Boxes.Sum(v => v.Inventory.TotalCount(ItemType.CopperOre)));
+                Assert.AreEqual(4300, Yard.Boxes.Sum(v => v.Inventory.TotalCount(ItemType.GoldOre)));
+                Assert.AreEqual(1, Yard.Boxes.Sum(v => v.Inventory.TotalCount(ItemType.LargeTruck)));
+                Assert.IsTrue(bootstrap.Shop.VehiclePlaced(VehicleKind.LargeTruck), "금고에 든 차도 보유 중이다");
+                Assert.AreEqual(10401, Inv.TotalCount() + Yard.Boxes.Sum(v => v.Inventory.TotalCount()));
+                foreach (var vault in Yard.Boxes)
+                {
+                    Assert.AreEqual(StorageTier.Vault, vault.Tier);
+                    var center = (Vector3)vault.Cell + new Vector3(0.5f, 0f, 0.5f);
+                    Assert.LessOrEqual(Vector3.Distance(center, bootstrap.Interactor.ShopDoor), 8f);
+                }
+            }
+
+            AssertConserved();
+            WriteFile(CaptureNow());
+            var roundTrip = LoadNow();
+            Assert.IsTrue(roundTrip.Ok, roundTrip.Message);
+            Assert.AreEqual(0, roundTrip.ReturnedVehicles);
+            AssertConserved();
+            Debug.Log("[검증] 가득 찬 인벤 1800 + 대형 트럭 화물 8600 + 차량 아이템 1 = 10401개, 상점 금고 2개, 저장 왕복 총량 보존");
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 상점_옆_금고_자리가_없어도_보관_대기로_저장되고_자리를_비우면_금고에_옮긴다()
+        {
+            var file = StageAndCapture(out _);
+            Inv.Clear();
+            Assert.AreEqual(1800, Inv.Add(ItemType.IronOre, 1800));
+            file = CaptureNow();
+            file.vehicles[0].posY += 6f;
+            var door = bootstrap.Interactor.ShopDoor;
+            var boxes = new List<BoxSave>();
+            for (int x = (int)door.x - 8; x < (int)door.x + 8; x++)
+            for (int z = (int)door.z - 8; z < (int)door.z + 8; z++)
+            {
+                var cell = new Vector3Int(x, 0, z);
+                if (!SurfaceWorld.IsGroundCell(cell) || SurfaceWorld.StructureAt(cell) != null) continue;
+                boxes.Add(new BoxSave { cellX = x, cellY = 0, cellZ = z });
+            }
+            file.machines.boxes = boxes.ToArray();
+            WriteFile(file);
+            LogAssert.Expect(LogType.Warning, new Regex("ATV.*놓을 수 없다.*인벤으로 돌렸다"));
+            var load = LoadNow();
+            Assert.IsTrue(load.Ok, load.Message);
+            Assert.AreEqual(0, load.RecoveryVaults);
+            Assert.AreEqual(258, load.RecoveryPendingItems);
+            Assert.IsTrue(bootstrap.Shop.VehiclePlaced(VehicleKind.Atv), "보관 대기 중인 차량도 보유 중이다");
+            StringAssert.Contains("보관 대기", load.Message);
+            Assert.AreEqual(1800, Inv.TotalCount());
+
+            var saved = CaptureNow();
+            Assert.AreEqual(258, saved.vehicleRecovery.slotCounts.Sum());
+            WriteFile(saved);
+            var pendingRoundTrip = LoadNow();
+            Assert.AreEqual(258, pendingRoundTrip.RecoveryPendingItems);
+            saved.machines.boxes = System.Array.Empty<BoxSave>();
+            WriteFile(saved);
+            var recovered = LoadNow();
+            Assert.IsTrue(recovered.Ok, recovered.Message);
+            Assert.AreEqual(0, recovered.RecoveryPendingItems);
+            Assert.AreEqual(258, recovered.RecoveryStoredItems);
+            Assert.AreEqual(1, Yard.Boxes.Single().Inventory.TotalCount(ItemType.Atv));
+            Assert.AreEqual(2058, Inv.TotalCount() + Yard.Boxes.Single().Inventory.TotalCount());
             yield return null;
         }
 
@@ -1014,7 +1044,7 @@ namespace ProjectMine.Tests
                       $"저장 y {string.Join("/", onDisk.vehicles.Select(s => s.posY.ToString("0.00")))} (공중이던 y {string.Join("/", Enumerable.Range(0, 3).Select(i => (groundFoots[i].y + 6f).ToString("0.00")))}), 환수 경고 {warnings.Count(w => w.Contains("놓을 수 없다"))}건");
             Assert.IsTrue(load.Ok, load.Message);
             Assert.AreEqual(3, load.RestoredVehicles, "공중에서 저장한 차량이 복원되지 않았다");
-            Assert.AreEqual(0, load.ReturnedVehicles, "환수가 있었다 — 환수는 플레이어 인벤에 들어가는 만큼만 돌려줘서 나머지가 사라진다");
+            Assert.AreEqual(0, load.ReturnedVehicles, "접지 자리의 차량이 복원되지 않았다");
             Assert.AreEqual(0, warnings.Count(w => w.Contains("놓을 수 없다")), "복원 거부 경고가 떴다: " + string.Join(" / ", warnings));
             Assert.AreEqual(0, warnings.Count(w => w.Contains("사라졌다")), "사라진 개수 경고가 떴다");
             Assert.AreEqual(0, Inv.TotalCount(ItemType.Atv) + Inv.TotalCount(ItemType.SmallTruck) + Inv.TotalCount(ItemType.LargeTruck), "서야 할 차량이 아이템으로 환수됐다");
@@ -1034,7 +1064,7 @@ namespace ProjectMine.Tests
         public IEnumerator 두_대가_함께_환수돼_인벤이_모자라도_차량_아이템은_둘_다_내용물보다_먼저_자리를_얻는다()
         {
             // 환수가 차량마다 "아이템 → 내용물" 을 차례로 하면(ATV → 소형 → 대형 순) 앞 차량의 내용물이 플레이어 인벤(18칸)을 다 써서 뒤 차량의 **아이템 자체**가 들어갈 자리가 없어 차를 통째로 잃는다.
-            // 아이템을 전부 먼저 돌려준 뒤 내용물을 돌려준다 — 차는 사라지면 안 된다. 내용물이 인벤에 다 못 들어가 사라지는 경로 자체는 설계 결정 사항이라 그대로 두고, 사라진 개수를 경고에 남기는 것만 지킨다.
+            // 아이템을 전부 먼저 돌려준 뒤 내용물을 돌려준다 — 차는 사라지면 안 된다. 넘친 내용물은 금고에 보존한다.
             StageThree(out var atv, out var small, out var large);
             small.Inventory.Clear();
             large.Inventory.Clear();
@@ -1071,24 +1101,19 @@ namespace ProjectMine.Tests
             Assert.AreEqual(Inv.SlotCount, Inv.UsedSlots(), "인벤은 가득 차야 한다 (들어갈 수 있는 만큼은 넣는다)");
             Assert.AreEqual(1600, Inv.TotalCount(ItemType.CopperOre), "차량 아이템 2칸을 빼고 남은 16칸이 소형의 구리로 찬다");
             Assert.AreEqual(0, Inv.TotalCount(ItemType.IronOre), "대형의 철은 들어갈 칸이 없다");
-            // 사라진 개수가 경고에 정확히 적힌다 — 들어간 개수 + 사라진 개수 = 차량 내용물
-            var ms = Regex.Match(smallWarning ?? "", @"내용물 (\d+)개를 인벤으로 돌렸다.*자리가 없어 (\d+)개는 사라졌다");
-            var ml = Regex.Match(largeWarning ?? "", @"내용물 (\d+)개를 인벤으로 돌렸다.*자리가 없어 (\d+)개는 사라졌다");
-            Assert.IsTrue(ms.Success, $"소형 경고에 사라진 개수가 없다: {smallWarning}");
-            Assert.IsTrue(ml.Success, $"대형 경고에 사라진 개수가 없다: {largeWarning}");
-            Assert.AreEqual(1600, int.Parse(ms.Groups[1].Value)); Assert.AreEqual(100, int.Parse(ms.Groups[2].Value));
-            Assert.AreEqual(0, int.Parse(ml.Groups[1].Value)); Assert.AreEqual(1000, int.Parse(ml.Groups[2].Value));
-            StringAssert.DoesNotContain("아이템이 없거나 자리 없음", smallWarning, "소형 차량 아이템이 돌아갔는데 경고는 사라졌다고 한다");
-            StringAssert.DoesNotContain("아이템이 없거나 자리 없음", largeWarning, "대형 차량 아이템이 돌아갔는데 경고는 사라졌다고 한다");
+            Assert.AreEqual(1100, load.RecoveryStoredItems);
+            Assert.AreEqual(0, load.RecoveryPendingItems);
+            Assert.AreEqual(100, Yard.Boxes.Sum(v => v.Inventory.TotalCount(ItemType.CopperOre)));
+            Assert.AreEqual(1000, Yard.Boxes.Sum(v => v.Inventory.TotalCount(ItemType.IronOre)));
             yield return null;
         }
 
         [UnityTest]
-        public IEnumerator 트럭이_서야_할_자리를_설치물이_막고_있으면_환수되고_상자는_그대로_선다_발자국_반지름_1점30_안쪽_열도_막는다(
+        public IEnumerator 트럭이_서야_할_자리를_설치물이_막으면_근처로_옮기고_상자는_그대로_선다_발자국_반지름_1점30_안쪽_열도_막는다(
             [Values(VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
         {
             // 3단계 ATV 시험(차량이_서야_할_자리를_설치물이_막고_있으면…)의 트럭판. 트럭을 칸 경계(정수 x, z)에 세우면 발자국 반지름 1.275 가 중심에서 칸 가장자리까지 1.0 인 열까지 걸친다 —
-            // ATV 의 0.85 였다면 안 닿는 칸이다. 그 칸에 상자가 있는 파일을 불러오면 트럭이 거부되고 환수돼야 한다.
+            // ATV 의 0.85 였다면 안 닿는 칸이다. 그 칸에 상자가 있는 파일을 불러오면 트럭은 빈 자리로 옮겨야 한다.
             string name = VehicleSpec.DisplayName(kind);
             var v = PlaceVehicle(kind, kind == VehicleKind.SmallTruck ? new Vector3(-47.9f, 0f, 41f) : new Vector3(-56.9f, 0f, 41f), 90f);
             v.Inventory.Add(ItemType.CopperOre, 250);
@@ -1105,26 +1130,24 @@ namespace ProjectMine.Tests
             file.machines.boxes = file.machines.boxes.Concat(new[] { new BoxSave { cellX = cell.x, cellY = cell.y, cellZ = cell.z, tier = 0, slotTypes = new int[0], slotCounts = new int[0] } }).ToArray();
             WriteFile(file);
 
-            LogAssert.Expect(LogType.Warning, new Regex($"{name}.*놓을 수 없다.*상자.*있는 칸이다.*인벤으로 돌렸다"));
             var load = LoadNow();
-
-            Debug.Log($"[검증] 복원 vs 설치물 칸 — {name} @ {foot:0.00}, 중심에서 1.0m 떨어진 칸 {cell} 의 상자: 복원 {load.RestoredVehicles} / 환수 {load.ReturnedVehicles}, 인벤: {name} {Inv.TotalCount(ItemDatabase.ItemOf(kind))} 구리 {Inv.TotalCount(ItemType.CopperOre)} 금 {Inv.TotalCount(ItemType.GoldOre)}");
             Assert.IsTrue(load.Ok, load.Message);
-            Assert.AreEqual(0, load.RestoredVehicles);
-            Assert.AreEqual(1, load.ReturnedVehicles);
-            Assert.IsTrue(Yard.HasObstacleAt(cell), "무대: 그 칸에 상자가 복원됐어야 한다");
-            Assert.IsFalse(Garage.IsPlaced(kind), "설치물 칸에 걸친 트럭이 섰다");
-            Assert.AreEqual(1, Inv.TotalCount(ItemDatabase.ItemOf(kind)), "트럭 아이템이 환수되지 않았다");
-            Assert.AreEqual(250, Inv.TotalCount(ItemType.CopperOre));
-            Assert.AreEqual(7, Inv.TotalCount(ItemType.GoldOre));
-            Assert.AreEqual(0, v.Inventory.TotalCount(), "치워진 트럭 안에 내용물이 남았다 (복제)");
+            Assert.AreEqual(1, load.RestoredVehicles);
+            Assert.AreEqual(1, load.RelocatedVehicles);
+            Assert.AreEqual(0, load.ReturnedVehicles);
+            Assert.IsTrue(Yard.HasObstacleAt(cell));
+            Assert.IsTrue(v.IsPlaced);
+            Assert.That(Vector3.Distance(v.Foot, foot), Is.InRange(0.5f, 4.1f));
+            Assert.AreEqual(0, Inv.TotalCount(ItemDatabase.ItemOf(kind)));
+            Assert.AreEqual(250, v.Inventory.TotalCount(ItemType.CopperOre));
+            Assert.AreEqual(7, v.Inventory.TotalCount(ItemType.GoldOre));
             yield return null;
         }
 
         // ═══ 구버전 거부 · 탑승 ═══
 
         [UnityTest]
-        public IEnumerator v14_v15_파일은_세_대가_서_있어도_거부하고_월드_차량_인벤을_안_건드린다([Values(14, 15)] int oldVersion)
+        public IEnumerator v14_v15_v16_파일은_세_대가_서_있어도_거부하고_월드_차량_인벤을_안_건드린다([Values(14, 15, 16)] int oldVersion)
         {
             StageThree(out var atv, out var small, out var large);
             var vehicles = new[] { atv, small, large };
@@ -1145,7 +1168,7 @@ namespace ProjectMine.Tests
             Assert.AreEqual(LoadStatus.VersionMismatch, load.Status);
             Assert.AreEqual(oldVersion, load.FileVersion);
             StringAssert.Contains(oldVersion.ToString(), load.Message);
-            StringAssert.Contains("16", load.Message);
+            StringAssert.Contains(SaveVersion.Expected.ToString(), load.Message);
             Assert.AreEqual(revision, bootstrap.World.Revision, "거부했는데 월드가 다시 생성됐다");
             Assert.AreEqual(3, bootstrap.World.EntranceStage, "거부했는데 입구 단계가 바뀌었다");
             Assert.AreEqual(3, Garage.PlacedCount, "거부했는데 차량이 치워졌다");

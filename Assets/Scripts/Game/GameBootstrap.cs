@@ -305,7 +305,7 @@ namespace ProjectMine.Game
             if (Vehicles != null)
             {
                 Cheats.VehicleAt = Vehicles.OverlapsBounds;                 // 차가 선 자리는 F7 이 안 파고 F9 광맥도 안 놓는다
-                Cheats.VehiclePlaced = kind => Vehicles.IsPlaced(kind);     // F8 이 "이미 있으면 안 준다" 를 땅에 설치된 차량까지 센다
+                Cheats.VehiclePlaced = kind => Vehicles.IsPlaced(kind) || Vehicles.HasStoredVehicleItem(kind);
             }
 
             // 곡괭이 1/2/3 은 DebugCheats 가 PickaxeRack 을 거쳐 처리한다.
@@ -501,7 +501,7 @@ namespace ProjectMine.Game
             // 상점이 "수레가 설치돼 있는가" 를 물을 수 있게 연결한다 — 인벤에 없어도 설치돼 있으면 두 대째를 막는다.
             Shop.CartPlaced = () => Yard != null && Yard.CartPlaced;
             // 차량도 같다 — 종류당 한 대라 인벤에 있든 땅에 있든 더 못 산다 ("보유 중").
-            Shop.VehiclePlaced = kind => Vehicles != null && Vehicles.IsPlaced(kind);
+            Shop.VehiclePlaced = kind => Vehicles != null && (Vehicles.IsPlaced(kind) || Vehicles.HasStoredVehicleItem(kind));
 
             WireEntrance();
 

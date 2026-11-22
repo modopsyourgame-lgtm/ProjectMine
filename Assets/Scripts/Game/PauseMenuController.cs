@@ -238,7 +238,7 @@ namespace ProjectMine.Game
             {
                 AfterLoad?.Invoke();
                 if (view != null)
-                    view.ShowStatus($"불러왔다 — 되돌린 표본 {report.RestoredSamples:N0}개" +
+                    view.ShowStatus($"{report.Message} — 되돌린 표본 {report.RestoredSamples:N0}개" +
                                     (report.RestoredMaterialSamples > 0 ? $", 되돌린 재질 표본 {report.RestoredMaterialSamples:N0}개" : ""));
             }
             else if (view != null)

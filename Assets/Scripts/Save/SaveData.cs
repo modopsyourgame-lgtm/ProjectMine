@@ -72,6 +72,9 @@ namespace ProjectMine.Save
         /// </summary>
         public VehicleSave[] vehicles = Array.Empty<VehicleSave>();
 
+        // 상점 주변에 놓을 금고 자리가 모두 차 있을 때 보관할 차량 물품 (v17).
+        public InventorySave vehicleRecovery = new InventorySave();
+
         /// <summary>
         /// 이 파일을 저장할 때의 "처음 상태 지형" 지문 (16진수 문자열, TerrainGenerator.Fingerprint).
         /// 델타는 그 지형 위의 변화분이라 생성 규칙(광석 덩어리 분포·밀도 규약 등)이 바뀌면 다른 지형 위에 얹힌다 —
@@ -420,7 +423,7 @@ namespace ProjectMine.Save
         /// 2 — 광산수레(위치 + 인벤 20칸 + 보유 여부) 추가.
         /// 1 — 첫 형식. 플레이어 / 경제 / 인벤 / 곡괭이 / 복셀 델타.
         /// </summary>
-        public const int CurrentVersion = 16;
+        public const int CurrentVersion = 17;
 
         /// <summary>
         /// 슬롯은 하나면 충분하다 (SPEC 10장).

@@ -901,7 +901,7 @@ namespace ProjectMine.Tests
         [Test]
         public void 버전_15_파일은_거부한다_16이_지금_버전이다()
         {
-            Assert.AreEqual(16, SaveFormat.CurrentVersion);
+            Assert.GreaterOrEqual(SaveFormat.CurrentVersion, SaveVersion.EntranceStage);
             var file = SaveSystem.Capture(world, null, null, null, null, null, null, out _);
             file.version = 15;
             File.WriteAllText(tempPath, JsonUtility.ToJson(file, prettyPrint: true));
@@ -910,7 +910,7 @@ namespace ProjectMine.Tests
             Assert.AreEqual(LoadStatus.VersionMismatch, read.Status);
             Assert.AreEqual(15, read.FileVersion);
             Assert.IsNull(loaded);
-            StringAssert.Contains("15", read.Message); StringAssert.Contains("16", read.Message);
+            StringAssert.Contains("15", read.Message); StringAssert.Contains(SaveVersion.Expected.ToString(), read.Message);
 
             int revision = world.Revision;
             var load = SaveSystem.Load(world, null, null, null, null, null, null, tempPath);

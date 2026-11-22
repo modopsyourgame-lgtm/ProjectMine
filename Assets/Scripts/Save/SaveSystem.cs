@@ -44,7 +44,11 @@ namespace ProjectMine.Save
         public int RestoredVeinOverrides;     // v15 치트 광맥 원점 표
         public int RestoredEntranceStage;     // v16 입구 확장 단계 (월드를 복원했을 때만; 아니면 0)
         public int RestoredVehicles;          // v16 땅에 다시 세운 차량 수
-        public int ReturnedVehicles;          // v16 놓을 수 없어 차량 아이템 + 내용물을 인벤으로 돌린 차량 수
+        public int ReturnedVehicles;          // 설치 대신 차량 물품을 환수한 차량 수
+        public int RelocatedVehicles;
+        public int RecoveryVaults;
+        public int RecoveryStoredItems;
+        public int RecoveryPendingItems;
         public int FileVersion;
         public double Milliseconds;
         public string Message;
@@ -161,6 +165,17 @@ namespace ProjectMine.Save
             }
 
             CaptureVehicles(file, vehicles);
+            if (vehicles != null && vehicles.PendingRecovery.Count > 0)
+            {
+                var recovery = vehicles.PendingRecovery;
+                file.vehicleRecovery.slotTypes = new int[recovery.Count];
+                file.vehicleRecovery.slotCounts = new int[recovery.Count];
+                for (int i = 0; i < recovery.Count; i++)
+                {
+                    file.vehicleRecovery.slotTypes[i] = (int)recovery[i].Type;
+                    file.vehicleRecovery.slotCounts[i] = recovery[i].Count;
+                }
+            }
 
             delta = world != null
                 ? VoxelDelta.Encode(world)
@@ -198,7 +213,7 @@ namespace ProjectMine.Save
         /// 땅에 설치된 차량만 (발 위치 · yaw · 인벤). 인벤에 든 차량은 플레이어 인벤 배열에 아이템으로 실린다. 종류 순서(ATV, 소형, 대형)로 써서 같은 상태는 같은 파일이다.
         /// 달리는 중에 저장해도 그 프레임의 위치가 그대로 찍힌다 — 속도는 저장하지 않으므로 불러오면 선 채다.
         /// **단 공중이면**(낙하·큰 점프 중) 마지막으로 땅에 닿았던 자리를 찍는다(<see cref="VehicleYard.SaveFootOf"/>) — 공중 좌표를 찍으면 불러올 때 "바닥이 필요하다" 로 거부돼
-        /// 트럭 내용물(최대 10,000개)이 플레이어 인벤(1,800개)으로 환수되며 넘친 만큼 사라진다. 자동 저장은 아무 때나 걸린다.
+        /// 근처 재배치나 환수 절차가 필요해진다. 자동 저장은 아무 때나 걸린다.
         /// </summary>
         static void CaptureVehicles(SaveFile file, VehicleYard vehicles)
         {
@@ -662,71 +677,142 @@ namespace ProjectMine.Save
             return list;
         }
 
-        /// <summary>
-        /// 차량 복원. 월드의 차량을 **항상 먼저 전부 치우고**(파일에 차량이 없어도 — 저장 후에 꺼낸 차량이 남으면 안 된다) 파일의 것을 하나씩 세운다.
-        /// 놓을 수 없으면(벽에 묻힘 · 바닥 없음 · 설치물 칸 · 다른 차량 · 위치 손상) 차량 아이템과 안에 든 것을 인벤으로 돌린다 — 산 물건은 사라지지 않는다 (수레 복원 선례).
-        /// </summary>
-        static void RestoreVehicles(VehicleYard vehicles, List<VehicleSave> entries, Inventory inventory, ref LoadReport report)
+        static bool HasValidVehiclePose(VehicleSave save) =>
+            float.IsFinite(save.posX) && float.IsFinite(save.posY) && float.IsFinite(save.posZ) && float.IsFinite(save.yaw);
+
+        static Vector3 SavedVehicleFoot(VehicleSave save) => new Vector3(save.posX, save.posY, save.posZ);
+
+        static void RestoreVehicles(VehicleYard vehicles, MachineYard yard, List<VehicleSave> entries,
+                                    Inventory inventory, InventorySave pending, ref LoadReport report)
         {
             vehicles.Clear();
-
-            List<(VehicleKind kind, VehicleSave save, string reason)> refused = null;
-            foreach (var s in entries)
+            var refused = new List<(VehicleSave save, string reason)>();
+            // 유효한 원래 자리를 전부 먼저 복원한다. 재배치가 뒤 차량의 원래 자리를 선점하지 않는다.
+            foreach (var save in entries)
             {
-                var kind = (VehicleKind)s.kind;
-                var foot = new Vector3(s.posX, s.posY, s.posZ);
-                string reason = null;
-                bool seated = false;
-                if (!float.IsFinite(foot.x) || !float.IsFinite(foot.y) || !float.IsFinite(foot.z) || !float.IsFinite(s.yaw))
-                    reason = "위치가 손상됐다";
-                else
-                    seated = vehicles.Restore(kind, foot, s.yaw, s.slotTypes ?? Array.Empty<int>(), s.slotCounts ?? Array.Empty<int>(), out reason);
+                var kind = (VehicleKind)save.kind;
+                string reason = "위치가 손상됐다";
+                if (HasValidVehiclePose(save) &&
+                    vehicles.Restore(kind, SavedVehicleFoot(save), save.yaw, save.slotTypes, save.slotCounts, out reason))
+                {
+                    report.RestoredVehicles++;
+                    continue;
+                }
+                refused.Add((save, reason));
+            }
 
-                if (seated) { report.RestoredVehicles++; continue; }
+            var recovered = new List<Inventory.Slot>();
+            var toReturn = new List<(VehicleSave save, string reason)>();
+            foreach (var (save, reason) in refused)
+            {
+                var kind = (VehicleKind)save.kind;
+                if (HasValidVehiclePose(save) &&
+                    vehicles.RestoreNearby(kind, SavedVehicleFoot(save), save.yaw, save.slotTypes, save.slotCounts, out var foot))
+                {
+                    report.RestoredVehicles++;
+                    report.RelocatedVehicles++;
+                    Debug.Log($"[세이브] {VehicleSpec.DisplayName(kind)} 근처 복원 — {SavedVehicleFoot(save):0.00} → {foot:0.00} ({reason})");
+                    continue;
+                }
+                toReturn.Add((save, reason));
+            }
 
-                (refused ??= new List<(VehicleKind, VehicleSave, string)>()).Add((kind, s, reason));
+            // 모든 차량 아이템에 먼저 인벤 자리를 준 뒤 화물을 돌린다.
+            foreach (var (save, _) in toReturn)
+                ReturnItem(ItemDatabase.ItemOf((VehicleKind)save.kind), 1, inventory, recovered);
+
+            foreach (var (save, reason) in toReturn)
+            {
+                var kind = (VehicleKind)save.kind;
+                var cargo = new Inventory(VehicleSpec.SlotCount(kind));
+                cargo.Restore(save.slotTypes, save.slotCounts);
+                int moved = 0;
+                foreach (var slot in cargo.Contents())
+                    moved += ReturnItem(slot.Type, slot.Count, inventory, recovered);
+
                 report.ReturnedVehicles++;
+                Debug.LogWarning($"[세이브] {VehicleSpec.DisplayName(kind)}을(를) {SavedVehicleFoot(save):0.0} 에 놓을 수 없다 ({reason}) — "
+                    + $"차량과 내용물을 환수했다. 내용물 {moved}개를 인벤으로 돌렸다");
             }
-            if (refused == null) return;
 
-            // 환수는 두 단계다: ① 거부된 차량의 **아이템을 전부 먼저** ② 그다음 내용물. 차량마다 "아이템 → 내용물" 을 차례로 하면 앞 차량(ATV → 소형 → 대형 순)의 내용물이
-            // 플레이어 인벤(18칸)을 다 써 버려 뒤 차량의 **아이템 자체**가 들어갈 자리가 없어져 차를 통째로 잃는다. 차는 사라지면 안 된다 — 내용물보다 먼저 자리를 얻는다.
-            var itemBack = new int[refused.Count];
-            for (int i = 0; i < refused.Count; i++)
+            int previousSlots = Math.Min(pending?.slotTypes?.Length ?? 0, pending?.slotCounts?.Length ?? 0);
+            if (previousSlots > 0)
             {
-                var item = ItemDatabase.ItemOf(refused[i].kind);
-                itemBack[i] = inventory != null && item != ItemType.None ? inventory.Add(item, 1) : 0;
+                var previous = new Inventory(previousSlots);
+                previous.Restore(pending.slotTypes, pending.slotCounts);
+                recovered.AddRange(previous.Contents());
             }
-            for (int i = 0; i < refused.Count; i++)
-                ReturnVehicleContents(refused[i].kind, refused[i].save, inventory, refused[i].reason, itemBack[i]);
+            if (recovered.Count > 0)
+                StoreVehicleRecovery(vehicles, yard, recovered, ref report);
         }
 
-        /// <summary>
-        /// 놓을 수 없는 차량의 내용물을 인벤으로 돌린다 (그 차량의 칸 수로 만든 <see cref="Inventory"/> 에 풀어서). 차량 아이템은 <see cref="RestoreVehicles"/> 가 이미 먼저 돌려줬다
-        /// (<paramref name="itemBack"/> = 들어간 개수 0/1). 자리가 모자라면 몇 개가 사라졌는지 경고에 남긴다.
-        /// </summary>
-        static void ReturnVehicleContents(VehicleKind kind, VehicleSave s, Inventory inventory, string reason, int itemBack)
+        static int ReturnItem(ItemType type, int count, Inventory inventory, List<Inventory.Slot> recovery)
         {
-            string name = VehicleSpec.DisplayName(kind);
-            var foot = new Vector3(s.posX, s.posY, s.posZ);
-            if (inventory == null)
-            {
-                Debug.LogWarning($"[세이브] {name}을(를) {foot:0.0} 에 놓을 수 없다 ({reason}) — 돌려줄 인벤이 없어 사라진다");
-                return;
-            }
+            int moved = inventory?.Add(type, count) ?? 0;
+            if (moved < count) recovery.Add(new Inventory.Slot { Type = type, Count = count - moved });
+            return moved;
+        }
 
-            int back = itemBack;
-            var tmp = new Inventory(VehicleSpec.SlotCount(kind));
-            tmp.Restore(s.slotTypes, s.slotCounts);
-            int moved = 0, lost = 0;
-            foreach (var slot in tmp.Contents())
+        public const int RecoveryShopRadius = 8;
+        static readonly List<Vector3Int> RecoveryCells = BuildRecoveryCells();
+
+        static List<Vector3Int> BuildRecoveryCells()
+        {
+            Vector3 door = SurfaceWorld.ShopDoorPoint;
+            var cells = new List<Vector3Int>();
+            for (int x = (int)door.x - RecoveryShopRadius; x < (int)door.x + RecoveryShopRadius; x++)
+            for (int z = (int)door.z - RecoveryShopRadius; z < (int)door.z + RecoveryShopRadius; z++)
             {
-                int n = inventory.Add(slot.Type, slot.Count);
-                moved += n;
-                lost += slot.Count - n;
+                var cell = new Vector3Int(x, 0, z);
+                Vector3 offset = (Vector3)cell + new Vector3(0.5f, 0f, 0.5f) - door;
+                // 상점 정문으로 이어지는 중앙 4m를 비운다.
+                if (Mathf.Abs(offset.z) >= 2f && offset.sqrMagnitude <= RecoveryShopRadius * RecoveryShopRadius &&
+                    SurfaceWorld.IsGroundCell(cell) && SurfaceWorld.StructureAt(cell) == null)
+                    cells.Add(cell);
             }
-            Debug.LogWarning($"[세이브] {name}을(를) {foot:0.0} 에 놓을 수 없다 ({reason}) — 차량{(back == 1 ? "" : "(아이템이 없거나 자리 없음, 사라짐)")}과 내용물 {moved}개를 인벤으로 돌렸다"
-                             + (lost > 0 ? $" (자리가 없어 {lost}개는 사라졌다)" : ""));
+            cells.Sort((a, b) =>
+            {
+                var center = new Vector3(0.5f, 0f, 0.5f);
+                int byDistance = ((Vector3)a + center - door).sqrMagnitude.CompareTo(((Vector3)b + center - door).sqrMagnitude);
+                if (byDistance != 0) return byDistance;
+                int byX = a.x.CompareTo(b.x);
+                return byX != 0 ? byX : a.z.CompareTo(b.z);
+            });
+            return cells;
+        }
+
+        static void StoreVehicleRecovery(VehicleYard vehicles, MachineYard yard, List<Inventory.Slot> items, ref LoadReport report)
+        {
+            StorageBox vault = null;
+            int nextCell = 0;
+            foreach (var slot in items)
+            {
+                int remaining = slot.Count;
+                while (remaining > 0)
+                {
+                    if (vault != null)
+                    {
+                        int stored = vault.Inventory.Add(slot.Type, remaining);
+                        report.RecoveryStoredItems += stored;
+                        remaining -= stored;
+                        if (remaining == 0) break;
+                    }
+
+                    vault = null;
+                    while (yard != null && nextCell < RecoveryCells.Count && vault == null)
+                    {
+                        var cell = RecoveryCells[nextCell++];
+                        if (!yard.CanInstallBox(cell, out _)) continue;
+                        vault = yard.RestoreBox(cell, 90f, StorageTier.Vault);
+                        if (vault != null) report.RecoveryVaults++;
+                    }
+
+                    if (vault != null) continue;
+                    vehicles.PendingRecovery.Add(new Inventory.Slot { Type = slot.Type, Count = remaining });
+                    report.RecoveryPendingItems += remaining;
+                    break;
+                }
+            }
         }
 
         static LoadReport FingerprintMismatch(LoadReport report, SaveFile file)
@@ -926,15 +1012,19 @@ namespace ProjectMine.Save
                 if (vehicles != null)
                 {
                     Physics.SyncTransforms();   // Generate 가 방금 만든 지형 콜라이더를 아래 설치 판정 질의가 보게 한다
-                    RestoreVehicles(vehicles, vehicleEntries, inventory, ref report);
+                    RestoreVehicles(vehicles, yard, vehicleEntries, inventory, file.vehicleRecovery, ref report);
                 }
 
                 watch.Stop();
                 report.Milliseconds = watch.Elapsed.TotalMilliseconds;
                 report.Message = "불러왔다";
+                if (report.RecoveryStoredItems > 0)
+                    report.Message += $" · 상점 옆 금고에 차량 물품 {report.RecoveryStoredItems:N0}개 보관";
+                if (report.RecoveryPendingItems > 0)
+                    report.Message += $" · 차량 물품 {report.RecoveryPendingItems:N0}개 보관 대기. 상점 옆 자리를 비운 뒤 저장하고 불러오면 금고에 옮긴다";
                 Debug.Log($"[세이브] 불러오기 완료 — 되돌린 표본 {report.RestoredSamples:N0}개, 재질 표본 {report.RestoredMaterialSamples:N0}개, " +
                           $"치트 광맥 {report.RestoredVeinOverrides}개, 입구 {report.RestoredEntranceStage}단계, 차량 {report.RestoredVehicles}대" +
-                          (report.ReturnedVehicles > 0 ? $"(인벤으로 환수 {report.ReturnedVehicles}대)" : "") +
+                          (report.ReturnedVehicles > 0 ? $"(환수 {report.ReturnedVehicles}대)" : "") +
                           $", {report.Milliseconds:0.0} ms\n        {report.Path}");
                 return report;
             }

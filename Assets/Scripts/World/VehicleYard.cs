@@ -197,6 +197,74 @@ namespace ProjectMine.World
             return true;
         }
 
+        public const int RestoreSearchRadius = 4;
+        public const float RestoreSearchHeight = 1.5f;
+        static readonly List<Vector2Int> RestoreOffsets = BuildRestoreOffsets();
+
+        static List<Vector2Int> BuildRestoreOffsets()
+        {
+            var offsets = new List<Vector2Int>();
+            for (int x = -RestoreSearchRadius; x <= RestoreSearchRadius; x++)
+            for (int z = -RestoreSearchRadius; z <= RestoreSearchRadius; z++)
+                if (x * x + z * z <= RestoreSearchRadius * RestoreSearchRadius)
+                    offsets.Add(new Vector2Int(x, z));
+
+            offsets.Sort((a, b) =>
+            {
+                int byDistance = a.sqrMagnitude.CompareTo(b.sqrMagnitude);
+                if (byDistance != 0) return byDistance;
+                int byX = a.x.CompareTo(b.x);
+                return byX != 0 ? byX : a.y.CompareTo(b.y);
+            });
+            return offsets;
+        }
+
+        // 저장 위치와 비슷한 층에서만 바닥을 찾는다. 공중 좌표 아래 멀리 있는 굴까지 떨어뜨리지 않는다.
+        internal bool RestoreNearby(VehicleKind kind, Vector3 savedFoot, float yaw, int[] types, int[] counts, out Vector3 foot)
+        {
+            var v = Get(kind);
+            if (v != null && !v.IsPlaced)
+            {
+                int mask = PhysicsLayers.VehicleMask();
+                foreach (Vector2Int offset in RestoreOffsets)
+                {
+                    Vector3 from = savedFoot + new Vector3(offset.x, RestoreSearchHeight, offset.y);
+                    if (!Physics.Raycast(from, Vector3.down, out var ground, 2f * RestoreSearchHeight, mask, QueryTriggerInteraction.Ignore))
+                        continue;
+
+                    Vector3 candidate = FootFor(kind, ground.point, ground.normal);
+                    Vector3 difference = candidate - savedFoot;
+                    float distanceSquared = difference.x * difference.x + difference.z * difference.z;
+                    if (Mathf.Abs(difference.y) > RestoreSearchHeight || distanceSquared > RestoreSearchRadius * RestoreSearchRadius)
+                        continue;
+                    if (!CheckSeat(v, candidate, false, 0f, out _)) continue;
+
+                    Place(v, candidate, yaw);
+                    v.Inventory.Restore(types, counts);
+                    foot = candidate;
+                    return true;
+                }
+            }
+            foot = default;
+            return false;
+        }
+
+        // 보관 공간이 비면 다음 불러오기에서 일반 금고에 담는다. 그전에는 세이브가 보존한다.
+        internal readonly List<Inventory.Slot> PendingRecovery = new List<Inventory.Slot>();
+
+        // 판매나 치트가 보관 중인 차량을 다시 지급하지 않도록 한다.
+        public bool HasStoredVehicleItem(VehicleKind kind)
+        {
+            ItemType item = ItemDatabase.ItemOf(kind);
+            foreach (var slot in PendingRecovery)
+                if (slot.Type == item) return true;
+
+            if (Machines != null)
+                foreach (var box in Machines.Boxes)
+                    if (box.Inventory.TotalCount(item) > 0) return true;
+            return false;
+        }
+
         /// <summary>복원 때 설치물 칸 판정에서 발자국 반지름에서 빼 주는 허용치 (m) — 모터의 설치물 침투 허용(0.5mm)보다 조금 크다.</summary>
         public const float RestoreObstacleTolerance = 0.0006f;
 
@@ -294,6 +362,7 @@ namespace ProjectMine.World
         /// <summary>전부 치운다 (세이브 불러오기 직전). 꺼 두고 내용물을 비운다 — 환수 없음(세이브가 진실이다). 타고 있던 사람은 먼저 내린다(<see cref="ReleaseRiders"/>).</summary>
         public void Clear()
         {
+            PendingRecovery.Clear();
             ReleaseRiders();
             for (int i = 0; i < vehicles.Length; i++)
             {
@@ -509,7 +578,7 @@ namespace ProjectMine.World
         /// <summary>
         /// **세이브가 찍을 발 위치.** 차가 지면 위(<see cref="FloorReach"/> 안)에 있으면 지금 발 위치 그대로이고, **공중이면**(낙하·큰 점프·가장자리를 넘는 중) 마지막으로 땅에 닿았던 자리
         /// (<see cref="Vehicle.LastGroundedFoot"/>)다. 공중 좌표를 그대로 찍으면 불러올 때 설치 판정 ③(바닥이 필요하다)에 걸려 차가 거부되고, 차량 아이템과 안에 든 내용물이 플레이어 인벤(18칸 = 1,800개)으로
-        /// 환수되는데 트럭 내용물(5,000/10,000개)은 거기 다 안 들어가 넘친 만큼 사라진다 — 하루(실시간 5분)마다 걸리는 자동 저장이 아무 때나 공중에서 찍힐 수 있어서 실제로 일어날 수 있는 길이다.
+        /// 환수되는데 차량은 근처 재배치나 내용을 옮기는 환수 절차를 거친다 — 하루(실시간 5분)마다 걸리는 자동 저장이 아무 때나 공중에서 찍힐 수 있어서 실제로 일어날 수 있는 길이다.
         /// </summary>
         public Vector3 SaveFootOf(Vehicle v)
         {

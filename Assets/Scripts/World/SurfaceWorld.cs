@@ -108,7 +108,7 @@ namespace ProjectMine.World
                               new Vector3(8f, 5f, 8f),
                               shopColor);
             ShopBuilding = shop.transform;
-            ShopDoor = new Vector3(ShopX + 4f, 0f, LaneZ);   // 광산 쪽 벽면
+            ShopDoor = ShopDoorPoint;   // 광산 쪽 벽면
         }
 
         // --- 광산 입구 ---
@@ -239,6 +239,8 @@ namespace ProjectMine.World
 
         // 상점 건물 박스(BuildShop 과 같은 상수). 중심 (ShopX, LaneZ), 가로세로 8 → x -74~-66, z 27~35 (끝 제외).
         const float ShopHalf = 4f;
+
+        public static Vector3 ShopDoorPoint => new Vector3(ShopX + ShopHalf, 0f, LaneZ);
 
         /// <summary>
         /// 이 칸을 차지한 지상 구조물의 이름. 없으면 null. 설치 판정(레일·컨베이어·상자·레버·하역장)이 y=0 칸마다 묻는다 —

@@ -26,5 +26,7 @@ namespace ProjectMine.Tests
 
         /// <summary>설치된 차량 배열(SaveFile.vehicles)이 들어온 버전. 입구 단계와 같은 16 에 얹혔다 — 현재 버전의 하한 점검용.</summary>
         public const int Vehicles = 16;
+
+        public const int VehicleRecovery = 17;
     }
 }
