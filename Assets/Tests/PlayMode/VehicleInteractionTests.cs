@@ -264,9 +264,13 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator Q_거부_사유마다_고스트는_빨강이고_Q는_사유를_알리며_아무것도_안_바뀐다_벽_바닥없음_설치물_플레이어_다른_차량()
+        public IEnumerator Q_지상_장애물마다_고스트는_빨강이고_Q는_사유를_알리며_아무것도_안_바뀐다()
         {
-            yield return BuildRoom();
+            var wall = new GameObject("Wall");
+            wall.transform.SetParent(bootstrap.transform);
+            wall.transform.position = new Vector3(-19.5f, 1.5f, 31.5f);
+            wall.AddComponent<BoxCollider>().size = new Vector3(1f, 3f, 5f);
+            yield return Settle();
             Inv.SetSlot(0, ItemType.Atv, 1);
             Hotbar.Select(0);
 
@@ -295,34 +299,29 @@ namespace ProjectMine.Tests
 
             var sb = new StringBuilder("[검증] Q 거부 사유 (고스트 빨강 · Q 안내 · 불변)\n");
 
-            // ① 벽: 동쪽 벽(x=56)에서 0.3m 떨어진 바닥 — 캡슐(반지름 0.81)이 벽에 박힌다
-            sb.AppendLine("        벽: " + Rejected("벽", new Vector3(51.5f, FloorY + 0.02f, 31.5f), new Vector3(55.7f, FloorY, 31.5f), VehicleYard.NoRoomReason));
+            sb.AppendLine("        벽: " + Rejected("벽", new Vector3(-24.5f, 0.02f, 31.5f), new Vector3(-20.3f, 0f, 31.5f), VehicleYard.NoRoomReason));
 
-            // ② 바닥 없음: 같은 동쪽 벽의 높은 곳(바닥에서 2.5m)
-            sb.AppendLine("        바닥 없음: " + Rejected("바닥 없음", new Vector3(52.5f, FloorY + 0.02f, 31.5f), new Vector3(56.0f, FloorY + 2.5f, 31.5f), VehicleYard.NoFloorReason));
-
-            // ③ 설치물: 상자가 선 칸의 바닥
             Inv.Add(ItemType.StorageBox, 1);
-            Assert.IsNotNull(Yard.InstallBox(new Vector3Int(45, FloorY, 31)), "무대: 상자");
-            string boxReason = Rejected("설치물", new Vector3(41.5f, FloorY + 0.02f, 31.5f), new Vector3(45.5f, FloorY, 31.5f), "있는 칸이다");
+            Assert.IsNotNull(Yard.InstallBox(new Vector3Int(-31, 0, 46)), "무대: 상자");
+            string boxReason = Rejected("설치물", new Vector3(-34.5f, 0.02f, 46.5f), new Vector3(-30.5f, 0f, 46.5f), "있는 칸이다");
             StringAssert.Contains("상자", boxReason);
             sb.AppendLine("        설치물: " + boxReason);
 
             // ④ 다른 차량: 소형 트럭 옆 (4단계: 트럭도 아이템이 있어 먼저 인벤에 쥔다 — 3단계에서는 아이템이 없어 야드로 직접 놓았다)
             Inv.Add(ItemType.SmallTruck, 1);
-            Assert.IsTrue(Garage.Install(VehicleKind.SmallTruck, new Vector3(46.5f, FloorY, 36.5f), 90f), "무대: 소형 트럭");
+            Assert.IsTrue(Garage.Install(VehicleKind.SmallTruck, new Vector3(-29.5f, 0f, 36.5f), 90f), "무대: 소형 트럭");
             Steps(40);
-            string truckReason = Rejected("다른 차량", new Vector3(44.5f, FloorY + 0.02f, 36.5f), new Vector3(48.55f, FloorY, 36.5f), "있는 자리다");
+            string truckReason = Rejected("다른 차량", new Vector3(-31.5f, 0.02f, 36.5f), new Vector3(-27.45f, 0f, 36.5f), "있는 자리다");
             StringAssert.Contains("소형 트럭", truckReason);
             sb.AppendLine("        다른 차량: " + truckReason);
 
             // ⑤ 플레이어: 선 자리 1.1m 앞 (몸이 겹친다)
-            sb.AppendLine("        플레이어: " + Rejected("플레이어", new Vector3(30.5f, FloorY + 0.02f, 28.5f), new Vector3(31.6f, FloorY, 28.5f), VehicleYard.PlayerReason));
+            sb.AppendLine("        플레이어: " + Rejected("플레이어", new Vector3(-45.5f, 0.02f, 28.5f), new Vector3(-44.4f, 0f, 28.5f), VehicleYard.PlayerReason));
             Debug.Log(sb.ToString());
 
             // 대조군: 비어 있는 바닥은 초록이고 Q 가 놓는다
-            PutPlayer(new Vector3(26.5f, FloorY + 0.02f, 28.5f), 90f);
-            Aim(new Vector3(30.5f, FloorY, 28.5f));
+            PutPlayer(new Vector3(-49.5f, 0.02f, 28.5f), 90f);
+            Aim(new Vector3(-45.5f, 0f, 28.5f));
             Assert.IsTrue(Interactor.TryGetPlan(out var ok));
             Assert.IsTrue(ok.Allowed, ok.Reason);
             Interactor.UpdateGhost();
@@ -332,39 +331,46 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator Q_입구_경사로_위에도_놓이고_지상_평면과_지형도_조준_출처가_계획에_남는다()
+        public IEnumerator Q_차량은_발과_놓을_자리가_지상일_때만_꺼낸다(
+            [Values(VehicleKind.Atv, VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
         {
-            Inv.SetSlot(0, ItemType.Atv, 1);
+            yield return BuildRoom();
+            Inv.SetSlot(0, ItemDatabase.ItemOf(kind), 1);
             Hotbar.Select(0);
+            const string reason = "차량은 지상에서만 꺼낼 수 있다";
 
-            // 입구 경사로 (프리미티브 박스, 29°): x 2→11 에서 y 0→-5, 폭 z 30~33. 위가 하늘로 열려 있다.
-            PutPlayer(new Vector3(0.8f, 0.02f, 31.5f), 90f);
-            Aim(new Vector3(4f, -5f * (4f - 2f) / 9f, 31.5f));   // 사거리 5m 안 (≈4.2m)
-            Assert.IsTrue(Interactor.TryGetPlan(out var plan));
-            Debug.Log($"[검증] Q 경사로 조준: 출처 {plan.VehicleSource}, 점 {plan.VehiclePoint:0.00}, 법선 {plan.VehicleNormal:0.00}, 허용 {plan.Allowed} {plan.Reason}");
-            Assert.AreEqual(SurfaceInteractor.AimSource.EntranceRamp, plan.VehicleSource, "무대: 경사로 박스를 조준해야 한다");
-            Assert.AreEqual(Mathf.Cos(Mathf.Atan(5f / 9f)), plan.VehicleNormal.y, 0.02f, "경사로 법선(29°)");
-            Assert.IsTrue(plan.Allowed, plan.Reason);
-            Interactor.UpdateGhost();
-            Assert.IsTrue(Ghost.Allowed);
+            void Reject(Vector3 foot, Vector3 target, SurfaceInteractor.AimSource source)
+            {
+                PutPlayer(foot);
+                Aim(target);
+                Assert.IsTrue(Interactor.TryGetPlan(out var plan));
+                Assert.IsTrue(plan.HasCell);
+                Assert.AreEqual(source, plan.VehicleSource);
+                Assert.IsFalse(plan.Allowed);
+                Assert.AreEqual(reason, plan.Reason);
+                Interactor.UpdateGhost();
+                Assert.IsTrue(Ghost.Visible);
+                Assert.IsFalse(Ghost.Allowed);
+                Assert.AreEqual(reason, Ghost.Reason);
 
-            Interactor.HandlePlace();
-            Assert.IsTrue(Garage.IsPlaced(K), "경사로 위에 못 놓았다");
-            Steps(60);
-            float rampY = -5f * (Atv.Foot.x - 2f) / 9f;
-            Debug.Log($"[검증] Q 경사로 설치: 발 {Atv.Foot:0.00} (경사로 면 y {rampY:0.00}), 접지 {Atv.Controller.isGrounded}, 속도 {Atv.Speed:0.00}");
-            Assert.IsTrue(Atv.Controller.isGrounded, "경사로에 얹혔어야 한다");
-            Assert.AreEqual(rampY, Atv.Foot.y, 0.35f, "경사로 면 위에 서야 한다");
-            Assert.Less(Mathf.Abs(Atv.Speed), 0.05f, "29° 경사에서 흘러내린다");
+                Hud.HideBlocker();
+                Interactor.HandlePlace();
+                Assert.AreEqual(reason, Hud.BlockerText);
+                Assert.IsFalse(Garage.IsPlaced(kind));
+                Assert.AreEqual(1, Inv.GetSlot(0).Count);
+                Debug.Log($"[검증] {VehicleSpec.DisplayName(kind)} Q: 발 y={foot.y:0.00}, 조준 y={plan.VehiclePoint.y:0.00} → {Hud.BlockerText}");
+            }
 
-            // 지상 평면 · 지형도 출처가 남는다
-            Garage.Remove(K);
-            PutPlayer(new Vector3(-40f, 0.02f, 46f), 90f);
+            Reject(new Vector3(26.5f, FloorY + 0.02f, 28.5f), new Vector3(30.5f, FloorY, 28.5f), SurfaceInteractor.AimSource.Terrain);
+            Reject(new Vector3(0.8f, 0.02f, 31.5f), new Vector3(4f, -5f * 2f / 9f, 31.5f), SurfaceInteractor.AimSource.EntranceRamp);
+            Reject(new Vector3(-40f, -0.65f, 46f), new Vector3(-36f, 0f, 46f), SurfaceInteractor.AimSource.GroundPlane);
+
+            PutPlayer(new Vector3(-40f, 0.02f, 46f));
             Aim(new Vector3(-36f, 0f, 46f));
-            Interactor.TryGetPlan(out var ground);
-            Debug.Log($"[검증] Q 지상 조준 출처: {ground.VehicleSource} (점 {ground.VehiclePoint:0.00})");
-            Assert.IsTrue(ground.VehicleSource == SurfaceInteractor.AimSource.GroundPlane || ground.VehicleSource == SurfaceInteractor.AimSource.Terrain);
-            yield return null;
+            Assert.IsTrue(Interactor.TryGetPlan(out var ground) && ground.Allowed, ground.Reason);
+            Interactor.HandlePlace();
+            Assert.IsTrue(Garage.IsPlaced(kind));
+            Assert.AreEqual(0, Inv.GetSlot(0).Count);
         }
 
         [UnityTest]

@@ -728,12 +728,15 @@ namespace ProjectMine.Player
 
                 case PlaceableKind.Vehicle:
                 {
-                    // 칸이 아니라 조준한 **점**에 놓는다 — 지형 · 지상 평면 · 입구 경사로 어느 쪽이든 TryGetAim 이 점·법선을 준다. 방향은 시선.
+                    // 지표의 맞닿는 면(y=0)에서 조준·물리 오차 2cm만 허용한다. 카메라가 아니라 플레이어의 발 높이를 본다.
+                    const float surfaceTolerance = 0.02f;
+                    const string surfaceOnlyReason = "차량은 지상에서만 꺼낼 수 있다";
+                    bool belowSurface = transform.position.y < -surfaceTolerance;
                     // (default 로 새면 차량이 상자 설치로 가 버린다 — 이 case 가 없으면 InstallBox 가 불린다.)
                     if (vehicles == null || !TryGetAim(out var aim))
                     {
                         plan.Allowed = false;
-                        plan.Reason = vehicles == null ? "차량 야드가 없다" : AimReason;
+                        plan.Reason = belowSurface ? surfaceOnlyReason : vehicles == null ? "차량 야드가 없다" : AimReason;
                         return true;
                     }
                     plan.HasCell = true;
@@ -742,7 +745,14 @@ namespace ProjectMine.Player
                     plan.VehicleNormal = aim.Normal;
                     plan.VehicleSource = aim.Source;
                     plan.VehicleYaw = transform.eulerAngles.y;
-                    bool ok = vehicles.CanInstall((VehicleKind)pick.Variant, aim.Point, aim.Normal, plan.VehicleYaw, out string why);
+                    var kind = (VehicleKind)pick.Variant;
+                    if (belowSurface || aim.Point.y < -surfaceTolerance
+                        || VehicleYard.FootFor(kind, aim.Point, aim.Normal).y < -surfaceTolerance)
+                    {
+                        plan.Reason = surfaceOnlyReason;
+                        return true;
+                    }
+                    bool ok = vehicles.CanInstall(kind, aim.Point, aim.Normal, plan.VehicleYaw, out string why);
                     plan.Allowed = ok && plan.Stock > 0;
                     plan.Reason = ok ? null : why;
                     return true;

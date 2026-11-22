@@ -282,7 +282,11 @@ namespace ProjectMine.Tests
         public IEnumerator Q_트럭은_ATV_보다_넓은_자리가_필요하다_같은_자리에서_ATV_는_되고_트럭은_벽_천장_플레이어_사유로_거부된다(
             [Values(VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
         {
-            yield return BuildRoom();
+            var wallCollider = new GameObject("Wall");
+            wallCollider.transform.SetParent(bootstrap.transform);
+            wallCollider.transform.position = new Vector3(-19.5f, 1.5f, 31.5f);
+            wallCollider.AddComponent<BoxCollider>().size = new Vector3(1f, 3f, 5f);
+            yield return Settle();
             float rAtv = VehicleSpec.ControllerRadius(VehicleKind.Atv), rTruck = VehicleSpec.ControllerRadius(kind);
             Assert.Greater(rTruck, rAtv + 0.2f, "무대: 트럭이 ATV 보다 훨씬 굵어야 한다");
             Inv.SetSlot(0, ItemDatabase.ItemOf(kind), 1);
@@ -290,9 +294,9 @@ namespace ProjectMine.Tests
             var sb = new StringBuilder($"[검증] Q 거부 — {Name(kind)} 는 ATV 보다 넓은 자리가 필요하다 (CC 반지름 ATV {rAtv:0.000} / 트럭 {rTruck:0.000})\n");
 
             // ① 벽: 동쪽 벽에서 1.1m 앞은 ATV에만 벽 여유가 있다.
-            Vector3 wallSpot = new Vector3(54.9f, FloorY, 31.5f);
+            Vector3 wallSpot = new Vector3(-21.1f, 0f, 31.5f);
             Assert.IsTrue(Garage.CanInstall(VehicleKind.Atv, wallSpot, 90f, out string atvWhy), $"대조군: 같은 자리에 ATV 는 놓여야 한다 — {atvWhy}");
-            PutPlayer(new Vector3(51.5f, FloorY + 0.02f, 31.5f), 90f);
+            PutPlayer(new Vector3(-24.5f, 0.02f, 31.5f), 90f);
             Aim(wallSpot);
             Assert.IsTrue(Interactor.TryGetPlan(out var wall));
             Assert.IsTrue(wall.HasCell, "무대: 조준 점이 있어야 한다");
@@ -312,12 +316,12 @@ namespace ProjectMine.Tests
             // ② 천장: 높이 2.5m에서 ATV는 앉고 트럭은 천장에 닿는다.
             var slab = new GameObject("Ceiling");
             slab.transform.SetParent(bootstrap.transform);
-            slab.transform.position = new Vector3(32f, FloorY + 2.75f, 32f);
+            slab.transform.position = new Vector3(-44f, 2.75f, 32f);
             slab.AddComponent<BoxCollider>().size = new Vector3(8f, 0.5f, 8f);
             yield return Settle();
-            Vector3 roofSpot = new Vector3(32f, FloorY, 32f);
+            Vector3 roofSpot = new Vector3(-44f, 0f, 32f);
             Assert.IsTrue(Garage.CanInstall(VehicleKind.Atv, roofSpot, 90f, out atvWhy), $"대조군: 낮은 천장 밑에 ATV 는 놓여야 한다 — {atvWhy}");
-            PutPlayer(new Vector3(28.6f, FloorY + 0.02f, 32f), 90f);   // 슬래브(x 28~36) 가장자리 밑 — 키 1.7m 는 천장 2.5m 밑에 선다
+            PutPlayer(new Vector3(-47.4f, 0.02f, 32f), 90f);   // 슬래브(x -48~-40) 가장자리 밑 — 키 1.7m 는 천장 2.5m 밑에 선다
             Aim(roofSpot);
             Assert.IsTrue(Interactor.TryGetPlan(out var roof));
             Assert.IsFalse(roof.Allowed, "트럭이 높이 2.5m 천장 밑에 놓인다고 나왔다");
@@ -327,8 +331,8 @@ namespace ProjectMine.Tests
             // ③ 서 있는 플레이어: 선 자리에서 1.5m 앞. ATV는 되고 트럭은 겹친다.
             Object.Destroy(slab);
             yield return Settle();
-            PutPlayer(new Vector3(40.5f, FloorY + 0.02f, 31.5f), 90f);
-            Vector3 nearPlayer = new Vector3(42.0f, FloorY, 31.5f);
+            PutPlayer(new Vector3(-35.5f, 0.02f, 46.5f), 90f);
+            Vector3 nearPlayer = new Vector3(-34.0f, 0f, 46.5f);
             Assert.IsTrue(Garage.CanInstall(VehicleKind.Atv, nearPlayer, 90f, out atvWhy), $"대조군: 플레이어 1.5m 앞에 ATV 는 놓여야 한다 — {atvWhy}");
             Aim(nearPlayer);
             Assert.IsTrue(Interactor.TryGetPlan(out var close));
@@ -337,8 +341,8 @@ namespace ProjectMine.Tests
             sb.AppendLine($"        플레이어 1.5m 앞: ATV 허용 / {Name(kind)} \"{close.Reason}\"");
 
             // 대조군: 넓은 빈 바닥은 초록이고 Q 가 놓는다
-            PutPlayer(new Vector3(26.5f, FloorY + 0.02f, 28.5f), 90f);
-            Aim(new Vector3(31f, FloorY, 28.5f));
+            PutPlayer(new Vector3(-49.5f, 0.02f, 28.5f), 90f);
+            Aim(new Vector3(-45f, 0f, 28.5f));
             Assert.IsTrue(Interactor.TryGetPlan(out var ok));
             Assert.IsTrue(ok.Allowed, ok.Reason);
             Interactor.HandlePlace();
