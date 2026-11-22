@@ -195,6 +195,8 @@ namespace ProjectMine.World
         public float VerticalVelocity { get; private set; }
         public Vector3 GroundNormal { get; private set; } = Vector3.up;
         public bool Blocked { get; private set; }
+
+        public Vector3Int? BlockingInstallCell { get; private set; }
         public CollisionFlags LastFlags { get; private set; }
 
         // ── 진단 ──
@@ -385,6 +387,7 @@ namespace ProjectMine.World
             Vector3 startPos = t.position;
             Vector3 dirH = planar.sqrMagnitude > 1e-8f ? planar.normalized : Vector3.zero;
             obstacleContact = false;
+            BlockingInstallCell = null;
             assistAccepted = false;
 
             UpdateStepOffset(dirH);
@@ -842,7 +845,7 @@ namespace ProjectMine.World
             for (int i = 0; i < n; i++)
             {
                 LastFlags |= cc.Move(piece);
-                if (Obstacle != null) ResolveObstacles();
+                if (Obstacle != null) ResolveObstacles(piece);
                 if (hasOthers) ResolveVehicles();
             }
         }
@@ -885,7 +888,7 @@ namespace ProjectMine.World
         /// 발자국 원(반지름 r+skin)과 겹치는 설치물 칸을 칸 AABB 의 최근접점으로 밀어낸다. 설치물은 높이와 무관하게 **칸 전체 높이의 벽** 이다.
         /// 밀어내기도 cc.Move 를 거친다 (지형 스윕을 같이 받는다). 4번 안에 못 풀면 ObstacleUnresolved 를 센다.
         /// </summary>
-        void ResolveObstacles()
+        void ResolveObstacles(Vector3 movement)
         {
             float rho = P.Radius + P.SkinWidth;
             for (int pass = 0; pass < 4; pass++)
@@ -897,6 +900,7 @@ namespace ProjectMine.World
 
                 float bestPen = 0f;
                 Vector3 bestPush = Vector3.zero;
+                Vector3Int bestCell = default;
                 for (int cx = x0; cx <= x1; cx++)
                 for (int cz = z0; cz <= z1; cz++)
                 {
@@ -906,17 +910,18 @@ namespace ProjectMine.World
                     float d = Mathf.Sqrt(dx * dx + dz * dz);
                     if (d >= rho) continue;
 
-                    bool occupied = false;
-                    for (int cy = y0; cy <= y1 && !occupied; cy++)
+                    int cy = y0;
+                    for (; cy <= y1; cy++)
                     {
                         ObstacleQueries++;
-                        occupied = Obstacle(new Vector3Int(cx, cy, cz));
+                        if (Obstacle(new Vector3Int(cx, cy, cz))) break;
                     }
-                    if (!occupied) continue;
+                    if (cy > y1) continue;
 
                     float pen = rho - d;
                     if (pen <= bestPen) continue;
                     bestPen = pen;
+                    bestCell = new Vector3Int(cx, cy, cz);
                     if (d > 1e-4f) bestPush = new Vector3(dx / d, 0f, dz / d) * pen;
                     else
                     {
@@ -931,6 +936,8 @@ namespace ProjectMine.World
                 if (bestPen <= 0.0005f) return;
                 ObstaclePushes++;
                 obstacleContact = true;
+                if (Vector3.Dot(bestPush, movement) < 0f)
+                    BlockingInstallCell ??= bestCell;
                 cc.Move(bestPush);
             }
             ObstacleUnresolved++;

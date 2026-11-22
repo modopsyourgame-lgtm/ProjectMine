@@ -101,6 +101,7 @@ namespace ProjectMine.EditorTools
             public Vector3 LookAt;
             public float Fov = 60f;
             public Action Prepare;     // 촬영 직전 (표시기 놓기 등)
+            public Action<Camera> PrepareCamera;
             public Action Cleanup;     // 촬영 직후
         }
 
@@ -131,6 +132,7 @@ namespace ProjectMine.EditorTools
             ("vehicle_surface", BuildVehicleSurfaceScene),
             ("vehicle_truck_door", BuildTruckDoorScene),
             ("vehicle_truck_blocked", BuildTruckBlockedScene),
+            ("vehicle_truck_obstacle_hint", BuildTruckObstacleHintScene),
             ("vehicle_truck_tunnel", () => BuildVehicleTunnelScene(VehicleKind.LargeTruck, "88", "vehicle_truck_tunnel")),
             ("vehicle_fleet", BuildVehicleFleetScene),
         };
@@ -167,6 +169,7 @@ namespace ProjectMine.EditorTools
                         foreach (var shot in scene.Shots)
                         {
                             shot.Prepare?.Invoke();
+                            shot.PrepareCamera?.Invoke(cam);
                             cam.fieldOfView = shot.Fov;
                             Shoot(cam, outputDir, shot.File, shot.Position, shot.LookAt, shot.Caption);
                             shot.Cleanup?.Invoke();
@@ -1438,6 +1441,59 @@ namespace ProjectMine.EditorTools
                 Caption = $"같은 소형 트럭을 경사로(x=7.2) 위에서 본 모습 — 트럭 뒷면 너머로 문이 가려진다. {size}",
             });
             return s;
+        }
+
+        static TerrainScene BuildTruckObstacleHintScene()
+        {
+            var scene = NewEntranceVehicleScene("vehicle_truck_obstacle_hint", EntranceStages.Last, out var surface);
+            var machinesGo = new GameObject("MachineYard");
+            machinesGo.transform.SetParent(scene.Root.transform, false);
+            var machines = machinesGo.AddComponent<MachineYard>();
+            machines.world = scene.World;
+            machines.boxMaterial = surface.CreateUnlitMaterial(new Color(0.52f, 0.40f, 0.24f));
+            machines.BindConveyors(surface);
+            var cell = new Vector3Int(SurfaceWorld.TrenchEndX + 2, (int)EntranceStages.FloorY, SurfaceWorld.TrenchMinZ);
+            if (machines.InstallBox(cell) == null)
+                throw new InvalidOperationException($"입구 상자를 {cell}에 설치하지 못했다");
+
+            const VehicleKind kind = VehicleKind.LargeTruck;
+            var start = new Vector3(-4f, VehicleSpec.SkinWidth(kind), EntranceStages.CenterZ);
+            var truck = SpawnVehicle(scene, surface, kind, start, 90f);
+            var vehicles = truck.GetComponentInParent<VehicleYard>();
+            vehicles.Machines = machines;
+            truck.Seat(start, 90f);
+            for (int i = 0; i < 600; i++)
+            {
+                truck.Input = new VehicleInput { Move = Vector2.up, LookYawDeg = 90f };
+                vehicles.Step(1f / 60f);
+            }
+            if (!truck.Blocked || truck.Motor.BlockingInstallCell != cell)
+                throw new InvalidOperationException($"촬영 무대에서 트럭이 입구 상자에 막히지 않았다. 차 위치 {truck.Foot}");
+
+            var interactor = machinesGo.AddComponent<ProjectMine.Player.SurfaceInteractor>();
+            interactor.enabled = false;
+            interactor.yard = machines;
+            string hint = interactor.VehicleDriveHelp(truck);
+            var hudGo = new GameObject("EntranceBlockerHUD");
+            hudGo.transform.SetParent(scene.Root.transform, false);
+            var hud = hudGo.AddComponent<HudView>();
+            hud.Bind(new Finances(), null);
+
+            scene.Shots.Add(new ShotSpec
+            {
+                File = "90_vehicle_truck_obstacle_hint.png",
+                Position = truck.Foot + new Vector3(-2.6f, 5f, 0.8f),
+                LookAt = (Vector3)cell + new Vector3(0.5f, 0.6f, 0.5f),
+                Fov = 64f,
+                PrepareCamera = camera =>
+                {
+                    hud.UseCameraSpace(camera);
+                    hud.ShowBlocker(hint);
+                    Canvas.ForceUpdateCanvases();
+                },
+                Caption = hint,
+            });
+            return scene;
         }
 
         /// <summary>

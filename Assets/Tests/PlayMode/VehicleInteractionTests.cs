@@ -1358,6 +1358,57 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
+        public IEnumerator 트럭이_입구_설치물에_막히면_운전_HUD에_이름과_칸이_나온다(
+            [Values(VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
+        {
+            bootstrap.Finances.Earn(30000);
+            for (int stage = 2; stage <= EntranceStages.Last; stage++)
+                Assert.IsTrue(bootstrap.Shop.TryBuyEntrance(out string reason), reason);
+            yield return Settle();
+
+            // 가장자리 차선의 상자도 트럭을 막는다.
+            var cell = new Vector3Int(SurfaceWorld.TrenchEndX + 2, (int)EntranceStages.FloorY, SurfaceWorld.TrenchMinZ);
+            Inv.Add(ItemType.StorageBox, 1);
+            var box = Yard.InstallBox(cell);
+            Assert.IsNotNull(box);
+            Inv.Add(ItemDatabase.ItemOf(kind), 1);
+            float z = EntranceStages.CenterZ;
+            Assert.IsTrue(Garage.Install(kind, new Vector3(-4f, 0f, z), 90f));
+            var truck = Garage.Get(kind);
+            PutPlayer(new Vector3(-6f, 0.02f, z), 90f);
+            Interactor.HandleRideToggle();
+            Assert.IsTrue(Player.IsRidingVehicle);
+            Player.RestoreLook(90f, 0f);
+            for (int i = 0; i < 600; i++)
+            {
+                Interactor.UpdateVehicleInput(Vector2.up);
+                Garage.Step(Dt);
+            }
+            Assert.IsTrue(truck.Blocked);
+            Assert.AreEqual(cell, truck.Motor.BlockingInstallCell);
+
+            Interactor.enabled = true;
+            yield return null;
+            Interactor.enabled = false;
+            string expected = $"{DriveHint}   입구 {cell} 상자가 막고 있다";
+            Assert.AreEqual(expected, Hud.BlockerText);
+            Debug.Log($"[검증] {truck.DisplayName} 입구 막힘 HUD: {Hud.BlockerText} ({truck.Foot:0.00})");
+
+            Assert.IsTrue(Yard.RemoveBox(box));
+            for (int i = 0; i < 160 && truck.Foot.x < 17f; i++)
+            {
+                Interactor.UpdateVehicleInput(Vector2.up);
+                Garage.Step(Dt);
+            }
+            Assert.GreaterOrEqual(truck.Foot.x, 17f);
+            Assert.IsFalse(truck.Blocked);
+            Interactor.enabled = true;
+            yield return null;
+            Interactor.enabled = false;
+            Assert.AreEqual(DriveHint, Hud.BlockerText);
+        }
+
+        [UnityTest]
         public IEnumerator 모달이_열리면_운전_입력은_0이고_차는_마찰로_서서히_선다_Update_경로도_같다()
         {
             var v = PlaceAtv(new Vector3(-30f, 0f, 46f), 90f);

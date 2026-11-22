@@ -5,6 +5,58 @@
 
 ---
 
+## 2026-11-23 — 2단계 입구 막힘 안내 (terrain-density)
+
+### 1. 만든 것
+
+| 파일 | 변경 |
+|---|---|
+| `VehicleMotor.cs`, `SurfaceInteractor.cs` | 밀어내기를 일으킨 설치물 칸을 기존 스톨 판정과 운전 HUD에 연결 |
+| `VehicleInteractionTests.cs`, `MineValidation.cs`, `SPEC.md` | 실제 두 트럭의 입구 HUD 회귀와 배치 스크린샷 |
+
+### 2. 설계 판단과 이유
+
+- 입구 범위는 경사로가 끝나는 x=11부터 문 끝 x=18.5 직전까지, 기존 세 차선 z=30~32다. 차량 진행을 거스른 밀어내기에 실제로 쓰인 칸에서 기존 설치물 이름을 읽는다. 지형 벽과 차량 자체의 막힘은 기존 안내 문구를 쓴다.
+- 화면에 같은 설치물 안내가 이어지는 동안 문구를 재사용한다. 장애물 질의 횟수와 밀어내기 판정은 종전과 같다.
+
+### 3. 성능
+
+- 장애물 순회에서 기존에 선택한 칸을 저장한다. 이름 조회와 문구 갱신은 운전 HUD의 해당 막힘 때만 일어난다.
+
+### 4. 직접 검증한 것
+
+- 전체 EditMode 437/437, PlayMode 937/937, C# 컴파일 오류·경고 0건.
+- 소형·대형 트럭 모두 (13, -5, 30) 상자에 막혀 발 (11.92, -4.95, 31.72) 정지 후 HUD `입구 (13, -5, 30) 상자가 막고 있다` 표시. 상자를 철거한 뒤 x=17까지 통과하고 기본 운전 안내 복귀. 일반 벽 안내 회귀 통과.
+- 배치 촬영 `90_vehicle_truck_obstacle_hint.png`에서 설치물 이름과 칸 좌표가 보이는 HUD를 확인했다.
+
+### 5. 조절 가능한 값
+
+- 표시 범위는 기존 `SurfaceWorld`의 착지와 차선, `EntranceStages`의 문 끝에서 읽는다.
+
+### 6. 안 만든 것
+
+- 별도 UI 패널, 충돌 규칙 변경, 상점 패널 변경.
+
+### 7. 실행 방법
+
+- 3단계 입구 착지부 한 차선에 상자를 놓고 바깥에서 트럭에 F로 타서 W로 접근한다. HUD에서 이름과 칸을 확인한다.
+
+### 8. 검증 재실행 명령
+
+```powershell
+.\Tools\run-tests-mirror.ps1 -Platform EditMode
+.\Tools\run-tests-mirror.ps1 -Platform PlayMode
+$env:SHOT_ONLY = 'vehicle_truck_obstacle_hint'
+.\Tools\run-tests-mirror.ps1 -Shots -ShotMethod RunTerrainValidation
+```
+
+### 9. 미해결
+
+- 설치물 때문에 입구가 막히는 규칙은 유지된다. 세이브 복원 보존은 3단계에서 적용한다.
+
+---
+
+
 ## 2026-11-23 — 1단계 차량 몸체와 드릴 갱도 (terrain-density)
 
 ### 1. 만든 것

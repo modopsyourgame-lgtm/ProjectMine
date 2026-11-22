@@ -181,7 +181,7 @@ namespace ProjectMine.Player
                     // 방금 낸 사유(낙하 구제 등)는 붙잡아 둔 시간 동안 상시 운전 안내가 덮지 않는다 — 덮으면 사용자는 아무 이유도 못 읽는다.
                     // (탑승을 시작할 때 낡은 사유는 지운다: BeginVehicleRide)
                     bool noticeHeld = explicitNoticeFrame == Time.frameCount || Time.unscaledTime < explicitNoticeUntil;
-                    if (hud != null && !noticeHeld) hud.ShowBlocker(drivenVehicle.Blocked ? VehicleDriveBlockedHint : VehicleDriveHint);
+                    if (hud != null && !noticeHeld) hud.ShowBlocker(VehicleDriveHelp(drivenVehicle));
                 }
                 else
                 {
@@ -2918,6 +2918,30 @@ namespace ProjectMine.Player
 
         const string VehicleDriveHint = "[W/A/S/D] 운전   [F] 하차";
         const string VehicleDriveBlockedHint = "[W/A/S/D] 운전   [F] 하차   (막혔다)";
+
+        Vector3Int lastDrivingBlockerCell;
+        string lastDrivingBlockerName;
+        string lastDrivingBlockerHint;
+
+        public string VehicleDriveHelp(Vehicle vehicle)
+        {
+            if (!vehicle.Blocked) return VehicleDriveHint;
+            if (vehicle.Kind == VehicleKind.Atv || vehicle.Motor.BlockingInstallCell is not Vector3Int cell || yard == null)
+                return VehicleDriveBlockedHint;
+            if (cell.x < SurfaceWorld.TrenchEndX || cell.x >= EntranceStages.DigEndX ||
+                cell.z < SurfaceWorld.TrenchMinZ || cell.z > SurfaceWorld.TrenchMaxZ || !yard.HasObstacleAt(cell))
+                return VehicleDriveBlockedHint;
+
+            string name = yard.BlockingInstallName(cell);
+            if (name == null) return VehicleDriveBlockedHint;
+            if (lastDrivingBlockerCell != cell || lastDrivingBlockerName != name)
+            {
+                lastDrivingBlockerCell = cell;
+                lastDrivingBlockerName = name;
+                lastDrivingBlockerHint = $"{VehicleDriveHint}   입구 {cell} {Korean.Subject(name)} 막고 있다";
+            }
+            return lastDrivingBlockerHint;
+        }
         const string VehicleRideOnlyHint = "[F] 탑승";
         static readonly string[] VehicleInteractHints = BuildVehicleInteractHints();
 
