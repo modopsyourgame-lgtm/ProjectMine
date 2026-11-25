@@ -2,6 +2,14 @@
 
 이 저장소에서 작업하는 에이전트가 지켜야 할 규칙이다. 어느 컴퓨터에서 이어서 작업하든 여기 적힌 대로 일한다.
 
+## 인계 규칙
+
+- 작업 시작 시 [HANDOFF.md](HANDOFF.md)를 가장 먼저 읽는다. 이어서 이 파일과 필요한 SPEC 장을 읽는다.
+- 단계 하나를 커밋할 때마다 HANDOFF의 **1. 현재 상태**와 **2. 진행 중인 작업**을 같은 커밋에서 갱신한다. 사용 한도로 도중에 끊길 수 있으므로 작업 끝까지 미루지 않는다.
+- 현재 상태에 작업 날짜와 도구(Claude Code 또는 코덱스), 브랜치, 커밋, 검증 결과, 세이브 버전을 적는다. 작성 중인 커밋의 해시는 `git log -1`로 확인하도록 적고, 직전 기준과 앞서 완료한 단계는 실제 해시로 남긴다.
+- 작업이 끝나면 **5. 지금까지 한 일**, **6. 다음 할 일**, **7. 미해결·이월 목록**, **8. 결정 기록**도 갱신한다.
+- 중간에 멈춰야 하면 미커밋 변경이 있어도 작업 중이던 내용, 마지막 검증과 실패 원인, 다음에 할 일을 HANDOFF에 적고 커밋한다. 이번 작업에서 만든 깨진 코드 변경을 되돌린 뒤 인계 기록을 커밋한다. 사용자의 기존 변경에는 손대지 않는다.
+
 ## 환경
 
 Unity 6000.3.14f1, URP 17.3.0, Input System 1.19.0 (activeInputHandler: 1 = New Input System 전용).
@@ -45,9 +53,7 @@ SPEC.md 도 갱신**한다 (코드와 사양서가 따로 노는 순간 SPEC 은
 - `Unity.exe` 는 GUI 서브시스템이라 PowerShell 에서 그냥 `&` 로 부르면 기다리지 않고 바로 반환된다.
   `run-tests-mirror.ps1` 은 내부에서 `Start-Process -PassThru` + `WaitForExit()` 로 이미 처리해 뒀다 —
   직접 Unity 배치모드를 부를 일이 있으면 같은 방식을 써라.
-- 2026-11-04 `terrain-density`(4단계 트럭 끝, 커밋 6f7e24a) 기준 EditMode 437 + PlayMode 923 = 1,360개 전부 통과, `[Ignore]` 0.
-  (그 사이 B-2 끝 57c1f4e 938 → 입구 확장 b2ef731 1,008 → ATV d333a7e 1,180 → 트럭 6f7e24a 1,360.)
-  이 숫자는 바뀐다 — 진실은 항상 방금 돌린 결과이지 이 문서가 아니다.
+- 최근 전체 테스트 수와 검증 기준 커밋은 HANDOFF 1절에 기록한다. 과거 단계별 결과는 DEVLOG에서 확인한다.
 - **병렬로 Unity 를 여럿 돌릴 땐 서로 다른 `-MirrorPath`/`-LogDir` 를 줘라** (같은 미러를 같이 쓰면 Library 락이 충돌한다).
   새 미러의 첫 실행은 전부 새로 임포트해서 8분쯤 걸린다. 프레임 시간을 재는 테스트는 다른 Unity 가 CPU 를 나눠 쓰면
   10~30ms 로 튄다(측정은 조용할 때 다시).
@@ -57,8 +63,7 @@ SPEC.md 도 갱신**한다 (코드와 사양서가 따로 노는 순간 SPEC 은
 ## `terrain-density` 브랜치 (B-1 밀도 지형 + B-2 설치물 이식) 에서 알아둘 것
 
 이 브랜치는 지형을 1m 블록에서 밀도 기반 둥근 지형으로 바꾼 3단계 대공사 중 B-1(지형)과 B-2(설치물 12종 이식, 평탄화 도구, 굴착 보호,
-세이브 재질 변화분)를 끝냈다 (SPEC.md 20장). 그 위에 **광산 입구 3단계 확장(SPEC 21장)과 차량 3종 — ATV·소형 트럭·대형 트럭(SPEC 22장)** 도 끝냈다
-(2026-11-04, DEVLOG 최상단 항목). 사용자의 Play 판정(평탄화 감각·라인 까는 흐름·입구 크기·운전감·차량 운반)을 기다리는 중이다. master 는 안 건드렸다.
+세이브 재질 변화분)를 끝냈다 (SPEC.md 20장). 그 위에 **광산 입구 3단계 확장(SPEC 21장)과 차량 3종 — ATV·소형 트럭·대형 트럭(SPEC 22장)**을 구현하고 차량 한계 수정 6단계를 완료했다. 현재 플레이 확인과 병합 상태는 HANDOFF 2절에 기록한다.
 
 - **설치물은 광산 안에서도 놓인다.** 지형이 답하는 부분(칸이 비었나, 바닥이 단단한가, 평평한가)은 `Voxel/PlacementGround.cs` 한 곳이다.
   울퉁불퉁한 바닥은 평탄화 도구(`Voxel/TerrainFlattener.cs`)로 다듬는다. 설치물이 선 칸과 그 바로 아래 지지 칸은 곡괭이·드릴·평탄화가
@@ -69,11 +74,10 @@ SPEC.md 도 갱신**한다 (코드와 사양서가 따로 노는 순간 SPEC 은
   `BlockType` 이 재질 ID 다. 테스트에서 정수 1m 칸 무대가 필요하면 `Assets/Tests/Support` 의 `CellStage` 를 EditMode·PlayMode 가 같이 쓴다.
   균질한 지형은 EditMode 는 `TerrainTestHelpers`, PlayMode 는 `MiningRig`/`MovementRig`/`AimRig`(둘은 어셈블리가 달라 서로 못 쓰지만 대부분 Support 에
   위임한다). 지지 소실 무대는 보호를 우회해야 하므로 `CellStage.ClearCell(world, cell + down)` 처럼 밀도를 직접 쓴다.
-- 세이브는 v16(밀도 구간 + 재질 변화분 구간 + 치트 광맥 원점 표 + `entranceStage` + `vehicles[]`, 15 이하는 거부) + 파일 이름 `save01-density.json` — master 의
-  `save01.json`(v13)과 섞이지 않는다(`SaveFormat.CurrentVersion` 이 진실 — 버전이 오르면 `Tests/Support/SaveVersion.cs` 와 리터럴 버전 시험도 같이 올린다).
+- 세이브 버전과 파일명은 HANDOFF 1절을 본다. 형식은 `SaveFormat.CurrentVersion`과 SPEC 22-8이 기준이다. 버전이 오르면 `Tests/Support/SaveVersion.cs`와 리터럴 버전 시험도 같이 올린다.
 - **입구 확장:** 착지 끝 벽(x=15)에 파는 "문"(`World/EntranceStages.cs` 표 + `Voxel/EntranceExpander.cs` 원자적 plan/apply, 상점 `Shop.ExpandEntrance`).
-  거부 우선순위·세이브·F7 은 SPEC 21장. 입구 단계는 "공식 통로" 기준이라 드릴 직굴·Q 설치로 우회된다(알려진 구멍).
-- **차량:** 수치는 전부 `World/VehicleSpec.cs` 한 곳(충돌 몸체 = 명세 폭 × 0.85 — 사용자 결정 대기 항목, SPEC 22-7). `Vehicle`(몸체·인벤) · `VehicleMotor`(이동) ·
+  거부 우선순위·세이브·F7은 SPEC 21장. 입구 단계는 공식 통로 기준이다. Q로 차량을 꺼내는 곳은 지상이고, 차가 들어갈 크기로 직접 판 굴의 주행은 허용한다.
+- **차량:** 수치는 `World/VehicleSpec.cs` 기준이다. 시각·충돌 치수는 같고 트럭은 폭 2.5m·높이 3.0m다(SPEC 22-7). `Vehicle`(몸체·인벤) · `VehicleMotor`(이동) ·
   `VehicleYard`(설치·철거·복원)는 수레 API 와 **병렬 경로**다(수레 테스트 약 270곳을 안 건드리려고). 종류당 한 대, `VehicleKind` 값은 세이브 값이다.
   테스트에서 실제 트럭이 필요하면 `VehicleTruck*Tests` 를 본보기로 삼는다(스탠드인 CC 가 아니라 부트스트랩이 만든 차량).
 - `[Ignore]` 된 테스트는 없다(`TestVeinCheatTests` 는 B-2 에서 살아났다).
