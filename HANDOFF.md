@@ -15,7 +15,7 @@
 | 인계 문서 도입 시 검증 | 2026-11-25, 같은 게임 소스. 미러 패키지 캐시 복구 후 EditMode 436/437, PlayMode 943/944로 각 한 건이 180초 제한을 넘겼다. 암반 굴착·2단계 입구 통과를 각각 단독 재실행해 9/9·1/1 통과했다. |
 | 세이브 | **v17**, `save01-density.json`. v16 이하는 거부한다. 기준은 `SaveFormat.CurrentVersion`과 SPEC 22-8. 기존 master의 v13 `save01.json`과 파일이 분리돼 있다. |
 | `master` | `4c77ba0`(2e-2 후속 언로더, 블록 지형, 세이브 v13)에 멈춰 있다. B-1 이후 작업은 전부 `terrain-density`에만 있다. 병합 전까지 master에 커밋하지 않는다. |
-| 저장소·위치 | GitHub 비공개 `modopsyourgame-lgtm/ProjectMine`. 로컬 `C:\Unity\ProjectMine`. Unity 6000.3.14f1, URP. 사용자는 컴퓨터를 옮겨 다닐 수 있으므로 시작 시 `git fetch` 후 원격과 같은지 먼저 확인한다. |
+| 저장소·위치 | GitHub 비공개 `modopsyourgame-lgtm/ProjectMine`. 로컬 `D:\Unity\ProjectMine`. Unity 6000.3.14f1, URP. 사용자는 컴퓨터를 옮겨 다닐 수 있으므로 시작 시 `git fetch` 후 원격과 같은지 먼저 확인한다. |
 
 # 2. 진행 중인 작업
 
