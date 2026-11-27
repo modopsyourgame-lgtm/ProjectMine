@@ -265,13 +265,12 @@ namespace ProjectMine.Tests
 
             var body = v.transform.Find("Body");
             Debug.Log($"[검증] Q 설치 ({Name(kind)}): 조준 점 {plan.VehiclePoint:0.00} 법선 {plan.VehicleNormal:0.00}, 예상 발 {expectedFoot:0.00} → 실제 발 {v.Foot:0.00}, 시선 yaw {lookYaw:0.0} → 차체 yaw {v.HeadingDeg:0.0}, " +
-                      $"고스트 중심 {ghostCenter:0.000} vs 실물 상자 중심 {body.position:0.000} (상자 크기 {body.localScale}), 핫바 {Inv.GetSlot(0).Count}개, 상자 설치물 {Yard.BoxCount}개");
+                      $"고스트 중심 {ghostCenter:0.000} vs 차량 모델 중심 {body.position:0.000}, 핫바 {Inv.GetSlot(0).Count}개, 상자 설치물 {Yard.BoxCount}개");
             Assert.AreEqual(expectedFoot.x, v.Foot.x, 0.05f);
             Assert.AreEqual(expectedFoot.z, v.Foot.z, 0.05f);
             Assert.AreEqual(expectedFoot.y, v.Foot.y, 0.1f);
             Assert.AreEqual(0f, Mathf.Abs(Mathf.DeltaAngle(lookYaw, v.HeadingDeg)), 0.5f, "차체 방향이 시선 방향이 아니다");
-            Assert.AreEqual(new Vector3(2.5f, 3f, 2.5f), body.localScale, "자리표시자 크기가 명세와 다르다");
-            Assert.Less(Vector3.Distance(ghostCenter, body.position), 0.12f, "고스트 자리와 실물 상자 자리가 다르다");
+            Assert.Less(Vector3.Distance(ghostCenter, body.position), 0.12f, "고스트 자리와 차량 모델 자리가 다르다");
             Assert.AreEqual(0, Inv.GetSlot(0).Count, "아이템 한 개를 소비해야 한다");
             Assert.AreEqual(0, Inv.TotalCount(item));
             Assert.AreEqual(0, Yard.BoxCount, "PlaceableKind.Vehicle 이 default(상자) 설치로 샜다");

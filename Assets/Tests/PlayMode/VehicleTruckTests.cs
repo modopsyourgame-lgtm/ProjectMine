@@ -931,7 +931,7 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 몸통_색은_명세_색이고_게임이_실제_Body_렌더러_재질에_그_색을_입힌다_종류마다()
+        public IEnumerator 차량_모델에_종류별_색_텍스처를_적용한다()
         {
             // 명세 값을 문자 그대로 못 박는다: ATV 초록 / 소형 트럭 주황 / 대형 트럭 짙은 빨강. 서로 다르기만 하면 어떤 색이든 통과하던 EditMode 시험(Distinct)을 보강한다.
             var literal = new Dictionary<VehicleKind, Color>
@@ -943,20 +943,18 @@ namespace ProjectMine.Tests
             foreach (var kind in AllKinds)
             {
                 var body = Garage.Get(kind).transform.Find("Body");
-                Assert.IsNotNull(body, $"{Name(kind)}: Body 상자가 없다");
-                var renderer = body.GetComponent<Renderer>();
-                Assert.IsNotNull(renderer, $"{Name(kind)}: Body 렌더러가 없다");
+                Assert.IsNotNull(body, $"{Name(kind)}: Body가 없다");
+                var renderer = body.GetComponentInChildren<MeshRenderer>(true);
+                Assert.IsNotNull(renderer, $"{Name(kind)}: 모델 렌더러가 없다");
                 var material = renderer.sharedMaterial;
-                Assert.IsNotNull(material, $"{Name(kind)}: Body 재질이 없다 (색이 안 입혀졌다)");
-                Color applied = material.HasProperty("_BaseColor") ? material.GetColor("_BaseColor") : material.GetColor("_Color");
+                Assert.IsNotNull(material, $"{Name(kind)}: 모델 재질이 없다");
+                Assert.IsNotNull(material.mainTexture, $"{Name(kind)}: 모델 색 텍스처가 없다");
+                Assert.AreEqual($"{kind}_BaseColor", material.mainTexture.name);
+                Assert.GreaterOrEqual(material.mainTexture.width, 1024);
+                Assert.AreEqual(Color.white, material.color, "텍스처 색은 재질에서 중복 착색하지 않는다");
                 Color spec = VehicleSpec.BodyColor(kind);
-                Debug.Log($"[검증] 몸통 색 — {Name(kind)}: 명세 ({spec.r:0.00}, {spec.g:0.00}, {spec.b:0.00}) / 재질 ({applied.r:0.00}, {applied.g:0.00}, {applied.b:0.00}) / 문자 그대로 기대 ({literal[kind].r:0.00}, {literal[kind].g:0.00}, {literal[kind].b:0.00})");
-                foreach (var (label, c) in new[] { ("명세", spec), ("재질", applied) })
-                {
-                    Assert.AreEqual(literal[kind].r, c.r, 1e-3f, $"{Name(kind)} {label} 색 R");
-                    Assert.AreEqual(literal[kind].g, c.g, 1e-3f, $"{Name(kind)} {label} 색 G");
-                    Assert.AreEqual(literal[kind].b, c.b, 1e-3f, $"{Name(kind)} {label} 색 B");
-                }
+                Assert.AreEqual(literal[kind], spec, $"{Name(kind)}: 기본 명세색");
+                Debug.Log($"[검증] {Name(kind)} 텍스처 {material.mainTexture.name}: {material.mainTexture.width}x{material.mainTexture.height}");
             }
             // 사용자 명세 말: 소형 주황(빨강 높고 녹색 중간, 파랑 낮음) / 대형 어두운 빨강(전부 어둡고 빨강이 지배)
             Color orange = VehicleSpec.BodyColor(VehicleKind.SmallTruck), darkRed = VehicleSpec.BodyColor(VehicleKind.LargeTruck);

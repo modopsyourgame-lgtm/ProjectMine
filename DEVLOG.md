@@ -5,6 +5,60 @@
 
 ---
 
+## 2026-11-27 — Meshy 차량 외형 3종 (terrain-density)
+
+### 1. 만든 것
+
+| 파일 | 변경 |
+|---|---|
+| `Assets/Resources/VehicleModels/` | 초록 4륜 ATV, 주황 소형 적재 트럭, 짙은 빨강 대형 덤프트럭의 OBJ 및 2K 색 텍스처 |
+| `Assets/Scripts/World/Vehicle.cs` | 가져온 외형의 중심과 외곽을 기존 캡슐 치수에 맞추고 색 텍스처를 연결 |
+| `Assets/Scripts/Editor/MineValidation.cs` | 실제 차량 3종의 앞쪽과 광산 입구 모습을 비교하는 검증 컷 |
+| `Assets/Tests/PlayMode/Vehicle*Tests.cs` | 실제 모델 렌더러·치수·색 텍스처·추가 콜라이더 유무 검증 |
+
+### 2. 설계 판단과 이유
+
+- Meshy `meshy-t2`로 형상을, `meshy-6`으로 색 텍스처를 생성했다. 형상과 색을 GLB에서 OBJ와 JPEG로 가져와 기존 Unity 임포터로 읽는다. ATV와 대형 트럭은 원본 −X가 앞이고 소형 트럭은 +X가 앞이므로 모두 +Z에 맞췄다.
+- 생성된 대형 트럭의 가짜 글자 영역만 UV를 다시 배치해 빨강 페인트로 보이게 했다. 기존 지형 접촉과 기울기 보간을 유지하면서 외형의 세 축 치수·중심을 기존 충돌 캡슐에 맞췄다.
+- Meshy 최종 작업 ID는 ATV `01a21d3d-1d5e-7500-9fcd-c9d51ea268cb`, 소형 `01a21d3d-27a0-703f-adbf-c6c1e6138ad2`, 대형 `01a21d3d-10fc-743e-8946-6aaaefc74f13`. 총 45크레딧을 사용했다(465 → 420).
+
+### 3. 성능
+
+- 최종 메시 삼각형 ATV 4,489개, 소형 5,270개, 대형 6,319개. 색 텍스처는 각각 2K다. 모델 외곽과 재질은 차량 조립 때 한 번 계산한다.
+
+### 4. 직접 검증한 것
+
+- 차량 3종과 입구를 처음 렌더링해 앞 방향을 확인했다. 방향 및 대형 트럭 가짜 글자 UV 수정 후 다시 찍은 8장 중 정면·3/4·입구 컷에서 외형과 색을 확인했다. 최종 캡처는 `%TEMP%\ProjectMine-appearance-final-logs\shots`에 있다.
+- 차량 외형·부트스트랩 타깃 18/18. 최종 전체 EditMode 437/437(101.10초), PlayMode 946/946(455.36초), 실패·스킵 및 C# 오류·경고 0건. 세 차량에 콜라이더 한 개씩, 외형 치수 ATV 2.00 × 2.00 × 2.00m·트럭 2.50 × 3.00 × 2.50m, 텍스처 2048 × 2048을 실측했다.
+
+### 5. 조절 가능한 값
+
+- 모델 치수는 `VehicleSpec.BodySize`, 알베도는 `Assets/Resources/VehicleModels/{종류}_BaseColor.jpg`, 기준 카메라는 `FirstPersonController`에 있다.
+
+### 6. 안 만든 것
+
+- 외형은 한 덩어리의 정적 모델이다. 차체 기울기는 기존 코드가 적용한다.
+
+### 7. 실행 방법
+
+- 원본 `Mine`에서 Play를 누른 뒤 F8로 차를 받고 지상에 Q로 놓는다. F로 탑승, WASD로 주행·조향, 우클릭 홀드로 자유시점을 확인한다.
+- 입구 전용 사본은 `F10`으로 ATV → 소형 적재 트럭 → 대형 덤프트럭 순서로 전환한다.
+
+### 8. 검증 재실행 명령
+
+```powershell
+$env:SHOT_ONLY='vehicle_fleet,vehicle_surface,vehicle_truck_door'
+.\Tools\run-tests-mirror.ps1 -Shots -ShotMethod RunTerrainValidation
+.\Tools\run-tests-mirror.ps1 -Platform EditMode
+.\Tools\run-tests-mirror.ps1 -Platform PlayMode
+```
+
+### 9. 미해결
+
+- 좁은 굴에서의 외형, 조향과 카메라 감각은 사용자 플레이로 확인한다.
+
+---
+
 ## 2026-11-27 — 차량 WASD 조향과 3인칭 카메라 (terrain-density)
 
 ### 1. 만든 것

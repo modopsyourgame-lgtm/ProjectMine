@@ -232,8 +232,8 @@ namespace ProjectMine.Tests
                 Assert.AreSame(Garage.transform, v.transform.parent, $"{kind}: 야드의 자식");
                 Assert.AreEqual(VehicleSpec.SlotCount(kind), v.Inventory.SlotCount);
             }
-            Assert.AreNotEqual(Garage.Get(VehicleKind.Atv).transform.Find("Body").GetComponent<MeshRenderer>().sharedMaterial,
-                               Garage.Get(VehicleKind.LargeTruck).transform.Find("Body").GetComponent<MeshRenderer>().sharedMaterial, "종류마다 몸통 재질(색)이 따로다");
+            Assert.AreNotEqual(Garage.Get(VehicleKind.Atv).transform.Find("Body").GetComponentInChildren<MeshRenderer>(true).sharedMaterial.mainTexture,
+                               Garage.Get(VehicleKind.LargeTruck).transform.Find("Body").GetComponentInChildren<MeshRenderer>(true).sharedMaterial.mainTexture, "종류마다 모델 색 텍스처가 따로다");
 
             // 훅
             Assert.IsNotNull(Yard.ExtraOccupant, "MachineYard.ExtraOccupant (차량이 선 칸에 설치물 금지)");

@@ -1325,12 +1325,12 @@ namespace ProjectMine.EditorTools
             SpawnVehicle(s, surface, VehicleKind.Atv, foot, yaw);
             Vector3 bodyCenter = foot + Vector3.up * Vehicle.BodyCenterOffsetY(VehicleKind.Atv);
             Vector3 body = VehicleSpec.BodySize(VehicleKind.Atv);
-            string size = $"ATV 차체 {body.x:0.#} x {body.y:0.#} x {body.z:0.#}m, 초록 몸통 + 앞쪽 연노랑 표식";
+            string size = $"ATV 차체 {body.x:0.#} x {body.y:0.#} x {body.z:0.#}m, 초록 4륜 모델";
 
             s.Shots.Add(new ShotSpec
             {
                 File = "85_vehicle_surface_front.png",
-                Position = new Vector3(-10.5f, EyeHeight, 21.5f),
+                Position = new Vector3(1.8f, EyeHeight, 32.5f),
                 LookAt = bodyCenter,
                 Fov = 62f,
                 Caption = $"지상 평지의 ATV — 앞쪽 3/4 (눈높이 1.56m, 약 8m 거리). {size}",
@@ -1338,7 +1338,7 @@ namespace ProjectMine.EditorTools
             s.Shots.Add(new ShotSpec
             {
                 File = "85b_vehicle_surface_rear.png",
-                Position = new Vector3(1.8f, EyeHeight, 32.5f),
+                Position = new Vector3(-10.5f, EyeHeight, 21.5f),
                 LookAt = bodyCenter,
                 Fov = 62f,
                 Caption = $"같은 ATV 를 입구 쪽에서 본 뒤쪽 3/4 (눈높이 1.56m, 약 7m 거리) — 입구 경사로가 곁에 보인다. {size}",
@@ -1527,14 +1527,14 @@ namespace ProjectMine.EditorTools
             pole.transform.localScale = new Vector3(0.5f, 0.9f, 0.5f);
             pole.transform.position = new Vector3(x, 0.9f, 22.2f);   // 세 대와 같은 x(같은 거리) — ATV 와 소형 트럭 사이 틈
 
-            string size = "ATV(초록) 2 x 1.6 x 2m · 소형 트럭(주황) 3 x 3 x 3m · 대형 트럭(짙은 빨강) 3 x 3 x 3m, 파란 기둥 = 키 1.8m 사람";
+            string size = "초록 ATV 2 x 2 x 2m · 주황 소형 적재 트럭과 짙은 빨강 대형 덤프트럭 2.5 x 3 x 2.5m, 파란 기둥 = 키 1.8m";
             s.Shots.Add(new ShotSpec
             {
                 File = "89_vehicle_fleet_3q.png",
-                Position = new Vector3(x + 6.5f, EyeHeight + 0.6f, 14.0f),
+                Position = new Vector3(x + 12.5f, 4.5f, 17.5f),
                 LookAt = new Vector3(x, 1.4f, 25.2f),
-                Fov = 62f,
-                Caption = $"지상에 나란히 선 세 대 — 앞쪽 3/4 (눈높이 약 2.2m, 약 13m 거리). {size}",
+                Fov = 48f,
+                Caption = $"지상에 나란히 선 세 대의 앞쪽 3/4. {size}",
             });
             s.Shots.Add(new ShotSpec
             {

@@ -9,7 +9,7 @@ namespace ProjectMine.World
     /// 종류당 한 대뿐이고 실체는 <see cref="VehicleYard"/> 가 시작할 때 3개를 만들어 꺼 둔다(수레 BuildCart 선례) — 설치/철거는 켜고 끄는 것이다.
     ///
     /// **무엇이 어디 있나.** 움직임(조향·가속·경사·턱·접지·스톨·설치물/차량 밀어내기)은 <see cref="VehicleMotor"/>, 수치는 전부 <see cref="VehicleSpec"/>, 설치·철거·복원·조회는 <see cref="VehicleYard"/>.
-    /// 이 컴포넌트는 그 셋을 잇는 몸이다: CharacterController 소유, 레이어, 충돌 캡슐과 같은 크기의 자리표시자, 인벤, 좌석, 범위 질의, 조준용 레이캐스트.
+    /// 이 컴포넌트는 그 셋을 잇는 몸이다: CharacterController, 레이어, 차량 모델, 인벤, 좌석, 범위 질의, 조준용 레이캐스트.
     ///
     /// **CC 설정은 한 번 복사하고 마는 게 아니다** (수레의 <c>EnsureController</c> 는 한 번만 복사해 값이 바뀌면 어긋났다 — H17). 모터가 매 틱 <see cref="VehicleSpec"/> 에서 만든 파라미터를 CC 에 다시 써 넣고,
     /// <see cref="SyncFromSpec"/> 이 설치·복원 때 파라미터 자체를 표에서 다시 읽는다.
@@ -113,8 +113,8 @@ namespace ProjectMine.World
         }
 
         /// <summary>
-        /// 종류를 정하고 몸을 만든다: 인벤, CharacterController 설정, 모터, 캡슐 자리표시자. 한 번만 부른다.
-        /// <paramref name="bodyMaterial"/> 은 몸통, <paramref name="markerMaterial"/> 은 앞쪽 방향 표식 — 없으면 몸통 재질을 쓴다.
+        /// 종류를 정하고 인벤, CharacterController, 모터와 외형을 만든다. 한 번만 부른다.
+        /// 모델이 없을 때 <paramref name="bodyMaterial"/>과 <paramref name="markerMaterial"/>로 자리표시자를 그린다.
         /// </summary>
         public void Configure(VehicleKind kind, Material bodyMaterial = null, Material markerMaterial = null)
         {
@@ -143,16 +143,16 @@ namespace ProjectMine.World
         }
 
         Mesh bodyMesh;
+        Material modelMaterial;
         Transform bodyTransform;
         Vector3 visualUp = Vector3.up;
         float visualAirTime;
 
-        // Unity 기본 캡슐의 끝 반구를 등비로 키우고 가운데 직선 구간만 조절한다.
-        // 방향은 앞쪽 면의 기존 표식 재질로 보인다.
         void BuildBody(Material body, Material marker)
         {
-            if (bodyMesh != null) return;
+            if (bodyTransform != null || TryBuildModel(body)) return;
 
+            // 모델이 없으면 Unity 캡슐의 반구를 등비로 키우고 가운데 직선 구간을 조절한다.
             var placeholder = GameObject.CreatePrimitive(PrimitiveType.Capsule);
             placeholder.name = "Body";
             var collider = placeholder.GetComponent<Collider>();
@@ -205,11 +205,73 @@ namespace ProjectMine.World
             renderer.sharedMaterials = new[] { bodyMaterial, marker ?? bodyMaterial };
         }
 
+        bool TryBuildModel(Material body)
+        {
+            string path = $"VehicleModels/{Kind}";
+            var source = Resources.Load<GameObject>(path);
+            var texture = Resources.Load<Texture2D>(path + "_BaseColor");
+            if (source == null || texture == null) return false;
+
+            var visual = new GameObject("Body");
+            var root = visual.transform;
+            root.SetParent(transform, false);
+            var model = Instantiate(source, root, false);
+            model.name = "Model";
+
+            Bounds bounds = ModelBounds(root, model.GetComponentsInChildren<MeshFilter>(true));
+            Vector3 size = VehicleSpec.BodySize(Kind);
+            if (bounds.size.x <= 0f || bounds.size.y <= 0f || bounds.size.z <= 0f)
+            {
+                DestroyVisual(visual);
+                return false;
+            }
+
+            bodyTransform = root;
+            root.localPosition = Vector3.up * BodyCenterOffsetY(Kind);
+            root.localScale = new Vector3(size.x / bounds.size.x, size.y / bounds.size.y, size.z / bounds.size.z);
+            model.transform.localPosition -= bounds.center;
+            modelMaterial = body != null ? new Material(body) : new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+            modelMaterial.name = $"{Kind} Meshy";
+            modelMaterial.color = Color.white;
+            modelMaterial.mainTexture = texture;
+            modelMaterial.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Off);
+            foreach (var renderer in model.GetComponentsInChildren<MeshRenderer>(true))
+                renderer.sharedMaterial = modelMaterial;
+            return true;
+        }
+
+        static Bounds ModelBounds(Transform root, MeshFilter[] meshes)
+        {
+            Bounds result = default;
+            bool hasPoint = false;
+            foreach (var filter in meshes)
+            {
+                if (filter.sharedMesh == null) continue;
+                var bounds = filter.sharedMesh.bounds;
+                var toRoot = root.worldToLocalMatrix * filter.transform.localToWorldMatrix;
+                for (int i = 0; i < 8; i++)
+                {
+                    Vector3 corner = bounds.center + Vector3.Scale(bounds.extents,
+                        new Vector3((i & 1) == 0 ? -1f : 1f, (i & 2) == 0 ? -1f : 1f, (i & 4) == 0 ? -1f : 1f));
+                    Vector3 point = toRoot.MultiplyPoint3x4(corner);
+                    if (hasPoint) result.Encapsulate(point);
+                    else { result = new Bounds(point, Vector3.zero); hasPoint = true; }
+                }
+            }
+            return result;
+        }
+
+        static void DestroyVisual(Object asset)
+        {
+            if (asset == null) return;
+            if (Application.isPlaying) Destroy(asset);
+            else DestroyImmediate(asset);
+        }
+
         void OnDestroy()
         {
-            if (bodyMesh == null) return;
-            if (Application.isPlaying) Destroy(bodyMesh);
-            else DestroyImmediate(bodyMesh);
+            DestroyVisual(bodyMesh);
+            DestroyVisual(modelMaterial);
         }
 
         // ── 놓기 ──

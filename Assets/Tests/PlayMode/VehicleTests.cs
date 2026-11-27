@@ -177,27 +177,28 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 몸통_캡슐과_충돌_치수와_중심이_같고_앞쪽에_방향_표식이_있다()
+        public IEnumerator 차량_모델과_충돌_외곽_치수와_중심이_같고_추가_콜라이더가_없다()
         {
             foreach (var kind in new[] { VehicleKind.Atv, VehicleKind.SmallTruck, VehicleKind.LargeTruck })
             {
                 var v = yard.Get(kind);
                 var body = v.transform.Find("Body");
-                Assert.IsNotNull(body, $"{kind}: 몸통 캡슐");
-                Mesh mesh = body.GetComponent<MeshFilter>().sharedMesh;
-                Vector3 size = Vector3.Scale(mesh.bounds.size, body.localScale);
+                Assert.IsNotNull(body, $"{kind}: 몸통");
+                var model = body.Find("Model");
+                Assert.IsNotNull(model, $"{kind}: Meshy 모델을 표시해야 한다");
+                var renderers = model.GetComponentsInChildren<MeshRenderer>(true);
+                Assert.IsNotEmpty(renderers, $"{kind}: 모델 렌더러");
+                Bounds modelBounds = renderers[0].bounds;
+                foreach (var renderer in renderers) modelBounds.Encapsulate(renderer.bounds);
+                Vector3 size = modelBounds.size;
                 Assert.AreEqual(v.Controller.radius * 2f, size.x, 1e-4f, $"{kind}: 몸통 폭");
                 Assert.AreEqual(v.Controller.height, size.y, 1e-4f, $"{kind}: 몸통 높이");
                 Assert.AreEqual(v.Controller.radius * 2f, size.z, 1e-4f, $"{kind}: 몸통 길이");
-                Assert.AreEqual(v.Controller.center, body.localPosition, $"{kind}: 몸통 중심");
-                Assert.AreEqual(2, mesh.subMeshCount, $"{kind}: 몸통과 표식");
-                Assert.Greater(mesh.GetIndexCount(1), 0u, $"{kind}: 표식 면");
-                var vertices = mesh.vertices;
-                foreach (int index in mesh.GetTriangles(1))
-                    Assert.Greater(vertices[index].z, 0f, $"{kind}: 표식이 앞(+z)");
+                Assert.Less(Vector3.Distance(v.transform.TransformPoint(v.Controller.center), modelBounds.center), 1e-4f, $"{kind}: 몸통 중심");
                 var colliders = v.GetComponentsInChildren<Collider>(true);
                 Assert.AreEqual(1, colliders.Length, $"{kind}: 콜라이더 수 (CharacterController 만)");
                 Assert.IsInstanceOf<CharacterController>(colliders[0]);
+                Debug.Log($"[검증] {kind} Meshy 외곽 {size:0.00}m, 렌더러 {renderers.Length}개, 콜라이더 {colliders.Length}개");
             }
             yield return null;
         }
