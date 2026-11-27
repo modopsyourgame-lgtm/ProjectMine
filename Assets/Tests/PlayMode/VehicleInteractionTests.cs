@@ -743,22 +743,22 @@ namespace ProjectMine.Tests
             Assert.Less(Vector3.Dot(cameraOffset, v.transform.forward), -3f, "카메라가 차량 뒤에 있어야 한다");
             Assert.Greater(cameraOffset.y, v.EyeHeight, "카메라가 차량 위에서 내려다봐야 한다");
 
-            // 전진 중 같은 상대 위치에서 차량과 함께 이동하는지 매 프레임 확인한다.
-            float maxDeviation = 0f, maxCameraError = 0f;
+            // 플레이어는 차량에 붙고, 카메라만 제한된 거리 안에서 늦게 이동한다.
+            float maxDeviation = 0f, maxCameraLag = 0f;
             for (int i = 0; i < 90; i++)
             {
                 Interactor.UpdateVehicleInput(Vector2.up);
                 Garage.Step(Dt);
                 maxDeviation = Mathf.Max(maxDeviation, (Player.transform.position - v.Foot).magnitude);
-                maxCameraError = Mathf.Max(maxCameraError, (cam.position - v.Foot - cameraOffset).magnitude);
+                maxCameraLag = Mathf.Max(maxCameraLag, (cam.position - v.Foot - cameraOffset).magnitude);
             }
             float speedAtF = v.Speed;
             Vector3 footAtF = v.Foot;
-            Debug.Log($"[검증] F 탑승 운전: 90프레임 뒤 속도 {speedAtF:0.0} m/s, 이동 {footAtF.x - (-30f):0.0}m, 플레이어 위치 오차 {maxDeviation * 1000f:0.0}mm, 3인칭 카메라 상대 위치 오차 {maxCameraError * 1000f:0.0}mm");
+            Debug.Log($"[검증] F 탑승 운전: 90프레임 뒤 속도 {speedAtF:0.0} m/s, 이동 {footAtF.x - (-30f):0.0}m, 플레이어 위치 오차 {maxDeviation * 1000f:0.0}mm, 카메라 최대 추적 지연 거리 {maxCameraLag:0.00}m");
             Assert.Greater(speedAtF, 10f, "W 를 유지했는데 전속이 안 난다");
             Assert.Greater(footAtF.x, -30f + 5f, "차가 안 나아갔다");
             Assert.Less(maxDeviation, 0.0001f, "플레이어가 차량을 한 프레임 늦게 따라간다");
-            Assert.Less(maxCameraError, 0.01f);
+            Assert.That(maxCameraLag, Is.InRange(0.1f, 0.66f));
 
             // 달리는 중 F: 즉시 멈추고 내린다
             Interactor.HandleRideToggle();
@@ -1493,8 +1493,12 @@ namespace ProjectMine.Tests
             Interactor.UpdateVehicleInput(new Vector2(0f, -1f));
             Assert.AreEqual(-1f, v.Input.Move.y);
             Garage.Step(Dt);
-            Assert.AreEqual(0f, Mathf.DeltaAngle(v.HeadingDeg, cam.eulerAngles.y), 0.01f, "우클릭 해제 시 카메라가 차량 뒤로 돌아온다");
-            Debug.Log($"[검증] 자유시점 {freeYaw:0.0}°, W 전진 방위 {initialHeading:0.0}°, 12프레임 D 조향 {steer:0.0}°, 해제 후 카메라 {cam.eulerAngles.y:0.0}°");
+            float releaseError = Mathf.Abs(Mathf.DeltaAngle(v.HeadingDeg, cam.eulerAngles.y));
+            Assert.That(releaseError, Is.InRange(1f, Mathf.Abs(Mathf.DeltaAngle(v.HeadingDeg, freeYaw)) - 1f), "우클릭 해제 직후 카메라가 부드럽게 복귀한다");
+            v.Halt();
+            Steps(60);
+            Assert.AreEqual(0f, Mathf.DeltaAngle(v.HeadingDeg, cam.eulerAngles.y), 0.2f, "카메라가 차량 방향에 수렴한다");
+            Debug.Log($"[검증] 자유시점 {freeYaw:0.0}°, W 전진 방위 {initialHeading:0.0}°, D 조향 {steer:0.0}°, 해제 첫 프레임 방향 차이 {releaseError:0.0}°, 1초 후 {cam.eulerAngles.y:0.0}°");
             Interactor.UpdateVehicleInput(Vector2.zero);
             Assert.AreEqual(default(Vector2), v.Input.Move);
 
@@ -1504,6 +1508,27 @@ namespace ProjectMine.Tests
             parked.Input = default;
             Interactor.UpdateVehicleInput(Vector2.up);
             Assert.AreEqual(default(Vector2), parked.Input.Move, "내린 차에 운전 입력이 들어갔다");
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 차량_카메라가_선회에_늦게_따라가고_순간이동하면_즉시_재정렬한다()
+        {
+            var v = PlaceAtv(new Vector3(-30f, 0f, 46f), 90f);
+            PutPlayer(new Vector3(-33f, 0.02f, 46f), 90f);
+            Interactor.HandleRideToggle();
+            var cam = bootstrap.PlayerCamera.transform;
+            Vector3 offset = cam.position - v.Foot;
+
+            Player.OnVehicleMoved(v.Foot, 150f, 0.16f);
+            float yawAfterTurn = cam.eulerAngles.y;
+            Assert.That(yawAfterTurn, Is.InRange(127f, 129f));
+
+            Vector3 relocated = v.Foot + Vector3.right * 10f;
+            Player.OnVehicleMoved(relocated, 90f, Dt);
+            Assert.AreEqual(90f, cam.eulerAngles.y, 0.01f);
+            Assert.Less((cam.position - relocated - offset).magnitude, 0.01f);
+            Debug.Log($"[검증] 90→150° 선회 0.16초 뒤 카메라 {yawAfterTurn:0.0}°; 순간이동 뒤 {cam.eulerAngles.y:0.0}°");
             yield return null;
         }
 

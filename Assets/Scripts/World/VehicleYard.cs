@@ -447,7 +447,7 @@ namespace ProjectMine.World
         /// 타고 있는 차량이 이번 프레임 <see cref="Vehicle.Tick"/> 으로 움직인 **직후** 불린다 (<see cref="Step"/> 안). 인터랙터가 플레이어(카메라)를 좌석으로 옮긴다 —
         /// 차가 움직인 같은 호출 안에서 옮기므로 Update 순서가 어떻든 한 프레임 어긋나 보이지 않는다.
         /// </summary>
-        public Action<Vehicle> RiderFollow { get; set; }
+        public Action<Vehicle, float> RiderFollow { get; set; }
 
         /// <summary>하차 후보를 정할 때 바닥으로 인정하는 최소 법선 y (≈45°). 플레이어 slopeLimit(50°)보다 약간 보수적이다.</summary>
         public const float DismountMinNormalY = 0.7f;
@@ -861,7 +861,7 @@ namespace ProjectMine.World
                 {
                     v.Tick(v.Input, dt);
                     if (v.Foot.y < FallRescueY) RescueFromVoid(v);   // 월드 밖으로 떨어졌다 — 되돌리고 나서 아래에서 카메라를 따라 보낸다
-                    if (v.IsRidden) RiderFollow?.Invoke(v);   // 움직인 직후 같은 호출 안에서 플레이어와 카메라를 갱신 — 한 프레임 어긋남 없음
+                    if (v.IsRidden) RiderFollow?.Invoke(v, dt);   // 움직인 직후 플레이어와 추적 카메라를 갱신한다.
                 }
                 v.UpdateVisualTilt(dt);
             }

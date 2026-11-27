@@ -5,6 +5,55 @@
 
 ---
 
+## 2026-11-27 — 차량 3인칭 추적 감쇠 (terrain-density)
+
+### 1. 만든 것
+
+| 파일 | 변경 |
+|---|---|
+| `FirstPersonController.cs`, `VehicleYard.cs`, `SurfaceInteractor.cs` | 추적 카메라의 위치와 선회를 감쇠시키고, 현재 차 위치를 기준으로 지형에 걸리는지 검사 |
+| `VehicleInteractionTests.cs`, `VehicleTruckInteractionTests.cs` | 반응 속도, 자유시점 복귀, 순간이동 재정렬, 탑승 위치 확인 |
+| `SPEC.md`, `HANDOFF.md` | 추적 수치와 차량 후속 피드백·외형 결정 기록 |
+
+### 2. 설계 판단과 이유
+
+- 차량과 플레이어는 같은 틱에 움직이고 카메라만 부드럽게 따라간다. 전속에서는 너무 멀어지지 않도록 위치 지연을 0.65m로 제한한다. 굴 벽 검사 출발점은 실제 위치에 둔다. 우클릭을 놓을 때는 자유시점의 방위에서 기본 뒤쪽 시점까지 서서히 복귀한다.
+
+### 3. 성능
+
+- 탑승 중 기존과 같은 구 스윕 한 차례를 사용한다. 추가 계산은 벡터·각도 감쇠다.
+
+### 4. 직접 검증한 것
+
+- 차량 관련 타깃 PlayMode 90/90. 90→150° 선회 후 0.16초에 카메라 방위 127.9°, 10m 순간이동 후 90.0°로 즉시 재정렬. 자유시점 해제 첫 프레임 방위 차이 53.1°, 1초 후 120.1°로 복귀. 세 차량 모두 카메라 위치 지연 최대 0.65m, 플레이어 위치 오차 0.0mm.
+- 전체 EditMode 437/437(121.15초), PlayMode 947/947(630.44초). 실패·스킵 및 C# 오류·경고 0건.
+
+### 5. 조절 가능한 값
+
+- 추적 시간 상수 0.16초, 위치 지연 상한 0.65m는 `FirstPersonController`에 있다.
+
+### 6. 안 만든 것
+
+- 차량 길이, 바퀴 별도 조향·굴림, 운전자 모델은 합의한 외형 작업에 포함한다.
+
+### 7. 실행 방법
+
+- 차량에 F로 탄 뒤 W+A/D로 돌고, 우클릭으로 둘러본 뒤 놓아 추적 복귀를 확인한다.
+
+### 8. 검증 재실행 명령
+
+```powershell
+.\Tools\run-tests-mirror.ps1 -Platform PlayMode -Filter 'VehicleInteractionTests|VehicleTruckInteractionTests'
+.\Tools\run-tests-mirror.ps1 -Platform EditMode
+.\Tools\run-tests-mirror.ps1 -Platform PlayMode
+```
+
+### 9. 미해결
+
+- 사용자가 부드러운 추적과 시점 복귀 감각을 실제 플레이에서 확인한다.
+
+---
+
 ## 2026-11-27 — Meshy 차량 외형 3종 (terrain-density)
 
 ### 1. 만든 것

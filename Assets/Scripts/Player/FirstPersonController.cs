@@ -82,7 +82,11 @@ namespace ProjectMine.Player
         const float VehicleCameraPitch = 18f;
         const float VehicleCameraRadius = 0.18f;
         const float VehicleCameraClearance = 0.05f;
-        float vehicleHeading;
+        const float VehicleCameraFollowTime = 0.16f;
+        const float VehicleCameraMaxPositionLag = 0.65f;
+        Vector3 trackedVehicleFocus;
+        float trackedVehicleYaw;
+        float trackedVehiclePitch;
         int vehicleCameraMask;
         bool vehicleFreeLook;
         float orbitYaw;
@@ -168,29 +172,53 @@ namespace ProjectMine.Player
             BeginRide(vehicleFoot, 0f, eyeHeight, false, true);
             vehicleCameraMask = PhysicsLayers.VehicleMask();
             vehicleFreeLook = false;
-            OnVehicleMoved(vehicleFoot, heading);
+            ResetVehicleCamera(vehicleFoot + Vector3.up * eyeHeight, heading);
+            OnVehicleMoved(vehicleFoot, heading, 0f);
         }
 
         /// <summary>차량을 움직인 프레임에 플레이어와 카메라를 함께 갱신한다.</summary>
-        public void OnVehicleMoved(Vector3 vehicleFoot, float heading)
+        public void OnVehicleMoved(Vector3 vehicleFoot, float heading, float dt)
         {
             if (!IsRidingVehicle) return;
+            bool relocated = (vehicleFoot - transform.position).sqrMagnitude > VehicleCameraDistance * VehicleCameraDistance;
             transform.position = vehicleFoot + Vector3.up * rideSeat;
-            vehicleHeading = heading;
             if (cam == null) return;
 
-            Quaternion view = Quaternion.Euler(vehicleFreeLook ? orbitPitch : VehicleCameraPitch,
-                vehicleFreeLook ? orbitYaw : vehicleHeading, 0f);
             Vector3 focus = vehicleFoot + Vector3.up * rideEye;
-            Vector3 back = view * Vector3.back;
-            float distance = VehicleCameraDistance;
+            if (vehicleFreeLook)
+            {
+                trackedVehicleFocus = focus;
+                trackedVehicleYaw = orbitYaw;
+                trackedVehiclePitch = orbitPitch;
+            }
+            else if (relocated) ResetVehicleCamera(focus, heading);
+            else
+            {
+                float blend = 1f - Mathf.Exp(-dt / VehicleCameraFollowTime);
+                var followFocus = Vector3.Lerp(trackedVehicleFocus, focus, blend);
+                trackedVehicleFocus = focus + Vector3.ClampMagnitude(followFocus - focus, VehicleCameraMaxPositionLag);
+                trackedVehicleYaw = Mathf.LerpAngle(trackedVehicleYaw, heading, blend);
+                trackedVehiclePitch = Mathf.Lerp(trackedVehiclePitch, VehicleCameraPitch, blend);
+            }
+
+            Quaternion view = Quaternion.Euler(trackedVehiclePitch, trackedVehicleYaw, 0f);
+            Vector3 offset = trackedVehicleFocus - focus + view * Vector3.back * VehicleCameraDistance;
+            float distance = offset.magnitude;
+            Vector3 back = offset / distance;
             if (Physics.SphereCast(focus, VehicleCameraRadius, back, out var hit, distance,
                 vehicleCameraMask, QueryTriggerInteraction.Ignore))
             {
                 distance = Mathf.Max(0f, hit.distance - VehicleCameraClearance);
             }
 
-            cam.transform.SetPositionAndRotation(focus + back * distance, view);
+            cam.transform.SetPositionAndRotation(focus + back * distance, Quaternion.LookRotation(-back, Vector3.up));
+        }
+
+        void ResetVehicleCamera(Vector3 focus, float heading)
+        {
+            trackedVehicleFocus = focus;
+            trackedVehicleYaw = heading;
+            trackedVehiclePitch = VehicleCameraPitch;
         }
 
         /// <summary>우클릭을 누르는 동안만 월드 기준 자유시점을 조절한다.</summary>
@@ -199,8 +227,8 @@ namespace ProjectMine.Player
             if (!IsRidingVehicle) return;
             if (held && !vehicleFreeLook)
             {
-                orbitYaw = vehicleHeading;
-                orbitPitch = VehicleCameraPitch;
+                orbitYaw = trackedVehicleYaw;
+                orbitPitch = trackedVehiclePitch;
             }
             vehicleFreeLook = held;
             if (!held) return;

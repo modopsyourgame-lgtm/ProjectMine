@@ -565,7 +565,7 @@ namespace ProjectMine.Tests
         // ═══ F 탑승 · 하차 ═══
 
         [UnityTest]
-        public IEnumerator F_차체_가장자리_3m_안에서_타고_3m_밖은_사유를_알리고_달리는_중_F는_즉시_멈춰_내리며_카메라는_차량_뒤에서_어긋남_없이_따라간다(
+        public IEnumerator F_차체_가장자리_3m_안에서_타고_달리는_중_F는_즉시_멈춰_내리며_카메라는_차량_뒤에서_부드럽게_따라간다(
             [Values(VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
         {
             var v = Place(kind, new Vector3(-30f, 0f, 46f), 90f);
@@ -599,22 +599,22 @@ namespace ProjectMine.Tests
             Assert.Less(Vector3.Dot(cameraOffset, v.transform.forward), -3f, "카메라가 차량 뒤에 있어야 한다");
             Assert.Greater(cameraOffset.y, v.EyeHeight, "카메라가 차량 위에서 내려다봐야 한다");
 
-            // 전진 중 같은 상대 위치에서 차량과 함께 이동하는지 매 프레임 확인한다.
-            float maxDeviation = 0f, maxCameraError = 0f;
+            // 플레이어는 차량에 붙고, 카메라만 제한된 거리 안에서 늦게 이동한다.
+            float maxDeviation = 0f, maxCameraLag = 0f;
             for (int i = 0; i < 240; i++)
             {
                 Interactor.UpdateVehicleInput(Vector2.up);
                 Garage.Step(Dt);
                 maxDeviation = Mathf.Max(maxDeviation, (Player.transform.position - v.Foot).magnitude);
-                maxCameraError = Mathf.Max(maxCameraError, (cam.position - v.Foot - cameraOffset).magnitude);
+                maxCameraLag = Mathf.Max(maxCameraLag, (cam.position - v.Foot - cameraOffset).magnitude);
             }
             float speedAtF = v.Speed;
             Vector3 footAtF = v.Foot;
-            Debug.Log($"[검증] F 탑승 운전 ({Name(kind)}): 240프레임 뒤 속도 {speedAtF:0.0} m/s, 이동 {footAtF.x - (-30f):0.0}m, 플레이어 위치 오차 {maxDeviation * 1000f:0.0}mm, 3인칭 카메라 상대 위치 오차 {maxCameraError * 1000f:0.0}mm");
+            Debug.Log($"[검증] F 탑승 운전 ({Name(kind)}): 240프레임 뒤 속도 {speedAtF:0.0} m/s, 이동 {footAtF.x - (-30f):0.0}m, 플레이어 위치 오차 {maxDeviation * 1000f:0.0}mm, 카메라 최대 추적 지연 거리 {maxCameraLag:0.00}m");
             Assert.AreEqual(VehicleSpec.MaxSpeed(kind), speedAtF, 0.1f, "W 를 유지했는데 전속이 안 난다");
             Assert.Greater(footAtF.x, -30f + 10f, "차가 안 나아갔다");
             Assert.Less(maxDeviation, 0.0001f, "플레이어가 차량을 한 프레임 늦게 따라간다");
-            Assert.Less(maxCameraError, 0.01f);
+            Assert.That(maxCameraLag, Is.InRange(0.1f, 0.66f));
 
             // 달리는 중 F: 즉시 멈추고 내린다
             Interactor.HandleRideToggle();

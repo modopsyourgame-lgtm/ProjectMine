@@ -3070,7 +3070,7 @@ namespace ProjectMine.Player
         public void BindVehicleHooks()
         {
             if (vehicles == null) return;
-            vehicles.RiderFollow = v => { if (controller != null) controller.OnVehicleMoved(v.Foot, v.HeadingDeg); };
+            vehicles.RiderFollow = (v, dt) => { if (controller != null) controller.OnVehicleMoved(v.Foot, v.HeadingDeg, dt); };
             vehicles.DismountSpot = FindDismountSpotForSave;
             vehicles.RiderReleased -= OnVehicleRiderReleased;
             vehicles.RiderReleased += OnVehicleRiderReleased;
