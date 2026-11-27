@@ -56,7 +56,7 @@ namespace ProjectMine.Tests
             for (int i = 0; i < frames; i++) yard.Step(Dt);
         }
 
-        static VehicleInput Drive(float lookYaw, float x = 0f, float y = 1f) => new VehicleInput { Move = new Vector2(x, y), LookYawDeg = lookYaw };
+        static VehicleInput Drive(float lookYaw, float x = 0f, float y = 1f) => new VehicleInput { Move = new Vector2(x, y), RouteBearingDeg = lookYaw };
 
         /// <summary>이 자리에 차를 놓는다. 이미 놓여 있으면 그 자리로 다시 앉힌다(Seat). 40프레임 지면에 앉힌다.</summary>
         Vehicle PlaceAt(VehicleKind kind, Vector3 point, float yaw = 90f)

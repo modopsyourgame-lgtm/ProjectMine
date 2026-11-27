@@ -1471,7 +1471,7 @@ namespace ProjectMine.EditorTools
             truck.Seat(start, 90f);
             for (int i = 0; i < 600; i++)
             {
-                truck.Input = new VehicleInput { Move = Vector2.up, LookYawDeg = 90f };
+                truck.Input = new VehicleInput { Move = Vector2.up, RouteBearingDeg = 90f };
                 vehicles.Step(1f / 60f);
             }
             if (!truck.Blocked || truck.Motor.BlockingInstallCell != cell)

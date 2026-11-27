@@ -5,6 +5,58 @@
 
 ---
 
+## 2026-11-27 — 차량 WASD 조향과 3인칭 카메라 (terrain-density)
+
+### 1. 만든 것
+
+| 파일 | 변경 |
+|---|---|
+| `VehicleMotor.cs`, `SurfaceInteractor.cs` | 전후진과 조향 축을 분리하고 차량 방향으로 운전한다. |
+| `FirstPersonController.cs`, `VehicleYard.cs` | 탑승 중 차량 뒤에서 카메라가 따라가고, 우클릭 홀드 동안 자유시점이 켜진다. |
+| `VehicleInteractionTests.cs`, `VehicleTruckInteractionTests.cs` | 실제 키보드 경로, 자유시점 분리, 후진·정차 조향, 차량 추적·벽 대응을 시험한다. |
+| `SPEC.md` 5·22장, `HANDOFF.md` | 입력·조향·시점 규칙과 후속 작업을 정리했다. |
+
+### 2. 설계 판단과 이유
+
+- W/S로 추진하고 A/D로 조향한다. 후진 중 차체 회전은 전진과 반대다. 정차 중 A/D만 누르면 차량은 그대로 서 있다. 기존 검증 장면은 명시적인 월드 방위를 입력해 갱도와 충돌 재현 경로를 유지한다.
+- 카메라는 차량이 움직인 프레임에 같은 위치 변화를 받아 따라간다. 우클릭 홀드 동안 카메라 방위는 마우스로만 바뀌며, 놓으면 추적 시점으로 돌아간다. 지형 구 스윕으로 좁은 곳에서 뒤쪽 카메라 거리를 줄인다.
+
+### 3. 성능
+
+- 가상 키보드 운전 측정 150프레임 p95 0.41ms, 최대 0.54ms(전체 배치 CPU). 탑승 중 카메라 구 스윕 한 번을 사용한다.
+
+### 4. 직접 검증한 것
+
+- 자유시점 180.0°에서 W 전진 방위 90.0°. D 조향 12프레임 후 차량 120.0°, 우클릭 해제 후 카메라 120.0°.
+- 정차 중 D만 누르면 위치·방위 유지. S+D 20프레임 후 속도 −2.67m/s, 차체 방위 55.0°. 카메라와 차량 사이에 벽이 생기면 카메라 거리 4.50m → 1.91m.
+- 첫 차량 상호작용 배치 88/89. 일반 막힘 HUD의 자유시점 안내 누락을 공통 문구에서 파생하도록 고친 뒤 89/89. 전체 EditMode 437/437(110.13초), PlayMode 946/946(527.39초). 전체 배치 실패·스킵 및 C# 오류·경고 0건.
+
+### 5. 조절 가능한 값
+
+- 속도·가속·선회 속도는 `VehicleSpec`, 카메라 기본 4.5m·18°와 지형 여유는 `FirstPersonController`에 있다.
+
+### 6. 안 만든 것
+
+- 차량 외형 3종은 다음 Meshy 단계에서 연결한다.
+
+### 7. 실행 방법
+
+- 차량 근처에서 F로 타고 W/S로 달리며 A/D로 조향한다. 우클릭을 누른 채 마우스로 둘러보고 놓으면 차량 뒤로 돌아온다.
+
+### 8. 검증 재실행 명령
+
+```powershell
+.\Tools\run-tests-mirror.ps1 -Platform PlayMode -Filter 'VehicleInteractionTests|VehicleTruckInteractionTests'
+.\Tools\run-tests-mirror.ps1 -Platform EditMode
+.\Tools\run-tests-mirror.ps1 -Platform PlayMode
+```
+
+### 9. 미해결
+
+- 좁은 광산에서 카메라와 조향 감각을 차량 모델과 함께 플레이로 확인해야 한다.
+
+---
+
 ## 2026-11-27 — Unity 기본 광산 씬 (terrain-density)
 
 ### 1. 만든 것

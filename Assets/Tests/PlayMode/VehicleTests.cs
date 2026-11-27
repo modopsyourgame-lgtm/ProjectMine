@@ -76,7 +76,7 @@ namespace ProjectMine.Tests
             return Atv;
         }
 
-        static VehicleInput Drive(float lookYaw, float x = 0f, float y = 1f) => new VehicleInput { Move = new Vector2(x, y), LookYawDeg = lookYaw };
+        static VehicleInput Drive(float lookYaw, float x = 0f, float y = 1f) => new VehicleInput { Move = new Vector2(x, y), RouteBearingDeg = lookYaw };
 
         void MakePlayer(float x, float z)
         {

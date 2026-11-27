@@ -102,7 +102,7 @@ namespace ProjectMine.Tests
             for (int i = 0; i < frames; i++) Garage.Step(Dt);
         }
 
-        static VehicleInput Forward(float yaw = 90f) => new VehicleInput { Move = Vector2.up, LookYawDeg = yaw };
+        static VehicleInput Forward(float yaw = 90f) => new VehicleInput { Move = Vector2.up, RouteBearingDeg = yaw };
 
         static string Name(VehicleKind kind) => VehicleSpec.DisplayName(kind);
 
@@ -371,7 +371,7 @@ namespace ProjectMine.Tests
             Assert.Less(v.Speed, 0.01f, "무대: 문 안에서 멈췄어야 한다");
 
             float reverseMax = VehicleSpec.MaxReverseSpeed(kind);
-            v.Input = new VehicleInput { Move = new Vector2(0f, -1f), LookYawDeg = 90f };   // 시선은 계속 +x (문 쪽) — 차체 방향도 +x 로 남는다
+            v.Input = new VehicleInput { Move = new Vector2(0f, -1f), RouteBearingDeg = 90f };   // 시선은 계속 +x (문 쪽) — 차체 방향도 +x 로 남는다
             int blocked = 0, air = 0, frames = 0;
             float minSpeed = 0f, headingDrift = 0f;
             for (; frames < 2400; frames++)

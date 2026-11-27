@@ -34,7 +34,7 @@ namespace ProjectMine.Tests
     public class VehicleTruckInteractionTests
     {
         const float Dt = 1f / 60f;
-        const string DriveHint = "[W/A/S/D] 운전   [F] 하차";
+        const string DriveHint = "[W/A/S/D] 운전   [F] 하차   [우클릭 홀드] 자유시점";
 
         // 지하 방: x 20~55, z 22~41, 칸 y -20 ~ -16 (36 x 20 x 5). 바닥 면 y = FloorY.
         const int FloorY = -20;
@@ -132,7 +132,7 @@ namespace ProjectMine.Tests
             for (int i = 0; i < frames; i++) Garage.Step(Dt);
         }
 
-        static VehicleInput Forward(float yaw = 90f) => new VehicleInput { Move = Vector2.up, LookYawDeg = yaw };
+        static VehicleInput Forward(float yaw = 90f) => new VehicleInput { Move = Vector2.up, RouteBearingDeg = yaw };
 
         static string Name(VehicleKind kind) => VehicleSpec.DisplayName(kind);
 
@@ -566,7 +566,7 @@ namespace ProjectMine.Tests
         // ═══ F 탑승 · 하차 ═══
 
         [UnityTest]
-        public IEnumerator F_차체_가장자리_3m_안에서_타고_3m_밖은_사유를_알리고_달리는_중_F는_즉시_멈춰_내리며_카메라는_눈높이_2점2m로_어긋남_없이_따라간다(
+        public IEnumerator F_차체_가장자리_3m_안에서_타고_3m_밖은_사유를_알리고_달리는_중_F는_즉시_멈춰_내리며_카메라는_차량_뒤에서_어긋남_없이_따라간다(
             [Values(VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
         {
             var v = Place(kind, new Vector3(-30f, 0f, 46f), 90f);
@@ -596,28 +596,26 @@ namespace ProjectMine.Tests
             Assert.IsTrue(v.IsRidden);
             Assert.IsFalse(PlayerCc.enabled, "차량 탑승 중 플레이어 CC 는 꺼져 있어야 한다");
             var cam = bootstrap.PlayerCamera.transform;
-            Assert.AreEqual(v.Foot.x, cam.position.x, 0.001f);
-            Assert.AreEqual(v.Foot.z, cam.position.z, 0.001f);
-            Assert.AreEqual(v.Foot.y + 2.2f, cam.position.y, 0.01f, "카메라가 운전석 눈높이(2.2m)에 있지 않다");
-            Assert.AreEqual(VehicleSpec.EyeHeight(kind), v.EyeHeight);
+            Vector3 cameraOffset = cam.position - v.Foot;
+            Assert.Less(Vector3.Dot(cameraOffset, v.transform.forward), -3f, "카메라가 차량 뒤에 있어야 한다");
+            Assert.Greater(cameraOffset.y, v.EyeHeight, "카메라가 차량 위에서 내려다봐야 한다");
 
-            // 운전: 시선 +x, W 유지 4초. 매 프레임 카메라와 차량 발 위치의 차이를 본다 (Step 안에서 Tick 직후 따라가므로 0 이어야 한다)
-            Player.RestoreLook(90f, 0f);
-            float maxDeviation = 0f, maxEyeError = 0f;
+            // 전진 중 같은 상대 위치에서 차량과 함께 이동하는지 매 프레임 확인한다.
+            float maxDeviation = 0f, maxCameraError = 0f;
             for (int i = 0; i < 240; i++)
             {
                 Interactor.UpdateVehicleInput(Vector2.up);
                 Garage.Step(Dt);
                 maxDeviation = Mathf.Max(maxDeviation, (Player.transform.position - v.Foot).magnitude);
-                maxEyeError = Mathf.Max(maxEyeError, Mathf.Abs(cam.position.y - (v.Foot.y + v.EyeHeight)));
+                maxCameraError = Mathf.Max(maxCameraError, (cam.position - v.Foot - cameraOffset).magnitude);
             }
             float speedAtF = v.Speed;
             Vector3 footAtF = v.Foot;
-            Debug.Log($"[검증] F 탑승 운전 ({Name(kind)}): 240프레임 뒤 속도 {speedAtF:0.0} m/s, 이동 {footAtF.x - (-30f):0.0}m, 카메라-차량 최대 어긋남 {maxDeviation * 1000f:0.0}mm, 눈높이 오차 {maxEyeError * 1000f:0.0}mm");
+            Debug.Log($"[검증] F 탑승 운전 ({Name(kind)}): 240프레임 뒤 속도 {speedAtF:0.0} m/s, 이동 {footAtF.x - (-30f):0.0}m, 플레이어 위치 오차 {maxDeviation * 1000f:0.0}mm, 3인칭 카메라 상대 위치 오차 {maxCameraError * 1000f:0.0}mm");
             Assert.AreEqual(VehicleSpec.MaxSpeed(kind), speedAtF, 0.1f, "W 를 유지했는데 전속이 안 난다");
             Assert.Greater(footAtF.x, -30f + 10f, "차가 안 나아갔다");
-            Assert.Less(maxDeviation, 0.0001f, "카메라가 차량을 한 프레임 늦게 따라간다");
-            Assert.Less(maxEyeError, 0.01f);
+            Assert.Less(maxDeviation, 0.0001f, "플레이어가 차량을 한 프레임 늦게 따라간다");
+            Assert.Less(maxCameraError, 0.01f);
 
             // 달리는 중 F: 즉시 멈추고 내린다
             Interactor.HandleRideToggle();

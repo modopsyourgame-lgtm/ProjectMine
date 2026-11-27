@@ -46,7 +46,7 @@ namespace ProjectMine.Tests
         static readonly Vector3 RegionMax = new Vector3(60f, -30f, 40f);
         const float F0 = -50f;
 
-        const string DriveHint = "[W/A/S/D] 운전   [F] 하차";
+        const string DriveHint = "[W/A/S/D] 운전   [F] 하차   [우클릭 홀드] 자유시점";
 
         GameObject bootstrapGo;
         GameBootstrap bootstrap;
@@ -137,7 +137,7 @@ namespace ProjectMine.Tests
             for (int i = 0; i < frames; i++) Garage.Step(Dt);
         }
 
-        static VehicleInput Forward(float yaw = 90f) => new VehicleInput { Move = Vector2.up, LookYawDeg = yaw };
+        static VehicleInput Forward(float yaw = 90f) => new VehicleInput { Move = Vector2.up, RouteBearingDeg = yaw };
 
         void GiveAtvItem()
         {
@@ -739,28 +739,26 @@ namespace ProjectMine.Tests
             Assert.IsTrue(v.IsRidden);
             Assert.IsFalse(PlayerCc.enabled, "차량 탑승 중 플레이어 CC 는 꺼져 있어야 한다");
             var cam = bootstrap.PlayerCamera.transform;
-            Assert.AreEqual(v.Foot.x, cam.position.x, 0.001f);
-            Assert.AreEqual(v.Foot.z, cam.position.z, 0.001f);
-            Assert.AreEqual(v.Foot.y + v.EyeHeight, cam.position.y, 0.01f, "카메라가 운전석 눈높이에 있지 않다");
-            Assert.Greater(v.EyeHeight, 1.4f);
+            Vector3 cameraOffset = cam.position - v.Foot;
+            Assert.Less(Vector3.Dot(cameraOffset, v.transform.forward), -3f, "카메라가 차량 뒤에 있어야 한다");
+            Assert.Greater(cameraOffset.y, v.EyeHeight, "카메라가 차량 위에서 내려다봐야 한다");
 
-            // 운전: 시선 +x, W 유지 1.5초. 매 프레임 카메라와 차량 발 위치의 차이를 본다 (Step 안에서 Tick 직후 따라가므로 0 이어야 한다)
-            Player.RestoreLook(90f, 0f);
-            float maxDeviation = 0f, maxEyeError = 0f;
+            // 전진 중 같은 상대 위치에서 차량과 함께 이동하는지 매 프레임 확인한다.
+            float maxDeviation = 0f, maxCameraError = 0f;
             for (int i = 0; i < 90; i++)
             {
                 Interactor.UpdateVehicleInput(Vector2.up);
                 Garage.Step(Dt);
                 maxDeviation = Mathf.Max(maxDeviation, (Player.transform.position - v.Foot).magnitude);
-                maxEyeError = Mathf.Max(maxEyeError, Mathf.Abs(cam.position.y - (v.Foot.y + v.EyeHeight)));
+                maxCameraError = Mathf.Max(maxCameraError, (cam.position - v.Foot - cameraOffset).magnitude);
             }
             float speedAtF = v.Speed;
             Vector3 footAtF = v.Foot;
-            Debug.Log($"[검증] F 탑승 운전: 90프레임 뒤 속도 {speedAtF:0.0} m/s, 이동 {footAtF.x - (-30f):0.0}m, 카메라-차량 최대 어긋남 {maxDeviation * 1000f:0.0}mm, 눈높이 오차 {maxEyeError * 1000f:0.0}mm");
+            Debug.Log($"[검증] F 탑승 운전: 90프레임 뒤 속도 {speedAtF:0.0} m/s, 이동 {footAtF.x - (-30f):0.0}m, 플레이어 위치 오차 {maxDeviation * 1000f:0.0}mm, 3인칭 카메라 상대 위치 오차 {maxCameraError * 1000f:0.0}mm");
             Assert.Greater(speedAtF, 10f, "W 를 유지했는데 전속이 안 난다");
             Assert.Greater(footAtF.x, -30f + 5f, "차가 안 나아갔다");
-            Assert.Less(maxDeviation, 0.0001f, "카메라가 차량을 한 프레임 늦게 따라간다");
-            Assert.Less(maxEyeError, 0.01f);
+            Assert.Less(maxDeviation, 0.0001f, "플레이어가 차량을 한 프레임 늦게 따라간다");
+            Assert.Less(maxCameraError, 0.01f);
 
             // 달리는 중 F: 즉시 멈추고 내린다
             Interactor.HandleRideToggle();
@@ -1452,7 +1450,7 @@ namespace ProjectMine.Tests
             Assert.Less(framesToStop * Dt, cruise / 6f + 0.4f);
 
             // Update 경로: 모달을 열어 둔 채 Interactor 를 켜면 Update 가 입력을 0 으로 쓴다
-            v.Input = new VehicleInput { Move = Vector2.up, LookYawDeg = 90f };
+            v.Input = new VehicleInput { Move = Vector2.up, RouteBearingDeg = 90f };
             Interactor.enabled = true;
             yield return null;
             Interactor.enabled = false;
@@ -1464,19 +1462,39 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 조향_입력은_키와_시선_yaw를_묶는다_대각은_정규화된다()
+        public IEnumerator 전후진과_조향은_독립이고_자유시점은_차량_방향을_바꾸지_않는다()
         {
             var v = PlaceAtv(new Vector3(-30f, 0f, 46f), 90f);
             PutPlayer(new Vector3(-33f, 0.02f, 46f), 90f);
             Interactor.HandleRideToggle();
-            Player.RestoreLook(37f, 10f);
+            var cam = bootstrap.PlayerCamera.transform;
+            float initialHeading = v.HeadingDeg;
+            Player.UpdateVehicleLook(false, new Vector2(900f, -100f));
+            Garage.Step(Dt);
+            Assert.AreEqual(initialHeading, cam.eulerAngles.y, 0.01f, "우클릭을 떼면 마우스 회전을 적용하지 않는다");
 
-            Interactor.UpdateVehicleInput(new Vector2(1f, 1f));
-            Assert.AreEqual(1f, v.Input.Move.magnitude, 0.001f, "대각 입력이 정규화되지 않았다");
-            Assert.AreEqual(v.Input.Move.x, v.Input.Move.y, 0.001f);
-            Assert.AreEqual(37f, v.Input.LookYawDeg, 0.01f, "시선 yaw 가 입력에 안 들어갔다");
+            Player.UpdateVehicleLook(true, new Vector2(900f, -100f));
+            Interactor.UpdateVehicleInput(Vector2.up);
+            for (int i = 0; i < 30; i++) Garage.Step(Dt);
+            float freeYaw = cam.eulerAngles.y;
+            Assert.AreEqual(90f, Mathf.DeltaAngle(initialHeading, freeYaw), 0.01f, "우클릭 홀드로 카메라가 회전한다");
+            Assert.AreEqual(initialHeading, v.HeadingDeg, 0.01f, "자유시점 중 W는 차체 방향으로 전진한다");
+
+            var forwardAndRight = new Vector2(1f, 1f);
+            Interactor.UpdateVehicleInput(forwardAndRight);
+            Assert.AreEqual(forwardAndRight, v.Input.Move);
+            Assert.IsNull(v.Input.RouteBearingDeg);
+            for (int i = 0; i < 12; i++) Garage.Step(Dt);
+            float steer = Mathf.DeltaAngle(initialHeading, v.HeadingDeg);
+            Assert.Greater(steer, 10f, "차량이 D로 우회전한다");
+            Assert.AreEqual(freeYaw, cam.eulerAngles.y, 0.01f, "홀드 중 카메라 방위는 차체 회전과 독립이다");
+
+            Player.UpdateVehicleLook(false, Vector2.zero);
             Interactor.UpdateVehicleInput(new Vector2(0f, -1f));
             Assert.AreEqual(-1f, v.Input.Move.y);
+            Garage.Step(Dt);
+            Assert.AreEqual(0f, Mathf.DeltaAngle(v.HeadingDeg, cam.eulerAngles.y), 0.01f, "우클릭 해제 시 카메라가 차량 뒤로 돌아온다");
+            Debug.Log($"[검증] 자유시점 {freeYaw:0.0}°, W 전진 방위 {initialHeading:0.0}°, 12프레임 D 조향 {steer:0.0}°, 해제 후 카메라 {cam.eulerAngles.y:0.0}°");
             Interactor.UpdateVehicleInput(Vector2.zero);
             Assert.AreEqual(default(Vector2), v.Input.Move);
 
@@ -1486,6 +1504,52 @@ namespace ProjectMine.Tests
             parked.Input = default;
             Interactor.UpdateVehicleInput(Vector2.up);
             Assert.AreEqual(default(Vector2), parked.Input.Move, "내린 차에 운전 입력이 들어갔다");
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 정차_조향은_차량을_움직이지_않고_후진_조향은_반대로_돈다()
+        {
+            var v = PlaceAtv(new Vector3(-30f, 0f, 46f), 90f);
+            PutPlayer(new Vector3(-33f, 0.02f, 46f), 90f);
+            Interactor.HandleRideToggle();
+
+            Interactor.UpdateVehicleInput(Vector2.right);
+            Steps(30);
+            Assert.AreEqual(0f, v.Speed, 0.01f);
+            Assert.AreEqual(90f, v.HeadingDeg, 0.01f);
+
+            Interactor.UpdateVehicleInput(new Vector2(1f, -1f));
+            Steps(20);
+            Assert.Less(v.Speed, -1f);
+            Assert.Less(Mathf.DeltaAngle(90f, v.HeadingDeg), -10f);
+            Assert.Less(v.Foot.x, -30f);
+            Debug.Log($"[검증] S+D 후진 20프레임: 속도 {v.Speed:0.00}m/s, 차체 방위 {v.HeadingDeg:0.0}°");
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 차량과_카메라_사이의_벽은_3인칭_카메라_거리를_줄인다()
+        {
+            var v = PlaceAtv(new Vector3(-30f, 0f, 46f), 90f);
+            PutPlayer(new Vector3(-33f, 0.02f, 46f), 90f);
+            Interactor.HandleRideToggle();
+            var cam = bootstrap.PlayerCamera.transform;
+            Vector3 target = v.Foot + Vector3.up * v.EyeHeight;
+            float originalDistance = Vector3.Distance(cam.position, target);
+
+            var wall = new GameObject("Camera obstruction");
+            wall.transform.SetParent(bootstrap.transform);
+            wall.transform.position = Vector3.Lerp(target, cam.position, 0.5f);
+            wall.AddComponent<BoxCollider>().size = new Vector3(0.2f, 1f, 1f);
+            Physics.SyncTransforms();
+            Garage.Step(Dt);
+
+            float clippedDistance = Vector3.Distance(cam.position, target);
+            Assert.Greater(originalDistance, 4f);
+            Assert.That(clippedDistance, Is.InRange(1.5f, 2.2f));
+            Assert.Greater(cam.position.x, wall.transform.position.x);
+            Debug.Log($"[검증] 3인칭 카메라 벽 대응: {originalDistance:0.00}m → {clippedDistance:0.00}m");
             yield return null;
         }
 
@@ -1692,7 +1756,6 @@ namespace ProjectMine.Tests
                 Hold(Key.F); yield return null; Hold(); yield return null;
                 Assert.IsTrue(Player.IsRidingVehicle && v.IsRidden, "가상 키보드 F 가 탑승을 못 시켰다 (Update 의 fKey 경로)");
                 Assert.AreEqual(DriveHint, Hud.BlockerText);
-                Player.RestoreLook(90f, 0f);   // 위 Aim 이 시선을 돌려 놓았다 — 조향은 시선을 따르므로 차체(90)와 같은 방향을 다시 본다 (안 맞추면 차가 먼저 시선 쪽으로 돈다)
 
                 // W: 전진 (실제 프레임 간격을 잰다)
                 var intervals = new System.Collections.Generic.List<double>();
@@ -1719,14 +1782,25 @@ namespace ProjectMine.Tests
                 intervals.Sort();
                 double p50 = intervals[intervals.Count / 2], p95 = intervals[(int)(intervals.Count * 0.95)], max = intervals[intervals.Count - 1];
 
-                // W+D: 오른쪽으로 돈다 (목표 = 시선 + 45)
+                // W+D: 오른쪽으로 돈다. 0/360도 경계를 넘어도 매 프레임 부호 있는 차이를 합산한다.
+                float previousHeading = v.HeadingDeg;
+                float afterD = 0f;
                 Hold(Key.W, Key.D);
-                for (int i = 0; i < 40; i++) yield return null;
-                float afterD = Mathf.DeltaAngle(90f, v.HeadingDeg);
-                // W+A: 왼쪽으로 (목표 = 시선 - 45)
+                for (int i = 0; i < 40; i++)
+                {
+                    yield return null;
+                    afterD += Mathf.DeltaAngle(previousHeading, v.HeadingDeg);
+                    previousHeading = v.HeadingDeg;
+                }
+                // W+A: 왼쪽으로 돈다.
+                float afterA = 0f;
                 Hold(Key.W, Key.A);
-                for (int i = 0; i < 90; i++) yield return null;
-                float afterA = Mathf.DeltaAngle(90f, v.HeadingDeg);
+                for (int i = 0; i < 90; i++)
+                {
+                    yield return null;
+                    afterA += Mathf.DeltaAngle(previousHeading, v.HeadingDeg);
+                    previousHeading = v.HeadingDeg;
+                }
                 // S 단독: 후진 — 달리던 속도에서 제동한 뒤 후진 최대(11 x 0.4 = 4.4 m/s)까지, 방향 유지
                 float headingBeforeS = v.HeadingDeg;
                 Hold(Key.S);
@@ -1843,7 +1917,6 @@ namespace ProjectMine.Tests
             PutPlayer(new Vector3(v.Foot.x + 2.5f, 0.02f, v.Foot.z), 270f);
             Interactor.HandleRideToggle();
             Assert.IsTrue(Player.IsRidingVehicle, "무대: 탔다");
-            Player.RestoreLook(270f, 0f);   // 시선 -x (서쪽) — 조향은 시선을 따른다
 
             float minY = 0f, deepestFootX = 0f;
             int frame = 0;
@@ -1891,7 +1964,7 @@ namespace ProjectMine.Tests
             v.Inventory.Add(ItemType.CopperOre, 321);
             int fell = 0;
             Garage.FellOutOfWorld += _ => fell++;
-            v.Input = new VehicleInput { Move = Vector2.up, LookYawDeg = 270f };
+            v.Input = new VehicleInput { Move = Vector2.up, RouteBearingDeg = 270f };
             for (int f = 0; f < 1200 && fell == 0; f++) Garage.Step(Dt);
             v.Input = default;
             Steps(30);

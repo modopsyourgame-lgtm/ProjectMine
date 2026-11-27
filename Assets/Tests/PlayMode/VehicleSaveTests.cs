@@ -99,7 +99,7 @@ namespace ProjectMine.Tests
             for (int i = 0; i < frames; i++) Garage.Step(Dt);
         }
 
-        static VehicleInput Forward(float yaw = 90f) => new VehicleInput { Move = Vector2.up, LookYawDeg = yaw };
+        static VehicleInput Forward(float yaw = 90f) => new VehicleInput { Move = Vector2.up, RouteBearingDeg = yaw };
 
         /// <summary>지상 평지에 ATV 를 놓는다 (인벤에 아이템이 없으면 먼저 한 개 넣는다). 지면에 앉힌 뒤 돌려준다.</summary>
         Vehicle PlaceAtv(Vector3 point, float yaw = 90f)

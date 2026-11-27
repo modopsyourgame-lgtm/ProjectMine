@@ -103,7 +103,7 @@ namespace ProjectMine.Tests
             for (int i = 0; i < frames; i++) Garage.Step(Dt);
         }
 
-        static VehicleInput Forward(float yaw = 90f) => new VehicleInput { Move = Vector2.up, LookYawDeg = yaw };
+        static VehicleInput Forward(float yaw = 90f) => new VehicleInput { Move = Vector2.up, RouteBearingDeg = yaw };
 
         /// <summary>
         /// 3b 에서 GameBootstrap 이 <c>VehicleYard.ItemOf</c> 를 이어(ATV = 인벤 아이템 61) 설치가 인벤에서 아이템 한 개를 쓴다 — 무대용 설치도 아이템을 먼저 쥔다.
@@ -805,10 +805,10 @@ namespace ProjectMine.Tests
             for (int i = 0; i < 400; i++)
             {
                 if (i < 150) script.Add(Forward(90f));
-                else if (i < 200) script.Add(new VehicleInput { Move = new Vector2(1f, 1f).normalized, LookYawDeg = 120f });
-                else if (i < 260) script.Add(new VehicleInput { Move = Vector2.down, LookYawDeg = 120f });
-                else if (i < 300) script.Add(new VehicleInput { Move = Vector2.zero, LookYawDeg = 120f });
-                else script.Add(new VehicleInput { Move = Vector2.up, LookYawDeg = 60f });
+                else if (i < 200) script.Add(new VehicleInput { Move = new Vector2(1f, 1f).normalized, RouteBearingDeg = 120f });
+                else if (i < 260) script.Add(new VehicleInput { Move = Vector2.down, RouteBearingDeg = 120f });
+                else if (i < 300) script.Add(new VehicleInput { Move = Vector2.zero, RouteBearingDeg = 120f });
+                else script.Add(new VehicleInput { Move = Vector2.up, RouteBearingDeg = 60f });
             }
 
             (List<Vector3> trace, Vector3 end, float speed, float heading) Run()

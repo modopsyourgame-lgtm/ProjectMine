@@ -392,7 +392,7 @@ namespace ProjectMine.Tests
             int f = 0;
             for (; f < maxFrames; f++)
             {
-                v.Input = new VehicleInput { Move = Vector2.up, LookYawDeg = lookYaw };
+                v.Input = new VehicleInput { Move = Vector2.up, RouteBearingDeg = lookYaw };
                 long t0 = Stopwatch.GetTimestamp();
                 Garage.Step(Dt);
                 stepUs.Add((Stopwatch.GetTimestamp() - t0) * 1e6 / Stopwatch.Frequency);

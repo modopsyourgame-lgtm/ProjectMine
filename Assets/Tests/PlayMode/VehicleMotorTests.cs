@@ -159,7 +159,7 @@ namespace ProjectMine.Tests
             Drive(frames, () => Motor.Drive(planar, Dt), done);
 
         public RunLog DriveInput(int frames, Vector2 move, float lookYawDeg, Func<RunLog, bool> done = null) =>
-            Drive(frames, () => Motor.Tick(new VehicleInput { Move = move, LookYawDeg = lookYawDeg }, Dt), done);
+            Drive(frames, () => Motor.Tick(new VehicleInput { Move = move, RouteBearingDeg = lookYawDeg }, Dt), done);
 
         public RunLog Idle(int frames) => DriveVelocity(frames, Vector3.zero);
     }
@@ -632,7 +632,7 @@ namespace ProjectMine.Tests
                     int tick = 0;
                     var log = rig.Drive(420, () =>
                     {
-                        rig.Motor.Tick(new VehicleInput { Move = Vector2.up, LookYawDeg = 90f }, VehicleRig.Dt);
+                        rig.Motor.Tick(new VehicleInput { Move = Vector2.up, RouteBearingDeg = 90f }, VehicleRig.Dt);
                         float x = rig.Pos.x;
                         if (x > 6f && x < 10f && (tick++ % 2) == 0 && tick < 40)
                             lines.AppendLine($"      x={x:0.000} y={rig.Pos.y - F0:+0.000;-0.000} 속도 {rig.Motor.Speed:0.00} 달성 {rig.Motor.LastAchievedSpeed:0.00} flags={rig.Cc.collisionFlags} step={rig.Motor.LastStepOffset:0.00} 천장여유 {rig.Motor.LastCeilingRoom:0.00} 보조시도 {rig.Motor.AssistAttempts}/{rig.Motor.AssistAccepted}");
@@ -677,7 +677,7 @@ namespace ProjectMine.Tests
                     var log = rig.Drive(500, () =>
                     {
                         if (v.constantVelocity) rig.Motor.Drive(Vector3.right * v.p.MaxSpeed, VehicleRig.Dt);
-                        else rig.Motor.Tick(new VehicleInput { Move = Vector2.up, LookYawDeg = 90f }, VehicleRig.Dt);
+                        else rig.Motor.Tick(new VehicleInput { Move = Vector2.up, RouteBearingDeg = 90f }, VehicleRig.Dt);
                         float y = rig.Pos.y;
                         bool air = !rig.Cc.isGrounded;
                         if ((air || Mathf.Abs(y - prevY) > 0.15f) && shown < 40 && rig.Pos.x > 7f && rig.Pos.x < 24f)
@@ -858,13 +858,13 @@ namespace ProjectMine.Tests
                     rig.Configure(p);
                     rig.Place(new Vector3(x0 - 3f, 0.1f, z), 90f);
                     rig.Idle(30);
-                    rig.Drive(1500, () => rig.Motor.Tick(new VehicleInput { Move = Vector2.up, LookYawDeg = 90f }, VehicleRig.Dt), l => l.End.x >= endX - 2f);
+                    rig.Drive(1500, () => rig.Motor.Tick(new VehicleInput { Move = Vector2.up, RouteBearingDeg = 90f }, VehicleRig.Dt), l => l.End.x >= endX - 2f);
                     // 굴 막다른 끝에서 몸을 돌리는 4초 (P4 와 같다) — 이 동안에도 올라올 수 있어서 위치를 따로 적는다
-                    var turn = rig.Drive(240, () => rig.Motor.Tick(new VehicleInput { Move = Vector2.up, LookYawDeg = 270f }, VehicleRig.Dt));
+                    var turn = rig.Drive(240, () => rig.Motor.Tick(new VehicleInput { Move = Vector2.up, RouteBearingDeg = 270f }, VehicleRig.Dt));
                     int frame = 0;
                     var up = rig.Drive(2400, () =>
                     {
-                        rig.Motor.Tick(new VehicleInput { Move = Vector2.up, LookYawDeg = 270f }, VehicleRig.Dt);
+                        rig.Motor.Tick(new VehicleInput { Move = Vector2.up, RouteBearingDeg = 270f }, VehicleRig.Dt);
                         frame++;
                     }, l => l.End.x <= x0 - 2f);
                     bool outAgain = up.End.x <= x0 - 2f;
@@ -897,7 +897,7 @@ namespace ProjectMine.Tests
                     int f = 0;
                     var log = rig.Drive(300, () =>
                     {
-                        m.Tick(new VehicleInput { Move = Vector2.up, LookYawDeg = 90f }, VehicleRig.Dt);
+                        m.Tick(new VehicleInput { Move = Vector2.up, RouteBearingDeg = 90f }, VehicleRig.Dt);
                         f++;
                         if (f <= 60 && f % 2 == 0 || f % 40 == 0)
                             lines.AppendLine($"      f={f} x={rig.Pos.x:0.000} y={rig.Pos.y - F0:+0.000;-0.000} 속도 {m.Speed:0.00} 달성 {m.LastAchievedSpeed:0.00} flags={rig.Cc.collisionFlags} step={m.LastStepOffset:0.00} 보조 {m.AssistAttempts}/{m.AssistAccepted} 윗면없음 {m.AssistRejectedNoTop} 높이 {m.AssistRejectedHeight} 착지 {m.AssistRejectedLanding} 무진전 {m.AssistRejectedNoProgress} 머리 {m.AssistNoHeadroom} 윗면높이 {m.LastLedgeProbe:0.00} Blocked={m.Blocked} 지면법선y {m.GroundNormal.y:0.00}");
@@ -1452,16 +1452,16 @@ namespace ProjectMine.Tests
                         rig.Configure(Base(kind));
                         rig.Place(new Vector3(x0 - 3f, 0.1f, z), 90f);
                         rig.Idle(30);
-                        var down = rig.Drive(1500, () => rig.Motor.Tick(new VehicleInput { Move = Vector2.up, LookYawDeg = LaneYaw(90f, rig.Pos.z) }, VehicleRig.Dt), l => l.End.x >= endX - 2f);
+                        var down = rig.Drive(1500, () => rig.Motor.Tick(new VehicleInput { Move = Vector2.up, RouteBearingDeg = LaneYaw(90f, rig.Pos.z) }, VehicleRig.Dt), l => l.End.x >= endX - 2f);
                         bool reached = down.End.x >= endX - 2f;
                         // 굴 바닥에서 몸을 돌려 올라온다 (후진 없이 S3 조향으로: 시선을 -x 로)
-                        rig.Drive(240, () => rig.Motor.Tick(new VehicleInput { Move = Vector2.up, LookYawDeg = LaneYaw(270f, rig.Pos.z) }, VehicleRig.Dt));
+                        rig.Drive(240, () => rig.Motor.Tick(new VehicleInput { Move = Vector2.up, RouteBearingDeg = LaneYaw(270f, rig.Pos.z) }, VehicleRig.Dt));
                         var trace = new StringBuilder();
                         int tf = 0;
                         float zMin = float.PositiveInfinity, zMax = float.NegativeInfinity;
                         var up = rig.Drive(2400, () =>
                         {
-                            rig.Motor.Tick(new VehicleInput { Move = Vector2.up, LookYawDeg = LaneYaw(270f, rig.Pos.z) }, VehicleRig.Dt);
+                            rig.Motor.Tick(new VehicleInput { Move = Vector2.up, RouteBearingDeg = LaneYaw(270f, rig.Pos.z) }, VehicleRig.Dt);
                             zMin = Mathf.Min(zMin, rig.Pos.z); zMax = Mathf.Max(zMax, rig.Pos.z);
                             if (++tf % 60 == 0 && tf <= 1200)
                                 trace.AppendLine($"        t={tf / 60}s x={rig.Pos.x:0.00} y={rig.Pos.y:0.00} z={rig.Pos.z:0.00} heading={rig.Motor.HeadingDeg:0} 속도 {rig.Motor.Speed:0.00} 달성 {rig.Motor.LastAchievedSpeed:0.00} flags={rig.Cc.collisionFlags} 끼임플래그 {rig.Motor.Blocked} step={rig.Motor.LastStepOffset:0.00}");
@@ -1473,13 +1473,13 @@ namespace ProjectMine.Tests
                         if (!outAgain && !steer)
                         {
                             // 멎은 뒤 사람이 하는 일: 잠깐 후진해서 시선을 살짝 돌려 다시 출발
-                            rig.Drive(90, () => rig.Motor.Tick(new VehicleInput { Move = new Vector2(0f, -1f), LookYawDeg = 270f }, VehicleRig.Dt));
-                            var up2 = rig.Drive(1800, () => rig.Motor.Tick(new VehicleInput { Move = Vector2.up, LookYawDeg = 285f }, VehicleRig.Dt), l => l.End.x <= x0 - 2f);
+                            rig.Drive(90, () => rig.Motor.Tick(new VehicleInput { Move = new Vector2(0f, -1f), RouteBearingDeg = 270f }, VehicleRig.Dt));
+                            var up2 = rig.Drive(1800, () => rig.Motor.Tick(new VehicleInput { Move = Vector2.up, RouteBearingDeg = 285f }, VehicleRig.Dt), l => l.End.x <= x0 - 2f);
                             sb.AppendLine($"      → 1.5초 후진 뒤 시선 +15도로 다시 출발: {(up2.End.x <= x0 - 2f ? "빠져나와 지상 도달" : "여전히 정지")} x={up2.End.x:0.0} y={up2.End.y:0.0}");
                             if (up2.End.x > x0 - 2f)
                             {
                                 bool moved = rig.Motor.Unstick();
-                                var up3 = rig.Drive(2400, () => rig.Motor.Tick(new VehicleInput { Move = Vector2.up, LookYawDeg = 270f }, VehicleRig.Dt), l => l.End.x <= x0 - 2f);
+                                var up3 = rig.Drive(2400, () => rig.Motor.Tick(new VehicleInput { Move = Vector2.up, RouteBearingDeg = 270f }, VehicleRig.Dt), l => l.End.x <= x0 - 2f);
                                 sb.AppendLine($"      → Unstick()(위 0.45m·앞 0.6m 로 옮김={moved}) 뒤 다시 출발: {(up3.End.x <= x0 - 2f ? "빠져나와 지상 도달" : "여전히 정지")} x={up3.End.x:0.0} y={up3.End.y:0.0}");
                             }
                         }
@@ -1517,7 +1517,7 @@ namespace ProjectMine.Tests
                         rig.Carve(new Vector3(pos.x, F0, 36f), 0.8f);
                         world.FlushDirtyChunks();
                         Physics.SyncTransforms();
-                        rig.Motor.Tick(new VehicleInput { Move = Vector2.up, LookYawDeg = 90f }, VehicleRig.Dt);
+                        rig.Motor.Tick(new VehicleInput { Move = Vector2.up, RouteBearingDeg = 90f }, VehicleRig.Dt);
                     });
                     float minY = log.MinY() - F0, maxY = log.MaxY() - F0;
                     sb.AppendLine($"  {Name(kind)}: 진행 {log.End.x - 8f:0.0}m, 프레임 최대|Δy| {log.MaxDy() * 1000f:0.0}mm, y {minY:+0.000;-0.000}~{maxY:+0.000;-0.000}, 접지 {log.GroundedRatio() * 100f:0.0}%, 끼임 {log.StuckFrames(Vector3.right, p.MaxSpeed * 0.5f)}");
@@ -1614,7 +1614,7 @@ namespace ProjectMine.Tests
                     var acc = new StringBuilder();
                     rig.Drive(180, () =>
                     {
-                        rig.Motor.Tick(new VehicleInput { Move = Vector2.up, LookYawDeg = 90f }, VehicleRig.Dt);
+                        rig.Motor.Tick(new VehicleInput { Move = Vector2.up, RouteBearingDeg = 90f }, VehicleRig.Dt);
                         f++;
                         if (t90 < 0f && rig.Motor.Speed >= 0.9f * p.MaxSpeed) t90 = f * VehicleRig.Dt;
                         if (f % 30 == 0) acc.Append($" {f / 60f:0.0}s:{rig.Motor.Speed:0.0}");
@@ -1625,7 +1625,7 @@ namespace ProjectMine.Tests
                     f = 0; float tStop = -1f;
                     rig.Drive(240, () =>
                     {
-                        rig.Motor.Tick(new VehicleInput { Move = Vector2.zero, LookYawDeg = 90f }, VehicleRig.Dt);
+                        rig.Motor.Tick(new VehicleInput { Move = Vector2.zero, RouteBearingDeg = 90f }, VehicleRig.Dt);
                         f++;
                         if (tStop < 0f && rig.Motor.Speed < 0.05f) tStop = f * VehicleRig.Dt;
                     });
@@ -1637,7 +1637,7 @@ namespace ProjectMine.Tests
                     f = 0; float tAlign = -1f; float speedAtTurn = rig.Motor.Speed;
                     rig.Drive(45, () =>   // 0.75초 — 시선 쪽(-z)으로 8m 폭 레인 안에 머물도록 짧게
                     {
-                        rig.Motor.Tick(new VehicleInput { Move = Vector2.up, LookYawDeg = 120f }, VehicleRig.Dt);
+                        rig.Motor.Tick(new VehicleInput { Move = Vector2.up, RouteBearingDeg = 120f }, VehicleRig.Dt);
                         f++;
                         if (tAlign < 0f && Mathf.Abs(Mathf.DeltaAngle(rig.Motor.HeadingDeg, 120f)) < 1f) tAlign = f * VehicleRig.Dt;
                     });
@@ -1681,12 +1681,12 @@ namespace ProjectMine.Tests
                     rig.DriveInput(240, Vector2.up, 90f);
                     float v0 = rig.Motor.Speed;
                     Vector3 a = rig.Pos;
-                    rig.Motor.Tick(new VehicleInput { Move = Vector2.up, LookYawDeg = 90f }, 0.5f);
+                    rig.Motor.Tick(new VehicleInput { Move = Vector2.up, RouteBearingDeg = 90f }, 0.5f);
                     float stepped = rig.Pos.x - a.x;
                     // 정지에서 0.5초 한 번: 속도는 Accel×0.05 까지만
                     rig.Place(new Vector3(6f, F0 + 0.1f, LaneZ), 90f);
                     rig.Idle(20);
-                    rig.Motor.Tick(new VehicleInput { Move = Vector2.up, LookYawDeg = 90f }, 0.5f);
+                    rig.Motor.Tick(new VehicleInput { Move = Vector2.up, RouteBearingDeg = 90f }, 0.5f);
                     float vFromRest = rig.Motor.Speed;
                     sb.AppendLine($"  {Name(kind)}: 최대 속도 {v0:0.0} m/s 에서 dt=0.5 한 틱 이동 {stepped:0.000} m (상한 {p.MaxSpeed * p.MaxStepSeconds:0.000} m), 정지에서 dt=0.5 한 틱 뒤 속도 {vFromRest:0.000} m/s (상한 {p.Accel * p.MaxStepSeconds:0.000})");
                     if (stepped > p.MaxSpeed * p.MaxStepSeconds + 0.01f) failures.Add($"{Name(kind)} dt=0.5 한 틱에 {stepped:0.000} m 갔다");
@@ -1716,13 +1716,13 @@ namespace ProjectMine.Tests
                     float contactX = LedgeX - rho - 0.3f;
                     var log = rig.Drive(300, () =>
                     {
-                        rig.Motor.Tick(new VehicleInput { Move = Vector2.up, LookYawDeg = 90f }, VehicleRig.Dt);
+                        rig.Motor.Tick(new VehicleInput { Move = Vector2.up, RouteBearingDeg = 90f }, VehicleRig.Dt);
                         if (contactFrame < 0 && rig.Pos.x >= contactX) contactFrame = frame;
                         if (firstBlocked < 0 && rig.Motor.Blocked) firstBlocked = frame;
                         frame++;
                     });
                     bool blockedAtEnd = rig.Motor.Blocked;
-                    rig.Drive(60, () => rig.Motor.Tick(new VehicleInput { Move = Vector2.zero, LookYawDeg = 90f }, VehicleRig.Dt));
+                    rig.Drive(60, () => rig.Motor.Tick(new VehicleInput { Move = Vector2.zero, RouteBearingDeg = 90f }, VehicleRig.Dt));
                     bool blockedAfterRelease = rig.Motor.Blocked;
                     sb.AppendLine($"  {Name(kind)}: 턱 앞 접촉 프레임 {contactFrame}, Blocked 최초 {firstBlocked} (접촉 뒤 {(firstBlocked - contactFrame) / 60f:0.00}초), 끝에서 Blocked={blockedAtEnd}, 입력 뗀 뒤 Blocked={blockedAfterRelease}, 끝 x={log.End.x:0.00} (벽 {LedgeX - rho:0.00})");
                     if (firstBlocked < 0) failures.Add($"{Name(kind)} 턱에 막혔는데 Blocked 가 안 섰다");
@@ -1953,7 +1953,7 @@ namespace ProjectMine.Tests
                             if (f == 0) { bytes0 = GC.GetAllocatedBytesForCurrentThread(); queries0 = rig.Motor.ObstacleQueries; }
                             int gc0 = GC.CollectionCount(0);
                             long t0 = Stopwatch.GetTimestamp();
-                            rig.Motor.Tick(new VehicleInput { Move = Vector2.up, LookYawDeg = 90f }, VehicleRig.Dt);
+                            rig.Motor.Tick(new VehicleInput { Move = Vector2.up, RouteBearingDeg = 90f }, VehicleRig.Dt);
                             double us = (Stopwatch.GetTimestamp() - t0) / freq;
                             if (f >= 0)
                             {

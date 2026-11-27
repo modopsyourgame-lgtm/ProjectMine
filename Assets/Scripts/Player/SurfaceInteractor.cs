@@ -139,7 +139,13 @@ namespace ProjectMine.Player
             if (keyboard != null && keyboard.tabKey.wasPressedThisFrame) ToggleInventory();
 
             // 차량 운전 입력 — 모달·ESC 메뉴가 열려 있으면 0 이다(아래 ModalOpen 분기가 return 하기 **전에** 와야 한다: 조향이 얼어붙은 채 계속 달리면 안 된다).
-            if (RidingVehicle != null) UpdateVehicleInput(ReadDriveKeys(keyboard));
+            if (RidingVehicle != null)
+            {
+                UpdateVehicleInput(ReadDriveKeys(keyboard));
+                var mouse = Mouse.current;
+                bool freeLook = !ModalOpen && Cursor.lockState == CursorLockMode.Locked && mouse != null && mouse.rightButton.isPressed;
+                controller.UpdateVehicleLook(freeLook, freeLook ? mouse.delta.ReadValue() : Vector2.zero);
+            }
 
             // 패널이 열려 있으면 게임 쪽 입력은 전부 죽는다.
             // 안 그러면 인벤을 보면서 Q 로 벨트를 깔고 숫자키가 칸을 바꾼다.
@@ -2924,10 +2930,10 @@ namespace ProjectMine.Player
         //
         // 수레 경로(RideBlockedReason · DismountCart · BeginManualRide)는 그대로 두고 차량은 병렬로 둔다.
         // 수레가 "레일 위의 점" 이라면 차량은 자유 주행하는 CharacterController 다 — 탑승 동안 플레이어 CC 는 꺼 두고(FirstPersonController.BeginVehicleRide),
-        // 카메라는 차량이 움직인 직후(VehicleYard.Step → RiderFollow)에 좌석으로 옮긴다. 마우스는 시선(플레이어 루트 yaw)이고 차체 방향은 별개다(조향 S3, VehicleMotor).
+        // WASD로 조향하고, 카메라는 차량이 움직인 직후(VehicleYard.Step → RiderFollow)에 따라간다.
 
-        const string VehicleDriveHint = "[W/A/S/D] 운전   [F] 하차";
-        const string VehicleDriveBlockedHint = "[W/A/S/D] 운전   [F] 하차   (막혔다)";
+        const string VehicleDriveHint = "[W/A/S/D] 운전   [F] 하차   [우클릭 홀드] 자유시점";
+        const string VehicleDriveBlockedHint = VehicleDriveHint + "   (막혔다)";
 
         Vector3Int lastDrivingBlockerCell;
         string lastDrivingBlockerName;
@@ -2986,7 +2992,7 @@ namespace ProjectMine.Player
             if (DemolitionMode) SetDemolitionMode(false);
             v.Input = default;
             v.IsRidden = true;
-            controller.BeginVehicleRide(v.Foot, v.EyeHeight);
+            controller.BeginVehicleRide(v.Foot, v.EyeHeight, v.HeadingDeg);
             v.Wake();
 
             // 타기 전에 누른 사유("철거 모드 해제", 설치 거부 …)는 운전 안내 위에 남지 않게 지운다 — 탄 뒤에 나온 사유만 운전 안내를 이긴다 (Update 의 riding 분기).
@@ -2996,7 +3002,7 @@ namespace ProjectMine.Player
         }
 
         /// <summary>
-        /// 운전 입력 한 번 — 키(x = D−A, y = W−S)를 시선 yaw 와 묶어 <see cref="Vehicle.Input"/> 에 넣는다. **모달이 열려 있으면 0** 이다(상점·인벤·ESC 메뉴 — 조향이 얼어붙은 채 계속 달리지 않게.
+        /// 운전 입력 한 번 — 키(x = D−A, y = W−S)를 독립된 축으로 <see cref="Vehicle.Input"/> 에 넣는다. **모달이 열려 있으면 0** 이다(상점·인벤·ESC 메뉴 — 조향이 얼어붙은 채 계속 달리지 않게.
         /// 차는 마찰로 서서히 선다). 키보드를 읽는 접착부(<see cref="Update"/>)와 분리해 둔 이음매라 테스트가 키보드 없이 부른다.
         /// </summary>
         public void UpdateVehicleInput(Vector2 keys)
@@ -3004,8 +3010,7 @@ namespace ProjectMine.Player
             var v = RidingVehicle;
             if (v == null) return;
             if (ModalOpen) keys = Vector2.zero;
-            if (keys.sqrMagnitude > 1f) keys.Normalize();
-            v.Input = new VehicleInput { Move = keys, LookYawDeg = controller.transform.eulerAngles.y };
+            v.Input = new VehicleInput { Move = keys };
         }
 
         static Vector2 ReadDriveKeys(Keyboard keyboard)
@@ -3065,7 +3070,7 @@ namespace ProjectMine.Player
         public void BindVehicleHooks()
         {
             if (vehicles == null) return;
-            vehicles.RiderFollow = v => { if (controller != null) controller.OnVehicleMoved(v.Foot); };
+            vehicles.RiderFollow = v => { if (controller != null) controller.OnVehicleMoved(v.Foot, v.HeadingDeg); };
             vehicles.DismountSpot = FindDismountSpotForSave;
             vehicles.RiderReleased -= OnVehicleRiderReleased;
             vehicles.RiderReleased += OnVehicleRiderReleased;

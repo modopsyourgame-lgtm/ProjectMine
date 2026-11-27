@@ -5,7 +5,7 @@ using UnityEngine;
 namespace ProjectMine.World
 {
     /// <summary>
-    /// 자유 주행 차량 한 대 (ATV·소형 트럭·대형 트럭). <see cref="Minecart"/> 가 레일 위의 점이라면 이쪽은 **WASD + 마우스로 지형을 달리는** 직립 CharacterController 다.
+    /// 자유 주행 차량 한 대 (ATV·소형 트럭·대형 트럭). <see cref="Minecart"/> 가 레일 위의 점이라면 이쪽은 **WASD로 지형을 달리는** 직립 CharacterController 다.
     /// 종류당 한 대뿐이고 실체는 <see cref="VehicleYard"/> 가 시작할 때 3개를 만들어 꺼 둔다(수레 BuildCart 선례) — 설치/철거는 켜고 끄는 것이다.
     ///
     /// **무엇이 어디 있나.** 움직임(조향·가속·경사·턱·접지·스톨·설치물/차량 밀어내기)은 <see cref="VehicleMotor"/>, 수치는 전부 <see cref="VehicleSpec"/>, 설치·철거·복원·조회는 <see cref="VehicleYard"/>.

@@ -1,10 +1,11 @@
+using ProjectMine.World;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
 namespace ProjectMine.Player
 {
     /// <summary>
-    /// SPEC 5장 플레이어. 1인칭 고정, 걷기 / 달리기 / 점프 / 엎드리기.
+    /// SPEC 5장 플레이어. 보행과 수레는 1인칭, 차량은 3인칭이다.
     /// 체력·허기·갈증·낙하 데미지 전부 없음 — 그래서 이 스크립트에는 데미지 개념 자체가 없다.
     ///
     /// 입력은 Input System 의 디바이스를 직접 읽는다.
@@ -76,7 +77,16 @@ namespace ProjectMine.Player
 
         bool proneBeforeRide;
         float rideSeat;   // 이번 탑승의 좌석 높이 (OnCartMoved 가 쓴다). 수레는 rideSeatHeight, 차량은 0.
-        float rideEye;    // > 0 이면 이번 탑승 동안 카메라를 발 기준 이 높이에 둔다 (차량 운전석 눈높이). 0 이면 자세(서기/엎드림)가 정한다.
+        float rideEye;
+        const float VehicleCameraDistance = 4.5f;
+        const float VehicleCameraPitch = 18f;
+        const float VehicleCameraRadius = 0.18f;
+        const float VehicleCameraClearance = 0.05f;
+        float vehicleHeading;
+        int vehicleCameraMask;
+        bool vehicleFreeLook;
+        float orbitYaw;
+        float orbitPitch;
 
         /// <summary>발바닥에서 눈까지의 높이 (m). 차량을 타는 동안은 운전석 눈높이다.</summary>
         public float EyeHeight => rideEye > 0f ? rideEye : (prone ? proneHeight : standHeight) - eyeOffset;
@@ -112,6 +122,7 @@ namespace ProjectMine.Player
         void Update()
         {
             HandleCursor();
+            if (IsRidingVehicle) return;
             if (Cursor.lockState == CursorLockMode.Locked) Look();
             if (IsRiding) return;   // 수레가 옮긴다. 시선만 자유.
             Move();
@@ -148,16 +159,54 @@ namespace ProjectMine.Player
         }
 
         /// <summary>
-        /// 차량에 탄다 — 발을 차량 발 위치에 두고(좌석 높이 0) 카메라를 운전석 눈높이(<paramref name="eyeHeight"/>, 발 기준)에 둔다. 엎드림은 안 건드리고 CharacterController 는 끈다.
+        /// 차량에 탄다. 플레이어 발은 차량에 붙고, 카메라는 차량 방향 뒤에서 운전석 높이를 바라본다.
         /// 위치는 차량이 움직일 때마다 <see cref="OnVehicleMoved"/> 로 받는다.
         /// </summary>
-        public void BeginVehicleRide(Vector3 vehicleFoot, float eyeHeight) => BeginRide(vehicleFoot, 0f, eyeHeight, false, true);
+        public void BeginVehicleRide(Vector3 vehicleFoot, float eyeHeight, float heading)
+        {
+            if (IsRiding) return;
+            BeginRide(vehicleFoot, 0f, eyeHeight, false, true);
+            vehicleCameraMask = PhysicsLayers.VehicleMask();
+            vehicleFreeLook = false;
+            OnVehicleMoved(vehicleFoot, heading);
+        }
 
-        /// <summary>차량이 움직였다 — 플레이어(카메라)를 새 좌석 위치로 옮긴다. CharacterController 가 꺼져 있어 그냥 대입한다.</summary>
-        public void OnVehicleMoved(Vector3 vehicleFoot)
+        /// <summary>차량을 움직인 프레임에 플레이어와 카메라를 함께 갱신한다.</summary>
+        public void OnVehicleMoved(Vector3 vehicleFoot, float heading)
         {
             if (!IsRidingVehicle) return;
             transform.position = vehicleFoot + Vector3.up * rideSeat;
+            vehicleHeading = heading;
+            if (cam == null) return;
+
+            Quaternion view = Quaternion.Euler(vehicleFreeLook ? orbitPitch : VehicleCameraPitch,
+                vehicleFreeLook ? orbitYaw : vehicleHeading, 0f);
+            Vector3 focus = vehicleFoot + Vector3.up * rideEye;
+            Vector3 back = view * Vector3.back;
+            float distance = VehicleCameraDistance;
+            if (Physics.SphereCast(focus, VehicleCameraRadius, back, out var hit, distance,
+                vehicleCameraMask, QueryTriggerInteraction.Ignore))
+            {
+                distance = Mathf.Max(0f, hit.distance - VehicleCameraClearance);
+            }
+
+            cam.transform.SetPositionAndRotation(focus + back * distance, view);
+        }
+
+        /// <summary>우클릭을 누르는 동안만 월드 기준 자유시점을 조절한다.</summary>
+        public void UpdateVehicleLook(bool held, Vector2 mouseDelta)
+        {
+            if (!IsRidingVehicle) return;
+            if (held && !vehicleFreeLook)
+            {
+                orbitYaw = vehicleHeading;
+                orbitPitch = VehicleCameraPitch;
+            }
+            vehicleFreeLook = held;
+            if (!held) return;
+
+            orbitYaw = Mathf.Repeat(orbitYaw + mouseDelta.x * mouseSensitivity, 360f);
+            orbitPitch = Mathf.Clamp(orbitPitch - mouseDelta.y * mouseSensitivity, -50f, 70f);
         }
 
         public void OnCartMoved(Vector3 foot)
@@ -174,6 +223,7 @@ namespace ProjectMine.Player
         public void OnRideEnded()
         {
             if (!IsRiding) return;
+            bool wasDriving = IsRidingVehicle;
             IsRiding = false;
             IsRidingVehicle = false;
             rideEye = 0f;   // 운전석 눈높이를 풀면 카메라는 자세가 정한 높이로 돌아온다 (아래 어느 분기든 ApplyHeight 가 다시 단다)
@@ -183,6 +233,7 @@ namespace ProjectMine.Player
                 ApplyHeight(standHeight);
             }
             else ApplyHeight(appliedHeight > 0f ? appliedHeight : standHeight);
+            if (wasDriving && cam != null) cam.transform.localRotation = Quaternion.Euler(pitch, 0f, 0f);
         }
 
         /// <summary>

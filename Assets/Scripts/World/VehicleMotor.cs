@@ -6,11 +6,11 @@ namespace ProjectMine.World
     /// <summary>모터가 한 틱에 읽는 입력. 키보드를 직접 읽지 않는다 — 결정적 테스트와 접착부(인터랙터)를 가르는 이음매.</summary>
     public struct VehicleInput
     {
-        /// <summary>x = 오른쪽(D) / 왼쪽(A), y = 앞(W) / 뒤(S). 길이는 1 이하.</summary>
+        /// <summary>x = 조향(D−A), y = 전진·후진(W−S). 두 축은 각각 -1~1이다.</summary>
         public Vector2 Move;
 
-        /// <summary>시선 yaw (도) — 플레이어 루트의 회전. 마우스가 정한다.</summary>
-        public float LookYawDeg;
+        /// <summary>검증 주행에서 기존 재현 경로를 지정할 때만 쓰는 월드 방위 (도).</summary>
+        public float? RouteBearingDeg;
     }
 
     /// <summary>
@@ -31,7 +31,7 @@ namespace ProjectMine.World
         public float FrictionDecel;
         public float ReverseRatio;
         public float MaxTurnDegPerSec;
-        /// <summary>속도 0 에서의 선회 비율 (0 이면 정지 상태에서 시선이 뒤를 향할 때 영구히 안 돈다).</summary>
+        /// <summary>가속을 시작할 때나 막힌 자리에서 조향할 때의 최소 선회 비율.</summary>
         public float MinTurnFraction;
 
         // ── 오르막 ──
@@ -307,7 +307,7 @@ namespace ProjectMine.World
 
         // ═══ 한 틱 ═══
 
-        /// <summary>조향 + 구동. 입력은 시선 기준 방향 벡터로 읽는다 (설계 S3).</summary>
+        /// <summary>차체를 기준으로 조향·구동하고, 이어서 지형 충돌을 적용한다.</summary>
         public void Tick(in VehicleInput input, float dt)
         {
             dt = Mathf.Min(dt, P.MaxStepSeconds);
@@ -345,32 +345,39 @@ namespace ProjectMine.World
 
         void Steer(in VehicleInput input, float dt)
         {
-            Vector2 m = input.Move;
-            if (m.sqrMagnitude > 1f) m.Normalize();
-            const float dead = 0.01f;
+            float turnRate = P.MaxTurnDegPerSec * Mathf.Lerp(P.MinTurnFraction, 1f, Mathf.Clamp01(Mathf.Abs(Speed) / 2f));
+            Vector2 keys = input.Move;
+            float throttle = Mathf.Clamp(keys.y, -1f, 1f);
+            float targetSpeed = P.MaxSpeed * (throttle < 0f ? P.ReverseRatio : 1f) * throttle;
 
-            bool forwardGroup = m.y > dead || (Mathf.Abs(m.y) <= dead && Mathf.Abs(m.x) > dead);   // W, W+A/D, A/D 단독
-            bool reverse = m.y < -dead;
-
-            float targetSpeed = 0f;
-            if (forwardGroup)
+            if (input.RouteBearingDeg is float bearing)
             {
-                float offset = Mathf.Atan2(m.x, Mathf.Max(m.y, 0f)) * Mathf.Rad2Deg;   // W 0 / W+D 45 / D 90
-                float targetHeading = input.LookYawDeg + offset;
-                float turnRate = P.MaxTurnDegPerSec * Mathf.Lerp(P.MinTurnFraction, 1f, Mathf.Clamp01(Mathf.Abs(Speed) / 2f));
-                HeadingDeg = Mathf.MoveTowardsAngle(HeadingDeg, targetHeading, turnRate * dt);
-
-                float err = Mathf.DeltaAngle(HeadingDeg, targetHeading);
-                if (Mathf.Cos(err * Mathf.Deg2Rad) >= 0.3f) targetSpeed = P.MaxSpeed * Mathf.Min(1f, m.magnitude);
+                targetSpeed = FollowValidationRoute(keys, bearing, turnRate * dt);
             }
-            else if (reverse)
+            else if (Mathf.Abs(Speed) > 0.01f || Mathf.Abs(throttle) > 0.01f)
             {
-                targetSpeed = -P.MaxSpeed * P.ReverseRatio;
+                float travelSign = Mathf.Sign(Mathf.Abs(Speed) > 0.01f ? Speed : throttle);
+                HeadingDeg = Mathf.Repeat(HeadingDeg + Mathf.Clamp(keys.x, -1f, 1f) * travelSign * turnRate * dt, 360f);
             }
 
             commandedSpeed = Mathf.Abs(targetSpeed);
-            if (Mathf.Abs(targetSpeed) > 0.001f) Speed = Mathf.MoveTowards(Speed, targetSpeed, P.Accel * dt);
-            else Speed = Mathf.MoveTowards(Speed, 0f, P.FrictionDecel * dt);
+            float acceleration = commandedSpeed > 0.001f ? P.Accel : P.FrictionDecel;
+            Speed = Mathf.MoveTowards(Speed, targetSpeed, acceleration * dt);
+        }
+
+        // 기존 갱도·충돌 검증의 주행 경로를 재현할 때 사용하는 월드 방위 제어.
+        float FollowValidationRoute(Vector2 move, float bearing, float maxTurn)
+        {
+            if (move.sqrMagnitude > 1f) move.Normalize();
+            const float dead = 0.01f;
+            if (move.y < -dead) return -P.MaxSpeed * P.ReverseRatio;
+            if (move.y <= dead && Mathf.Abs(move.x) <= dead) return 0f;
+
+            float offset = Mathf.Atan2(move.x, Mathf.Max(move.y, 0f)) * Mathf.Rad2Deg;
+            float targetHeading = bearing + offset;
+            HeadingDeg = Mathf.MoveTowardsAngle(HeadingDeg, targetHeading, maxTurn);
+            float error = Mathf.DeltaAngle(HeadingDeg, targetHeading);
+            return Mathf.Cos(error * Mathf.Deg2Rad) >= 0.3f ? P.MaxSpeed * Mathf.Min(1f, move.magnitude) : 0f;
         }
 
         /// <summary>
