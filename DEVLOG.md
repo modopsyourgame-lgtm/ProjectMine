@@ -5,6 +5,54 @@
 
 ---
 
+## 2026-11-27 — Unity 기본 광산 씬 (terrain-density)
+
+### 1. 만든 것
+
+| 파일 | 변경 |
+|---|---|
+| `Assets/Scripts/Editor/MineStartupScene.cs` | Unity 에디터 일반 실행 시 `Mine`을 처음 한 번 연다. |
+| `SPEC.md` 2장 · `HANDOFF.md` | 기본 씬 조작, 입구 통행 결과, 차량 조작·시점·Meshy 외형 결정을 기록했다. |
+
+### 2. 설계 판단과 이유
+
+- `MineSceneBuilder.ScenePath`를 재사용했다. 에디터 세션별로 한 번만 열어 Play 진입과 스크립트 재컴파일 중의 씬 선택을 보존한다. 저장이 필요한 씬, 프리팹 편집, 명시적으로 지정한 에디터 시작 작업을 우선한다.
+
+### 3. 성능
+
+- 새 로직은 에디터 시작 이벤트에 한 번 실행된다. 원본을 빈 씬 상태에서 연 검증 실행의 프로젝트 로딩은 29.18초였다.
+
+### 4. 직접 검증한 것
+
+- 원본을 일반 실행해 `Loaded scene 'Assets/Scenes/Mine.unity'`와 Unity 창 제목 `ProjectMine - Mine`을 확인했다. 입구 전용 사본도 실행해 2단계 ATV와 3단계 소형 트럭 준비 로그를 확인했다. 두 실행 모두 C# 오류·경고는 0건이었다. 시험 사본은 Unity Search 초기 인덱싱 예외 1건 이후에도 응답했다.
+- 전체 배치 EditMode 437/437(162.23초), PlayMode 944/944(561.88초). 실패·스킵 및 C# 오류·경고 모두 0건.
+
+### 5. 조절 가능한 값
+
+- 기본 씬 경로는 `MineSceneBuilder.ScenePath`를 따른다.
+
+### 6. 안 만든 것
+
+- 자동으로 Play에 들어가는 동작은 입구 시험 전용 실행기에서 제공한다. 일반 프로젝트 실행에서는 씬이 열리고 Play 버튼으로 시작한다.
+
+### 7. 실행 방법
+
+- Unity Hub에서 ProjectMine을 열면 `Mine`이 표시된다. 게임을 시작하려면 Play를 누른다.
+
+### 8. 검증 재실행 명령
+
+```powershell
+unity open D:\Unity\ProjectMine --args "-logFile $env:TEMP\ProjectMine-startup-scene.log"
+.\Tools\run-tests-mirror.ps1 -Platform EditMode
+.\Tools\run-tests-mirror.ps1 -Platform PlayMode
+```
+
+### 9. 미해결
+
+- 사용자가 요청한 차량 조향·시점과 Meshy 외형 작업은 HANDOFF 2절의 요구에 따라 진행한다.
+
+---
+
 ## 2026-11-27 — 새 노트북 광산 입구 플레이 시험 준비 (terrain-density)
 
 ### 1. 만든 것
