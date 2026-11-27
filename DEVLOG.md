@@ -5,6 +5,53 @@
 
 ---
 
+## 2026-11-27 — 새 노트북 광산 입구 플레이 시험 준비 (terrain-density)
+
+### 1. 만든 것
+
+| 파일 | 변경 |
+|---|---|
+| `HANDOFF.md` | 이전 채팅과 Git 상태 대조, 입구 시험 위치와 조작, 원격 조회 상태 |
+| `D:\Unity\ProjectMine-EntranceReview\Assets\EntranceReview.cs` | 로컬 사본에서 2단계 ATV와 3단계 소형 트럭을 문 앞에 배치하고 `F10`으로 전환 |
+| `D:\Unity\ProjectMine-EntranceReview\Assets\Editor\EntranceReviewLauncher.cs` | 사본의 `Mine` 씬을 열고 Play 시작 |
+
+### 2. 설계 판단과 이유
+
+- 사본에서 상점 구매 경로로 단계를 적용하고 문 앞에 차량을 배치해 두 입구의 여유를 바로 체감할 수 있게 했다. 사본 제품명은 `ProjectMine Entrance Review`로 지정해 자동·수동 저장 경로를 분리했다.
+
+### 3. 성능
+
+- 새 사본 첫 에디터 로딩 133.57초, 에셋 데이터베이스 갱신 124.20초. 게임 성능 기준은 `738d409`의 배치 검증을 따른다.
+
+### 4. 직접 검증한 것
+
+- Unity 6000.3.14f1에서 `Ready: stage 2, Atv, 2.2 x 2.2 m`와 `Ready: stage 3, SmallTruck, 3.0 x 3.5 m`를 확인했다. C# 오류 0건, 경고 0건. 두 차량의 시작점은 x=11.75, z=31.50이다.
+- 로그의 저장 위치는 `AppData/LocalLow/DefaultCompany/ProjectMine Entrance Review/save01-density.json`이다. 게임 소스는 `738d409`와 동일하다. 마지막 전체 배치는 EditMode 437/437, PlayMode 944/944였다.
+
+### 5. 조절 가능한 값
+
+- 입구 치수·가격은 원본 `EntranceStages`, 사본의 시험 시작 위치와 전환 키는 `EntranceReview.cs`에서 정한다.
+
+### 6. 안 만든 것
+
+- 입력·운전·카메라·모델 반영은 `HANDOFF.md` 2절의 플레이 피드백 절차를 따른다.
+
+### 7. 실행 방법
+
+- 사본의 `Mine`을 Play하면 `Stage 2 | ATV`부터 시작한다. `F`로 타고 `W`로 문을 지나 본다. `F10`으로 `Stage 3 | Small truck`으로 전환해 반복한다.
+
+### 8. 검증 재실행 명령
+
+```powershell
+& 'C:\Program Files\Unity\Hub\Editor\6000.3.14f1\Editor\Unity.exe' -projectPath D:\Unity\ProjectMine-EntranceReview -logFile D:\Unity\ProjectMine-EntranceReview\entrance-review.log -executeMethod EntranceReviewLauncher.Open
+```
+
+### 9. 미해결
+
+- 2·3단계 문에서 좌우와 천장 여유에 대한 플레이 답변이 필요하다. 새 노트북의 GitHub 인증을 복구하면 원격 브랜치 상태를 다시 확인한다.
+
+---
+
 ## 2026-11-23 — 6단계 입구·차량 사양과 검증 정리 (terrain-density)
 
 ### 1. 만든 것
