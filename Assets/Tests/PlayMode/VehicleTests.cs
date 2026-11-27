@@ -177,7 +177,7 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 차량_모델과_충돌_외곽_치수와_중심이_같고_추가_콜라이더가_없다()
+        public IEnumerator 차량_모델은_앞뒤로_길어지고_바퀴_네_개와_기존_충돌_캡슐을_쓴다()
         {
             foreach (var kind in new[] { VehicleKind.Atv, VehicleKind.SmallTruck, VehicleKind.LargeTruck })
             {
@@ -186,15 +186,24 @@ namespace ProjectMine.Tests
                 Assert.IsNotNull(body, $"{kind}: 몸통");
                 var model = body.Find("Model");
                 Assert.IsNotNull(model, $"{kind}: Meshy 모델을 표시해야 한다");
-                var renderers = model.GetComponentsInChildren<MeshRenderer>(true);
+                // 차량은 시작 시 꺼져 있으므로 모델과 바퀴 파트까지 읽되 숨겨 둔 운전자는 제외한다.
+                var driver = body.Find("Driver");
+                Assert.IsNotNull(driver, $"{kind}: 운전자 모델");
+                var renderers = System.Array.FindAll(body.GetComponentsInChildren<MeshRenderer>(true),
+                    renderer => !renderer.transform.IsChildOf(driver));
                 Assert.IsNotEmpty(renderers, $"{kind}: 모델 렌더러");
                 Bounds modelBounds = renderers[0].bounds;
                 foreach (var renderer in renderers) modelBounds.Encapsulate(renderer.bounds);
                 Vector3 size = modelBounds.size;
-                Assert.AreEqual(v.Controller.radius * 2f, size.x, 1e-4f, $"{kind}: 몸통 폭");
-                Assert.AreEqual(v.Controller.height, size.y, 1e-4f, $"{kind}: 몸통 높이");
-                Assert.AreEqual(v.Controller.radius * 2f, size.z, 1e-4f, $"{kind}: 몸통 길이");
-                Assert.Less(Vector3.Distance(v.transform.TransformPoint(v.Controller.center), modelBounds.center), 1e-4f, $"{kind}: 몸통 중심");
+                Assert.LessOrEqual(size.x, v.Controller.radius * 2f + 1e-4f, $"{kind}: 모델 폭");
+                Assert.LessOrEqual(size.y, v.Controller.height + 1e-4f, $"{kind}: 모델 높이");
+                float expectedLength = kind == VehicleKind.Atv ? 2.80f : kind == VehicleKind.SmallTruck ? 3.54f : 5.53f;
+                Assert.AreEqual(expectedLength, size.z, 0.035f, $"{kind}: 원본 비율의 길이");
+                Assert.AreEqual(v.Foot.y, modelBounds.min.y, 1e-4f, $"{kind}: 타이어 바닥 높이");
+                Assert.AreEqual(VehicleSpec.ControllerRadius(kind), v.Controller.radius, 1e-4f);
+                Assert.AreEqual(VehicleSpec.ControllerHeight(kind), v.Controller.height, 1e-4f);
+                foreach (var wheel in new[] { "FrontLeft", "FrontRight", "RearLeft", "RearRight" })
+                    Assert.IsNotNull(body.Find($"Wheel{wheel}Pivot"), $"{kind}: {wheel} 바퀴 회전축");
                 var colliders = v.GetComponentsInChildren<Collider>(true);
                 Assert.AreEqual(1, colliders.Length, $"{kind}: 콜라이더 수 (CharacterController 만)");
                 Assert.IsInstanceOf<CharacterController>(colliders[0]);

@@ -288,7 +288,12 @@ namespace ProjectMine.World
         {
             var mat = MakeMaterial(color);
             mat.name = "GhostMaterial";
+            ConfigureTransparentMaterial(mat);
+            return mat;
+        }
 
+        internal static void ConfigureTransparentMaterial(Material mat)
+        {
             mat.SetFloat("_Surface", 1f);                     // 0=Opaque, 1=Transparent
             mat.SetFloat("_Blend", 0f);                       // 0=Alpha
             mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
@@ -307,8 +312,6 @@ namespace ProjectMine.World
             mat.SetShaderPassEnabled("DepthOnly", false);
             mat.SetShaderPassEnabled("DepthNormals", false);
             mat.SetShaderPassEnabled("ShadowCaster", false);
-
-            return mat;
         }
 
         Material MakeMaterial(Color color)

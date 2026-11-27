@@ -1554,6 +1554,47 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
+        public IEnumerator 탑승하면_광부가_보이고_앞바퀴는_조향하며_이동한_방향으로_네_바퀴가_구른다()
+        {
+            var v = PlaceAtv(new Vector3(-30f, 0f, 46f), 90f);
+            PutPlayer(new Vector3(-33f, 0.02f, 46f), 90f);
+            var body = v.transform.Find("Body");
+            var driver = body.Find("Driver");
+            var front = body.Find("WheelFrontLeftPivot");
+            var rear = body.Find("WheelRearLeftPivot");
+            Assert.IsFalse(driver.gameObject.activeSelf);
+
+            Interactor.HandleRideToggle();
+            Assert.IsTrue(driver.gameObject.activeInHierarchy);
+            Assert.IsNotNull(driver.GetComponentInChildren<MeshRenderer>());
+            Assert.IsEmpty(driver.GetComponentsInChildren<Collider>(true));
+
+            Interactor.UpdateVehicleInput(Vector2.right);
+            Steps(25);
+            float steer = Mathf.DeltaAngle(0f, front.localEulerAngles.y);
+            Assert.That(steer, Is.InRange(22f, 26.01f));
+            Assert.AreEqual(0f, Mathf.DeltaAngle(0f, rear.localEulerAngles.y), 0.01f);
+            Assert.AreEqual(90f, v.HeadingDeg, 0.01f);
+
+            Interactor.UpdateVehicleInput(Vector2.up);
+            Steps(12);
+            float forwardRoll = Mathf.DeltaAngle(0f, rear.localEulerAngles.x);
+            Assert.Greater(forwardRoll, 5f);
+            Assert.Greater(Mathf.Abs(Mathf.DeltaAngle(0f, front.localEulerAngles.x)), 5f);
+
+            v.Halt();
+            Interactor.UpdateVehicleInput(Vector2.down);
+            Steps(12);
+            float reverseRoll = Mathf.DeltaAngle(forwardRoll, rear.localEulerAngles.x);
+            Assert.Less(reverseRoll, -5f);
+
+            Interactor.HandleRideToggle();
+            Assert.IsFalse(driver.gameObject.activeSelf);
+            Debug.Log($"[검증] 운전자 탑승 표시, 앞바퀴 조향 {steer:0.0}°, 뒷바퀴 전진 굴림 {forwardRoll:0.0}° / 후진 {reverseRoll:0.0}°");
+            yield return null;
+        }
+
+        [UnityTest]
         public IEnumerator 차량과_카메라_사이의_벽은_3인칭_카메라_거리를_줄인다()
         {
             var v = PlaceAtv(new Vector3(-30f, 0f, 46f), 90f);

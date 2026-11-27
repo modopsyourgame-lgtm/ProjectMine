@@ -30,6 +30,9 @@ namespace ProjectMine.World
 
         const float VisualTiltTime = 0.22f;
         const float VisualContactGrace = 0.12f;
+        const float WheelSteerDegrees = 26f;
+        const float WheelSteerTime = 0.09f;
+        static readonly string[] WheelPartNames = { "WheelFrontLeft", "WheelFrontRight", "WheelRearLeft", "WheelRearRight" };
 
         public VehicleKind Kind { get; private set; }
 
@@ -46,7 +49,15 @@ namespace ProjectMine.World
         public VehicleInput Input;
 
         /// <summary>플레이어가 타고 있는가. 인터랙터(탑승/하차)가 세운다. 타고 있으면 철거도 안 되고 서 있어도 매 프레임 Tick 한다.</summary>
-        public bool IsRidden { get; set; }
+        public bool IsRidden
+        {
+            get => isRidden;
+            set
+            {
+                isRidden = value;
+                if (driver != null) driver.SetActive(value);
+            }
+        }
 
         public string DisplayName => VehicleSpec.DisplayName(Kind);
 
@@ -144,9 +155,23 @@ namespace ProjectMine.World
 
         Mesh bodyMesh;
         Material modelMaterial;
+        Material glassMaterial;
+        Material driverMaterial;
         Transform bodyTransform;
+        GameObject driver;
+        bool isRidden;
+        readonly List<WheelVisual> wheels = new(4);
+        float visualSteer;
         Vector3 visualUp = Vector3.up;
         float visualAirTime;
+
+        sealed class WheelVisual
+        {
+            public Transform Pivot;
+            public float Radius;
+            public bool Front;
+            public float Roll;
+        }
 
         void BuildBody(Material body, Material marker)
         {
@@ -215,10 +240,16 @@ namespace ProjectMine.World
             var visual = new GameObject("Body");
             var root = visual.transform;
             root.SetParent(transform, false);
-            var model = Instantiate(source, root, false);
-            model.name = "Model";
+            var model = new GameObject("Model").transform;
+            model.SetParent(root, false);
+            AddModelPart(source, model, "Chassis");
+            var wheelParts = new GameObject[WheelPartNames.Length];
+            for (int i = 0; i < WheelPartNames.Length; i++)
+                wheelParts[i] = AddModelPart(Resources.Load<GameObject>(path + "_" + WheelPartNames[i]), model, WheelPartNames[i]);
+            var glass = AddModelPart(Resources.Load<GameObject>(path + "_Glass"), model, "Glass");
 
-            Bounds bounds = ModelBounds(root, model.GetComponentsInChildren<MeshFilter>(true));
+            var meshes = model.GetComponentsInChildren<MeshFilter>(true);
+            Bounds bounds = ModelBounds(root, meshes);
             Vector3 size = VehicleSpec.BodySize(Kind);
             if (bounds.size.x <= 0f || bounds.size.y <= 0f || bounds.size.z <= 0f)
             {
@@ -228,16 +259,84 @@ namespace ProjectMine.World
 
             bodyTransform = root;
             root.localPosition = Vector3.up * BodyCenterOffsetY(Kind);
-            root.localScale = new Vector3(size.x / bounds.size.x, size.y / bounds.size.y, size.z / bounds.size.z);
-            model.transform.localPosition -= bounds.center;
-            modelMaterial = body != null ? new Material(body) : new Material(Shader.Find("Universal Render Pipeline/Unlit"));
-            modelMaterial.name = $"{Kind} Meshy";
-            modelMaterial.color = Color.white;
-            modelMaterial.mainTexture = texture;
-            modelMaterial.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Off);
+            float scale = Mathf.Min(size.x / bounds.size.x, size.y / bounds.size.y);
+            root.localScale = Vector3.one * scale;
+            model.localPosition -= bounds.center + Vector3.up * ((size.y / scale - bounds.size.y) * 0.5f);
+            modelMaterial = TexturedMaterial(body, texture, $"{Kind} Meshy");
             foreach (var renderer in model.GetComponentsInChildren<MeshRenderer>(true))
                 renderer.sharedMaterial = modelMaterial;
+            if (glass != null)
+            {
+                glassMaterial = new Material(modelMaterial) { color = new Color(0.78f, 0.88f, 1f, 0.23f) };
+                SurfaceWorld.ConfigureTransparentMaterial(glassMaterial);
+                foreach (var renderer in glass.GetComponentsInChildren<MeshRenderer>(true))
+                    renderer.sharedMaterial = glassMaterial;
+            }
+            for (int i = 0; i < wheelParts.Length; i++)
+                if (wheelParts[i] != null) AddWheel(wheelParts[i].transform, root, scale, i < 2);
+            BuildDriver(root, scale);
             return true;
+        }
+
+        static GameObject AddModelPart(GameObject source, Transform parent, string partName)
+        {
+            if (source == null) return null;
+            var part = Instantiate(source, parent, false);
+            part.name = partName;
+            return part;
+        }
+
+        void AddWheel(Transform mesh, Transform root, float scale, bool front)
+        {
+            Bounds bounds = ModelBounds(root, mesh.GetComponentsInChildren<MeshFilter>(true));
+            var pivot = new GameObject(mesh.name + "Pivot").transform;
+            pivot.SetParent(root, false);
+            pivot.localPosition = bounds.center;
+            mesh.SetParent(pivot, true);
+            wheels.Add(new WheelVisual
+            {
+                Pivot = pivot,
+                Radius = bounds.extents.y * scale,
+                Front = front,
+            });
+        }
+
+        void BuildDriver(Transform root, float vehicleScale)
+        {
+            const string path = "VehicleModels/Driver";
+            var prefab = Resources.Load<GameObject>(path);
+            var texture = Resources.Load<Texture2D>(path + "_BaseColor");
+            if (prefab == null || texture == null) return;
+
+            driver = new GameObject("Driver");
+            var driverRoot = driver.transform;
+            driverRoot.SetParent(root, false);
+            var model = Instantiate(prefab, driverRoot, false);
+            Bounds bounds = ModelBounds(driverRoot, model.GetComponentsInChildren<MeshFilter>(true));
+            var bootPosition = Kind switch
+            {
+                VehicleKind.SmallTruck => new Vector3(-0.18f, 1.24f, 0.30f),
+                VehicleKind.LargeTruck => new Vector3(-0.12f, 1.21f, 1.55f),
+                _ => new Vector3(0f, 0.98f, -0.07f),
+            };
+            float height = Kind == VehicleKind.Atv ? 1.18f : 1.12f;
+            driverRoot.localPosition = (bootPosition - root.localPosition) / vehicleScale;
+            driverRoot.localScale = Vector3.one * (height / (bounds.size.y * vehicleScale));
+            model.transform.localPosition -= new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
+            driverMaterial = TexturedMaterial(modelMaterial, texture, "Miner driver");
+            foreach (var renderer in model.GetComponentsInChildren<MeshRenderer>(true))
+                renderer.sharedMaterial = driverMaterial;
+            driver.SetActive(IsRidden);
+        }
+
+        static Material TexturedMaterial(Material baseMaterial, Texture texture, string materialName)
+        {
+            var material = baseMaterial != null ? new Material(baseMaterial) : new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+            material.name = materialName;
+            material.color = Color.white;
+            material.mainTexture = texture;
+            material.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Off);
+            return material;
         }
 
         static Bounds ModelBounds(Transform root, MeshFilter[] meshes)
@@ -272,6 +371,8 @@ namespace ProjectMine.World
         {
             DestroyVisual(bodyMesh);
             DestroyVisual(modelMaterial);
+            DestroyVisual(glassMaterial);
+            DestroyVisual(driverMaterial);
         }
 
         // ── 놓기 ──
@@ -295,6 +396,12 @@ namespace ProjectMine.World
             visualUp = Vector3.up;
             visualAirTime = 0f;
             if (bodyTransform != null) bodyTransform.localRotation = Quaternion.identity;
+            visualSteer = 0f;
+            foreach (var wheel in wheels)
+            {
+                wheel.Roll = 0f;
+                wheel.Pivot.localRotation = Quaternion.identity;
+            }
             Input = default;
             Wake();
         }
@@ -309,8 +416,25 @@ namespace ProjectMine.World
         {
             if (wakeFrames > 0) wakeFrames--;
             TickCount++;
+            Vector3 previousFoot = Foot;
             Motor.Tick(input, dt);
+            UpdateWheels(input, dt, Foot - previousFoot);
             if (Controller.isGrounded && CenterSupported()) LastGroundedFoot = transform.position;
+        }
+
+        void UpdateWheels(in VehicleInput input, float dt, Vector3 displacement)
+        {
+            if (wheels.Count == 0) return;
+            float targetSteer = input.RouteBearingDeg.HasValue ? 0f : Mathf.Clamp(input.Move.x, -1f, 1f) * WheelSteerDegrees;
+            visualSteer = Mathf.Lerp(visualSteer, targetSteer, 1f - Mathf.Exp(-dt / WheelSteerTime));
+            Vector3 forward = Vector3.ProjectOnPlane(transform.forward, visualUp).normalized;
+            float travel = Vector3.Dot(displacement, forward);
+            foreach (var wheel in wheels)
+            {
+                wheel.Roll = Mathf.Repeat(wheel.Roll + travel / wheel.Radius * Mathf.Rad2Deg, 360f);
+                wheel.Pivot.localRotation = Quaternion.Euler(0f, wheel.Front ? visualSteer : 0f, 0f)
+                    * Quaternion.Euler(wheel.Roll, 0f, 0f);
+            }
         }
 
         /// <summary>모터가 이미 얻은 법선을 시간으로 평활화해 표시 몸체만 기울인다. 짧게 뜨는 동안에는 이전 기울기를 유지한다.</summary>
@@ -408,6 +532,8 @@ namespace ProjectMine.World
         public void Halt()
         {
             Input = default;
+            visualSteer = 0f;
+            foreach (var wheel in wheels) wheel.Pivot.localRotation = Quaternion.Euler(wheel.Roll, 0f, 0f);
             Motor?.Halt();
         }
 

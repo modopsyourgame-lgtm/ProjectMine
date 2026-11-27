@@ -1504,8 +1504,8 @@ namespace ProjectMine.EditorTools
         }
 
         /// <summary>
-        /// 지상(입구 앞 평지)에 나란히 선 차량 세 대 — ATV(초록 2 x 1.6 x 2m) · 소형 트럭(주황 3 x 3 x 3m) · 대형 트럭(짙은 빨강 3 x 3 x 3m). 파란 기둥은 키 1.8m 사람 크기 기준이다.
-        /// 컷 a: 앞쪽 3/4 / b: 정면(세 대 앞면 나란히).
+        /// 입구 앞에 나란히 선 ATV·소형 트럭·대형 트럭과 키 1.8m 기준 기둥을 찍는다.
+        /// 차량 크기 비교를 위한 3/4·정면 컷과 차종별 탑승 컷을 남긴다.
         /// </summary>
         static TerrainScene BuildVehicleFleetScene()
         {
@@ -1515,8 +1515,9 @@ namespace ProjectMine.EditorTools
 
             const float x = -14f;
             var rows = new[] { (VehicleKind.Atv, 19.5f), (VehicleKind.SmallTruck, 25.0f), (VehicleKind.LargeTruck, 31.0f) };
+            var fleet = new List<Vehicle>();
             foreach (var (kind, z) in rows)
-                SpawnVehicle(s, surface, kind, new Vector3(x, VehicleSpec.SkinWidth(kind), z), 90f);
+                fleet.Add(SpawnVehicle(s, surface, kind, new Vector3(x, VehicleSpec.SkinWidth(kind), z), 90f));
 
             // 키 1.8m 사람 기준 기둥 (실린더 기본 높이 2m → y 스케일 0.9)
             var pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
@@ -1527,7 +1528,7 @@ namespace ProjectMine.EditorTools
             pole.transform.localScale = new Vector3(0.5f, 0.9f, 0.5f);
             pole.transform.position = new Vector3(x, 0.9f, 22.2f);   // 세 대와 같은 x(같은 거리) — ATV 와 소형 트럭 사이 틈
 
-            string size = "초록 ATV 2 x 2 x 2m · 주황 소형 적재 트럭과 짙은 빨강 대형 덤프트럭 2.5 x 3 x 2.5m, 파란 기둥 = 키 1.8m";
+            string size = "원본 비율의 ATV·소형 적재 트럭·대형 덤프트럭, 파란 기둥 = 키 1.8m";
             s.Shots.Add(new ShotSpec
             {
                 File = "89_vehicle_fleet_3q.png",
@@ -1544,6 +1545,20 @@ namespace ProjectMine.EditorTools
                 Fov = 55f,
                 Caption = $"세 대를 정면에서 — 크기 비교 (눈높이 1.56m, 13m 거리). {size}",
             });
+            for (int i = 0; i < rows.Length; i++)
+            {
+                var (kind, z) = rows[i];
+                var vehicle = fleet[i];
+                s.Shots.Add(new ShotSpec
+                {
+                    File = $"89c_driver_{kind}.png",
+                    Position = new Vector3(x + 5.2f, 2.8f, z + 2.8f),
+                    LookAt = new Vector3(x, 1.55f, z),
+                    Fov = 46f,
+                    Prepare = () => fleet.ForEach(other => other.IsRidden = other == vehicle),
+                    Caption = $"{VehicleSpec.DisplayName(kind)} 운전자 표시와 가동 바퀴",
+                });
+            }
             return s;
         }
 

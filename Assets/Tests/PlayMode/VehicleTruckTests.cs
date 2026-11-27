@@ -944,7 +944,7 @@ namespace ProjectMine.Tests
             {
                 var body = Garage.Get(kind).transform.Find("Body");
                 Assert.IsNotNull(body, $"{Name(kind)}: Body가 없다");
-                var renderer = body.GetComponentInChildren<MeshRenderer>(true);
+                var renderer = body.Find("Model/Chassis")?.GetComponentInChildren<MeshRenderer>(true);
                 Assert.IsNotNull(renderer, $"{Name(kind)}: 모델 렌더러가 없다");
                 var material = renderer.sharedMaterial;
                 Assert.IsNotNull(material, $"{Name(kind)}: 모델 재질이 없다");
