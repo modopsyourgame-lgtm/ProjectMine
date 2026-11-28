@@ -1554,31 +1554,39 @@ namespace ProjectMine.EditorTools
                 s.Shots.Add(new ShotSpec
                 {
                     File = $"89c_driver_{kind}.png",
-                    Position = kind == VehicleKind.LargeTruck
-                        ? new Vector3(x + 7.1f, 3.0f, z + 4.0f)
-                        : new Vector3(x + 5.2f, 2.8f, z + 2.8f),
+                    Position = new Vector3(x + 5.2f, 2.8f, z + 2.8f),
                     LookAt = new Vector3(x, 1.55f, z),
                     Fov = 46f,
                     Prepare = () => fleet.ForEach(other => other.IsRidden = other == vehicle),
                     Caption = $"{VehicleSpec.DisplayName(kind)} 운전자 표시와 가동 바퀴",
                 });
-                if (kind == VehicleKind.LargeTruck)
-                {
-                    s.Shots.Add(new ShotSpec
-                    {
-                        File = "89d_large_truck_side.png",
-                        Position = new Vector3(x, 1.85f, z + 9.2f),
-                        LookAt = new Vector3(x, 1.35f, z),
-                        Fov = 42f,
-                        Prepare = () =>
-                        {
-                            fleet.ForEach(other => other.gameObject.SetActive(other == vehicle));
-                            vehicle.IsRidden = true;
-                        },
-                        Caption = "노란 대형 덤프트럭 측면 — 전장 6.55m, 축간 2.90m, 뒤 복륜",
-                    });
-                }
             }
+            Vehicle smallTruck = fleet[1];
+            Vector3 smallFoot = smallTruck.Foot;
+            void ShowSmallTruck()
+            {
+                fleet.ForEach(vehicle => vehicle.gameObject.SetActive(vehicle == smallTruck));
+                pole.SetActive(false);
+                smallTruck.IsRidden = true;
+            }
+            s.Shots.Add(new ShotSpec
+            {
+                File = "89d_small_truck_side.png",
+                Position = smallFoot + new Vector3(0f, 1.9f, -7.1f),
+                LookAt = smallFoot + Vector3.up * 1.35f,
+                Fov = 42f,
+                Prepare = ShowSmallTruck,
+                Caption = "주황 소형 트럭 측면 — 전장 약 4.99m, 축간 2.90m",
+            });
+            s.Shots.Add(new ShotSpec
+            {
+                File = "89e_small_truck_bed.png",
+                Position = smallFoot + new Vector3(-5.4f, 3.6f, 5.3f),
+                LookAt = smallFoot + Vector3.up * 1.45f,
+                Fov = 45f,
+                Prepare = ShowSmallTruck,
+                Caption = "주황 소형 트럭 뒤쪽 — 새 열린 적재함과 운전석",
+            });
             return s;
         }
 

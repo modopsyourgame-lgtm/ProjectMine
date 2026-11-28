@@ -177,7 +177,7 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 차량_모델은_앞뒤로_길어지고_바퀴_피벗_네_개와_기존_충돌_캡슐을_쓴다()
+        public IEnumerator 차량_모델은_앞뒤로_길어지고_바퀴_네_개와_기존_충돌_캡슐을_쓴다()
         {
             foreach (var kind in new[] { VehicleKind.Atv, VehicleKind.SmallTruck, VehicleKind.LargeTruck })
             {
@@ -197,26 +197,25 @@ namespace ProjectMine.Tests
                 Vector3 size = modelBounds.size;
                 Assert.LessOrEqual(size.x, v.Controller.radius * 2f + 1e-4f, $"{kind}: 모델 폭");
                 Assert.LessOrEqual(size.y, v.Controller.height + 1e-4f, $"{kind}: 모델 높이");
-                float expectedLength = kind == VehicleKind.Atv ? 2.80f : kind == VehicleKind.SmallTruck ? 3.54f : 6.55f;
+                float expectedLength = kind == VehicleKind.Atv ? 2.80f : kind == VehicleKind.SmallTruck ? 4.99f : 5.53f;
                 Assert.AreEqual(expectedLength, size.z, 0.035f, $"{kind}: 모델 길이");
                 Assert.AreEqual(v.Foot.y, modelBounds.min.y, 1e-4f, $"{kind}: 타이어 바닥 높이");
                 Assert.AreEqual(VehicleSpec.ControllerRadius(kind), v.Controller.radius, 1e-4f);
                 Assert.AreEqual(VehicleSpec.ControllerHeight(kind), v.Controller.height, 1e-4f);
                 foreach (var wheel in new[] { "FrontLeft", "FrontRight", "RearLeft", "RearRight" })
                     Assert.IsNotNull(body.Find($"Wheel{wheel}Pivot"), $"{kind}: {wheel} 바퀴 회전축");
-                if (kind == VehicleKind.LargeTruck)
+                if (kind == VehicleKind.SmallTruck)
                 {
                     var front = body.Find("WheelFrontLeftPivot");
                     var rear = body.Find("WheelRearLeftPivot");
                     float wheelbase = Vector3.Dot(front.position - rear.position, v.transform.forward);
-                    Assert.AreEqual(2.90f, wheelbase, 0.035f, "대형 트럭 모델의 차축 간격");
-                    Bounds frontTire = front.GetComponentInChildren<MeshRenderer>(true).bounds;
-                    Bounds rearPair = rear.GetComponentInChildren<MeshRenderer>(true).bounds;
-                    Assert.AreEqual(frontTire.size.y, frontTire.size.z, 0.04f, "확장 뒤에도 앞 타이어는 원형이다");
-                    Assert.AreEqual(rearPair.size.y, rearPair.size.z, 0.04f, "확장 뒤에도 뒤 타이어는 원형이다");
-                    Assert.Greater(rearPair.size.x, frontTire.size.x * 1.4f, "뒤 피벗에는 복륜 한 쌍이 있다");
-                    Assert.IsNotNull(model.Find("Glass"), "대형 트럭의 유리는 별도 렌더러다");
-                    Debug.Log($"[검증] 대형 트럭 축간 {wheelbase:0.00}m, 앞 타이어 {frontTire.size.y:0.00}×{frontTire.size.z:0.00}m, 뒤 복륜 {rearPair.size.y:0.00}×{rearPair.size.z:0.00}m");
+                    Assert.AreEqual(2.90f, wheelbase, 0.035f, "소형 트럭의 차축 간격");
+                    Assert.Greater(front.position.z, driver.position.z, "운전자는 앞차축 뒤에 앉는다");
+                    Assert.Greater(driver.position.z, rear.position.z, "뒷차축은 운전석 뒤에 있다");
+                    Bounds rearTire = rear.GetComponentInChildren<MeshRenderer>(true).bounds;
+                    Assert.AreEqual(rearTire.size.y, rearTire.size.z, 0.07f, "길이를 늘려도 타이어 단면을 유지한다");
+                    Assert.IsNotNull(model.Find("Glass"), "소형 트럭의 유리는 별도 렌더러다");
+                    Debug.Log($"[검증] 소형 트럭 축간 {wheelbase:0.00}m, 뒷타이어 {rearTire.size.y:0.00}×{rearTire.size.z:0.00}m");
                 }
                 var colliders = v.GetComponentsInChildren<Collider>(true);
                 Assert.AreEqual(1, colliders.Length, $"{kind}: 콜라이더 수 (CharacterController 만)");

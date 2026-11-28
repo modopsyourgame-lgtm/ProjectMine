@@ -280,7 +280,7 @@ namespace ProjectMine.World
             }
             for (int i = 0; i < wheelParts.Length; i++)
                 if (wheelParts[i] != null) AddWheel(wheelParts[i].transform, root, scale, i < 2);
-            BuildDriver(root, scale, glass);
+            BuildDriver(root, scale);
             return true;
         }
 
@@ -307,7 +307,7 @@ namespace ProjectMine.World
             });
         }
 
-        void BuildDriver(Transform root, float vehicleScale, GameObject glass)
+        void BuildDriver(Transform root, float vehicleScale)
         {
             const string path = "VehicleModels/Driver";
             var prefab = Resources.Load<GameObject>(path);
@@ -321,19 +321,11 @@ namespace ProjectMine.World
             Bounds bounds = ModelBounds(driverRoot, model.GetComponentsInChildren<MeshFilter>(true));
             var bootPosition = Kind switch
             {
-                VehicleKind.SmallTruck => new Vector3(-0.18f, 1.24f, 0.30f),
+                VehicleKind.SmallTruck => new Vector3(0.18f, 1.24f, 0.42f),
                 VehicleKind.LargeTruck => new Vector3(-0.12f, 1.21f, 1.55f),
                 _ => new Vector3(0f, 0.98f, -0.07f),
             };
             float height = Kind == VehicleKind.Atv ? 1.18f : 1.12f;
-            if (Kind == VehicleKind.LargeTruck && glass != null)
-            {
-                // 편심 운전석의 작은 창과 바닥 높이에 표시 운전자를 맞춘다.
-                Bounds windows = ModelBounds(root, glass.GetComponentsInChildren<MeshFilter>(true));
-                Vector3 windowCenter = root.localPosition + windows.center * vehicleScale;
-                height = 0.80f;
-                bootPosition = windowCenter - new Vector3(0f, height * 0.58f, 0.12f);
-            }
             driverRoot.localPosition = (bootPosition - root.localPosition) / vehicleScale;
             driverRoot.localScale = Vector3.one * (height / (bounds.size.y * vehicleScale));
             model.transform.localPosition -= new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
