@@ -1520,15 +1520,22 @@ namespace ProjectMine.Tests
             var cam = bootstrap.PlayerCamera.transform;
             Vector3 offset = cam.position - v.Foot;
 
-            Player.OnVehicleMoved(v.Foot, 150f, 0.16f);
+            Player.OnVehicleMoved(v.Foot, 150f, 0.16f, 6f);
             float yawAfterTurn = cam.eulerAngles.y;
-            Assert.That(yawAfterTurn, Is.InRange(127f, 129f));
+            Assert.That(yawAfterTurn, Is.InRange(134f, 135f));
+            float cameraRoll = Vector3.SignedAngle(Vector3.ProjectOnPlane(Vector3.up, cam.forward), cam.up, cam.forward);
+            Assert.That(cameraRoll, Is.InRange(0.63f, 0.70f), "표시 롤 6°의 일부만 감쇠되어 전달된다");
+            Player.UpdateVehicleLook(true, new Vector2(300f, 0f));
+            float immediateOrbit = Mathf.DeltaAngle(yawAfterTurn, cam.eulerAngles.y);
+            Assert.AreEqual(30f, immediateOrbit, 0.01f, "차량 틱을 더 돌리기 전에 마우스가 반영된다");
+            Assert.AreEqual(0f, Mathf.DeltaAngle(0f, cam.eulerAngles.z), 0.01f, "자유시점은 수평");
+            Player.UpdateVehicleLook(false, Vector2.zero);
 
             Vector3 relocated = v.Foot + Vector3.right * 10f;
             Player.OnVehicleMoved(relocated, 90f, Dt);
             Assert.AreEqual(90f, cam.eulerAngles.y, 0.01f);
             Assert.Less((cam.position - relocated - offset).magnitude, 0.01f);
-            Debug.Log($"[검증] 90→150° 선회 0.16초 뒤 카메라 {yawAfterTurn:0.0}°; 순간이동 뒤 {cam.eulerAngles.y:0.0}°");
+            Debug.Log($"[Turn 3] 90→150° turn: after 0.16s camera yaw {yawAfterTurn:0.0}°, body roll 6° → camera {cameraRoll:0.00}°, immediate mouse {immediateOrbit:0.0}°, relocation yaw {cam.eulerAngles.y:0.0}°");
             yield return null;
         }
 
@@ -1615,7 +1622,57 @@ namespace ProjectMine.Tests
             Assert.Greater(originalDistance, 4f);
             Assert.That(clippedDistance, Is.InRange(1.5f, 2.2f));
             Assert.Greater(cam.position.x, wall.transform.position.x);
-            Debug.Log($"[검증] 3인칭 카메라 벽 대응: {originalDistance:0.00}m → {clippedDistance:0.00}m");
+            wall.SetActive(false);
+            Physics.SyncTransforms();
+            Garage.Step(Dt);
+            float firstClearDistance = Vector3.Distance(cam.position, v.Foot + Vector3.up * v.EyeHeight);
+            Assert.That(firstClearDistance - clippedDistance, Is.InRange(0.19f, 0.21f));
+            wall.SetActive(true);
+            Physics.SyncTransforms();
+            Garage.Step(Dt);
+            Assert.AreEqual(clippedDistance, Vector3.Distance(cam.position, target), 0.02f, "벽이 다시 생기면 즉시 안으로 당긴다");
+            wall.SetActive(false);
+            Physics.SyncTransforms();
+            Steps(30);
+            Assert.AreEqual(originalDistance, Vector3.Distance(cam.position, target), 0.02f);
+            Debug.Log($"[Turn 3] wall {originalDistance:0.00}m → {clippedDistance:0.00}m, first clear frame +{firstClearDistance - clippedDistance:0.00}m, eventual clear {Vector3.Distance(cam.position, target):0.00}m");
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 좁은_경사_천장을_따라갈_때_카메라는_천장과_거리를_유지한다()
+        {
+            const float slopeDeg = 20f;
+            var v = PlaceAtv(new Vector3(-40f, 0f, 46f), 90f);
+            PutPlayer(new Vector3(-43f, 0.02f, 46f), 90f);
+            Interactor.HandleRideToggle();
+            var cam = bootstrap.PlayerCamera.transform;
+            var roof = new GameObject("Camera slope ceiling");
+            roof.transform.SetParent(bootstrap.transform);
+            roof.transform.SetPositionAndRotation(new Vector3(-40f, 3f, 46f), Quaternion.AngleAxis(slopeDeg, Vector3.forward));
+            var roofCollider = roof.AddComponent<BoxCollider>();
+            roofCollider.size = new Vector3(24f, 0.2f, 2.5f);
+            Physics.SyncTransforms();
+
+            Vector3 start = v.Foot;
+            Player.OnVehicleMoved(start, 90f, Dt);
+            Vector3 previous = cam.position;
+            float maxStep = 0f, minimumClearance = float.PositiveInfinity;
+            float slope = Mathf.Tan(slopeDeg * Mathf.Deg2Rad);
+            for (int frame = 1; frame <= 60; frame++)
+            {
+                float run = 0.1f * frame;
+                Vector3 foot = start + new Vector3(run, run * slope, 0f);
+                Player.OnVehicleMoved(foot, 90f + 8f * Mathf.Sin(frame * 0.06f), Dt, 4f);
+                maxStep = Mathf.Max(maxStep, Vector3.Distance(previous, cam.position));
+                minimumClearance = Mathf.Min(minimumClearance,
+                    Vector3.Distance(cam.position, roofCollider.ClosestPoint(cam.position)));
+                Assert.Less(Vector3.Distance(cam.position, foot + Vector3.up * v.EyeHeight), 2.5f, "경사 천장 아래에서 거리를 줄인다");
+                previous = cam.position;
+            }
+            Assert.Greater(minimumClearance, 0.17f, "카메라 구의 바깥도 천장과 겹치지 않는다");
+            Assert.Less(maxStep, 0.25f, "경사 천장을 따라갈 때 카메라가 한 프레임에 튀지 않는다");
+            Debug.Log($"[Turn 3] 20° ceiling: minimum camera clearance {minimumClearance:0.000}m, max frame step {maxStep:0.000}m at vehicle step 0.106m");
             yield return null;
         }
 

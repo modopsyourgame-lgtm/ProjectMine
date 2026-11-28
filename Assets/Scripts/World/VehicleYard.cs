@@ -861,9 +861,9 @@ namespace ProjectMine.World
                 {
                     v.Tick(v.Input, dt);
                     if (v.Foot.y < FallRescueY) RescueFromVoid(v);   // 월드 밖으로 떨어졌다 — 되돌리고 나서 아래에서 카메라를 따라 보낸다
-                    if (v.IsRidden) RiderFollow?.Invoke(v, dt);   // 움직인 직후 플레이어와 추적 카메라를 갱신한다.
                 }
                 v.UpdateVisualTilt(dt);
+                if (v.IsRidden) RiderFollow?.Invoke(v, dt);   // 이번 프레임의 실제 위치와 표시 롤을 카메라에 보낸다.
             }
         }
 

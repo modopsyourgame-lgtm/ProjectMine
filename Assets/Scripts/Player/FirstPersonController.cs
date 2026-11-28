@@ -83,10 +83,17 @@ namespace ProjectMine.Player
         const float VehicleCameraRadius = 0.18f;
         const float VehicleCameraClearance = 0.05f;
         const float VehicleCameraFollowTime = 0.16f;
+        const float VehicleCameraTurnTime = 0.12f;
         const float VehicleCameraMaxPositionLag = 0.65f;
+        const float VehicleCameraRollFraction = 0.15f;
+        const float VehicleCameraMaxRoll = 0.9f;
+        const float VehicleCameraClearanceRecoverySpeed = 12f;
         Vector3 trackedVehicleFocus;
         float trackedVehicleYaw;
         float trackedVehiclePitch;
+        float trackedVehicleRoll;
+        float trackedVehicleDistance;
+        bool vehicleCameraDistanceLimited;
         int vehicleCameraMask;
         bool vehicleFreeLook;
         float orbitYaw;
@@ -177,7 +184,7 @@ namespace ProjectMine.Player
         }
 
         /// <summary>차량을 움직인 프레임에 플레이어와 카메라를 함께 갱신한다.</summary>
-        public void OnVehicleMoved(Vector3 vehicleFoot, float heading, float dt)
+        public void OnVehicleMoved(Vector3 vehicleFoot, float heading, float dt, float bodyRoll = 0f)
         {
             if (!IsRidingVehicle) return;
             bool relocated = (vehicleFoot - transform.position).sqrMagnitude > VehicleCameraDistance * VehicleCameraDistance;
@@ -185,33 +192,51 @@ namespace ProjectMine.Player
             if (cam == null) return;
 
             Vector3 focus = vehicleFoot + Vector3.up * rideEye;
-            if (vehicleFreeLook)
-            {
-                trackedVehicleFocus = focus;
-                trackedVehicleYaw = orbitYaw;
-                trackedVehiclePitch = orbitPitch;
-            }
-            else if (relocated) ResetVehicleCamera(focus, heading);
-            else
+            if (relocated) ResetVehicleCamera(focus, heading);
+            if (vehicleFreeLook) TrackVehicleOrbit(focus);
+            else if (!relocated)
             {
                 float blend = 1f - Mathf.Exp(-dt / VehicleCameraFollowTime);
+                float turnBlend = 1f - Mathf.Exp(-dt / VehicleCameraTurnTime);
                 var followFocus = Vector3.Lerp(trackedVehicleFocus, focus, blend);
                 trackedVehicleFocus = focus + Vector3.ClampMagnitude(followFocus - focus, VehicleCameraMaxPositionLag);
-                trackedVehicleYaw = Mathf.LerpAngle(trackedVehicleYaw, heading, blend);
+                trackedVehicleYaw = Mathf.LerpAngle(trackedVehicleYaw, heading, turnBlend);
                 trackedVehiclePitch = Mathf.Lerp(trackedVehiclePitch, VehicleCameraPitch, blend);
+                float targetRoll = Mathf.Clamp(bodyRoll * VehicleCameraRollFraction, -VehicleCameraMaxRoll, VehicleCameraMaxRoll);
+                trackedVehicleRoll = Mathf.Lerp(trackedVehicleRoll, targetRoll, turnBlend);
             }
 
+            RenderVehicleCamera(focus, dt);
+        }
+
+        void RenderVehicleCamera(Vector3 focus, float dt)
+        {
             Quaternion view = Quaternion.Euler(trackedVehiclePitch, trackedVehicleYaw, 0f);
             Vector3 offset = trackedVehicleFocus - focus + view * Vector3.back * VehicleCameraDistance;
-            float distance = offset.magnitude;
-            Vector3 back = offset / distance;
-            if (Physics.SphereCast(focus, VehicleCameraRadius, back, out var hit, distance,
-                vehicleCameraMask, QueryTriggerInteraction.Ignore))
-            {
-                distance = Mathf.Max(0f, hit.distance - VehicleCameraClearance);
-            }
+            float desiredDistance = offset.magnitude;
+            Vector3 back = offset / desiredDistance;
+            bool obstructed = Physics.SphereCast(focus, VehicleCameraRadius, back, out var hit, desiredDistance,
+                vehicleCameraMask, QueryTriggerInteraction.Ignore);
+            float safeDistance = obstructed ? Mathf.Max(0f, hit.distance - VehicleCameraClearance) : desiredDistance;
 
-            cam.transform.SetPositionAndRotation(focus + back * distance, Quaternion.LookRotation(-back, Vector3.up));
+            // 벽이 가까워지면 즉시 당긴다. 거리가 다시 열릴 때만 복귀 속도를 제한한다.
+            trackedVehicleDistance = vehicleCameraDistanceLimited
+                ? Mathf.MoveTowards(trackedVehicleDistance, safeDistance, VehicleCameraClearanceRecoverySpeed * dt)
+                : safeDistance;
+            trackedVehicleDistance = Mathf.Min(trackedVehicleDistance, safeDistance);
+            vehicleCameraDistanceLimited = obstructed || trackedVehicleDistance < desiredDistance - 0.001f;
+
+            Quaternion rotation = Quaternion.LookRotation(-back, Vector3.up);
+            if (trackedVehicleRoll != 0f) rotation *= Quaternion.AngleAxis(trackedVehicleRoll, Vector3.forward);
+            cam.transform.SetPositionAndRotation(focus + back * trackedVehicleDistance, rotation);
+        }
+
+        void TrackVehicleOrbit(Vector3 focus)
+        {
+            trackedVehicleFocus = focus;
+            trackedVehicleYaw = orbitYaw;
+            trackedVehiclePitch = orbitPitch;
+            trackedVehicleRoll = 0f;
         }
 
         void ResetVehicleCamera(Vector3 focus, float heading)
@@ -219,13 +244,17 @@ namespace ProjectMine.Player
             trackedVehicleFocus = focus;
             trackedVehicleYaw = heading;
             trackedVehiclePitch = VehicleCameraPitch;
+            trackedVehicleRoll = 0f;
+            trackedVehicleDistance = VehicleCameraDistance;
+            vehicleCameraDistanceLimited = false;
         }
 
         /// <summary>우클릭을 누르는 동안만 월드 기준 자유시점을 조절한다.</summary>
         public void UpdateVehicleLook(bool held, Vector2 mouseDelta)
         {
             if (!IsRidingVehicle) return;
-            if (held && !vehicleFreeLook)
+            bool startedOrbit = held && !vehicleFreeLook;
+            if (startedOrbit)
             {
                 orbitYaw = trackedVehicleYaw;
                 orbitPitch = trackedVehiclePitch;
@@ -235,6 +264,14 @@ namespace ProjectMine.Player
 
             orbitYaw = Mathf.Repeat(orbitYaw + mouseDelta.x * mouseSensitivity, 360f);
             orbitPitch = Mathf.Clamp(orbitPitch - mouseDelta.y * mouseSensitivity, -50f, 70f);
+
+            // 입력이 차량 Update 뒤에 와도 이번 화면에서 자유시점 각도를 반영한다.
+            if (cam != null && (startedOrbit || mouseDelta != Vector2.zero))
+            {
+                Vector3 focus = transform.position + Vector3.up * (rideEye - rideSeat);
+                TrackVehicleOrbit(focus);
+                RenderVehicleCamera(focus, 0f);
+            }
         }
 
         public void OnCartMoved(Vector3 foot)
