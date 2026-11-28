@@ -1306,6 +1306,98 @@ namespace ProjectMine.Tests
     // 프로토타입 모터가 목표를 만족하는지 증명 (Tick = 조향 포함 전체 경로)
     // ═══════════════════════════════════════════════════════════════════════════════════════════
 
+    public class VehicleMotorTurnTests
+    {
+        [TestCase(VehicleKind.Atv, 78)]
+        [TestCase(VehicleKind.SmallTruck, 147)]
+        [TestCase(VehicleKind.LargeTruck, 170)]
+        public void 조향_각속도는_부드럽게_바뀌고_정지_출발_반바퀴는_늦어지지_않는다(VehicleKind kind, int baselineFrames)
+        {
+            const float dt = VehicleRig.Dt;
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            floor.transform.position = Vector3.down * 0.5f;
+            floor.transform.localScale = new Vector3(240f, 1f, 240f);
+            var body = new GameObject("Turn probe");
+            try
+            {
+                var motor = new VehicleMotor(body.AddComponent<CharacterController>(), VehicleMotorParams.For(kind));
+                float skin = VehicleSpec.SkinWidth(kind);
+                float max = VehicleSpec.TurnRate(kind);
+                float acceleration = VehicleSpec.TurnAcceleration(kind);
+                float deceleration = VehicleSpec.TurnDeceleration(kind);
+                Physics.SyncTransforms();
+                motor.Teleport(Vector3.up * skin, 0f);
+                var input = new VehicleInput { Move = Vector2.up };
+                for (int f = 0; f < 360; f++) motor.Tick(input, dt);
+                Assert.AreEqual(0f, motor.HeadingDeg, 0.01f, "W만으로는 차체 방향이 바뀌지 않는다");
+
+                motor.Teleport(Vector3.up * skin, 0f);
+                input.Move = new Vector2(1f, 1f);
+                int frames = 0;
+                float turned = 0f, rate = 0f, first = 0f, peak = 0f, peakAccel = 0f;
+                for (; frames <= baselineFrames && turned < 179.999f; frames++)
+                {
+                    float heading = motor.HeadingDeg;
+                    motor.Tick(input, dt);
+                    float delta = Mathf.DeltaAngle(heading, motor.HeadingDeg);
+                    turned += delta;
+                    float nextRate = delta / dt;
+                    if (frames == 0) first = nextRate;
+                    peak = Mathf.Max(peak, nextRate);
+                    peakAccel = Mathf.Max(peakAccel, (nextRate - rate) / dt);
+                    rate = nextRate;
+                }
+                Assert.That(first, Is.GreaterThan(0f).And.LessThan(max * 0.25f));
+                Assert.That(peak, Is.EqualTo(max).Within(0.1f));
+                Assert.That(peakAccel, Is.EqualTo(acceleration).Within(0.3f));
+                Assert.That(turned, Is.GreaterThanOrEqualTo(179.999f));
+                Assert.That(frames, Is.LessThanOrEqualTo(baselineFrames));
+
+                input.Move = Vector2.up;
+                float releaseRate = 0f, peakDecel = 0f;
+                int settleFrames = Mathf.CeilToInt(max / (deceleration * dt)) + 2;
+                for (int f = 0; f < settleFrames; f++)
+                {
+                    float heading = motor.HeadingDeg;
+                    motor.Tick(input, dt);
+                    float nextRate = Mathf.DeltaAngle(heading, motor.HeadingDeg) / dt;
+                    if (f == 0) releaseRate = nextRate;
+                    peakDecel = Mathf.Max(peakDecel, (rate - nextRate) / dt);
+                    rate = nextRate;
+                }
+                Assert.That(releaseRate, Is.GreaterThan(0f).And.LessThan(max));
+                Assert.AreEqual(deceleration, peakDecel, 0.4f);
+                Assert.AreEqual(0f, motor.TurnVelocityDegPerSec);
+
+                motor.Teleport(Vector3.up * skin, 0f);
+                input.Move = Vector2.right;
+                for (int f = 0; f < 30; f++) motor.Tick(input, dt);
+                Assert.AreEqual(0f, motor.HeadingDeg, "정차 조향만으로는 제자리 돌지 않는다");
+                input.Move = new Vector2(1f, 0.05f);
+                for (int f = 0; f < 60; f++) motor.Tick(input, dt);
+                float slowRate = motor.TurnVelocityDegPerSec;
+                Assert.That(slowRate, Is.GreaterThan(0f).And.LessThan(max * 0.75f));
+
+                input.Move = new Vector2(-1f, 0.05f);
+                bool stopped = false;
+                for (int f = 0; f < settleFrames; f++)
+                {
+                    motor.Tick(input, dt);
+                    float turnRate = motor.TurnVelocityDegPerSec;
+                    if (turnRate == 0f) stopped = true;
+                    if (turnRate < 0f) Assert.IsTrue(stopped, "반대 조향은 기존 회전이 0을 지난 뒤 시작한다");
+                }
+                Assert.Less(motor.TurnVelocityDegPerSec, 0f);
+                Debug.Log($"[Turn 1] {kind} first {first:0.00} deg/s, peak {peak:0.00} deg/s, acceleration {peakAccel:0.00} deg/s2, release {releaseRate:0.00} deg/s, deceleration {peakDecel:0.00} deg/s2, 180 {frames} ticks {frames * dt:0.000} s, slow {slowRate:0.00} deg/s, W only 0 deg over 6s");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(body);
+                UnityEngine.Object.DestroyImmediate(floor);
+            }
+        }
+    }
+
     public class VehicleMotorTests : VehicleMotorTestBase
     {
         [UnityTest]

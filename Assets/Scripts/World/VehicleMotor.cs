@@ -31,8 +31,8 @@ namespace ProjectMine.World
         public float FrictionDecel;
         public float ReverseRatio;
         public float MaxTurnDegPerSec;
-        /// <summary>가속을 시작할 때나 막힌 자리에서 조향할 때의 최소 선회 비율.</summary>
-        public float MinTurnFraction;
+        public float TurnAccelerationDegPerSecSq;
+        public float TurnDecelerationDegPerSecSq;
 
         // ── 오르막 ──
         /// <summary>cc.slopeLimit (도) 이자 경사 세로 맞춤·접지 붙이기가 "걸을 수 있다" 고 보는 각도. 이보다 가파른 면은 CC 가 막는다 (stepOffset 이 작을 때).</summary>
@@ -115,7 +115,7 @@ namespace ProjectMine.World
         {
             return new VehicleMotorParams
             {
-                FrictionDecel = 6f, ReverseRatio = 0.4f, MinTurnFraction = 0.25f,
+                FrictionDecel = 6f, ReverseRatio = 0.4f,
                 SlopeLimitDeg = 43f, ClimbLimitDeg = 40f, ClimbToleranceDeg = 3f,
                 BaseStepMax = 0.3f, StepMin = 0.05f, FixedStepOffset = 0.3f, StepLookAhead = 0f,
                 StepMax = 1.0f, LedgeStepOffset = 1.2f, SmallAssistStep = 0.65f, LedgeTolerance = 0.05f, AssistPushSpeed = 3f, AssistSlopeLimitDeg = 0f,
@@ -142,6 +142,8 @@ namespace ProjectMine.World
             p.Accel = VehicleSpec.Acceleration(kind);
             p.ReverseRatio = VehicleSpec.ReverseSpeedRatio;
             p.MaxTurnDegPerSec = VehicleSpec.TurnRate(kind);
+            p.TurnAccelerationDegPerSecSq = VehicleSpec.TurnAcceleration(kind);
+            p.TurnDecelerationDegPerSecSq = VehicleSpec.TurnDeceleration(kind);
             p.ClimbLimitDeg = VehicleSpec.MaxSlopeDegrees;
             p.SlopeLimitDeg = VehicleSpec.MaxSlopeDegrees + p.ClimbToleranceDeg;
             p.StepMax = VehicleSpec.MaxStepHeight;
@@ -191,6 +193,7 @@ namespace ProjectMine.World
 
         // ── 상태 ──
         public float HeadingDeg { get; private set; }
+        public float TurnVelocityDegPerSec { get; private set; }
         public float Speed { get; private set; }            // 부호 있는 전진 속도 (m/s)
         public float VerticalVelocity { get; private set; }
         public Vector3 GroundNormal { get; private set; } = Vector3.up;
@@ -284,6 +287,7 @@ namespace ProjectMine.World
             cc.enabled = wasEnabled;
             Physics.SyncTransforms();
             HeadingDeg = yawDeg;
+            TurnVelocityDegPerSec = 0f;
             Speed = 0f;
             VerticalVelocity = 0f;
             GroundNormal = Vector3.up;
@@ -300,6 +304,7 @@ namespace ProjectMine.World
         public void Halt()
         {
             Speed = 0f;
+            TurnVelocityDegPerSec = 0f;
             commandedSpeed = 0f;
             stallCounter = 0;
             Blocked = false;
@@ -345,24 +350,44 @@ namespace ProjectMine.World
 
         void Steer(in VehicleInput input, float dt)
         {
-            float turnRate = P.MaxTurnDegPerSec * Mathf.Lerp(P.MinTurnFraction, 1f, Mathf.Clamp01(Mathf.Abs(Speed) / 2f));
             Vector2 keys = input.Move;
             float throttle = Mathf.Clamp(keys.y, -1f, 1f);
             float targetSpeed = P.MaxSpeed * (throttle < 0f ? P.ReverseRatio : 1f) * throttle;
 
             if (input.RouteBearingDeg is float bearing)
             {
-                targetSpeed = FollowValidationRoute(keys, bearing, turnRate * dt);
+                TurnVelocityDegPerSec = 0f;
+                float routeRate = P.MaxTurnDegPerSec * Mathf.Lerp(0.25f, 1f, Mathf.Abs(Speed) / 2f);
+                targetSpeed = FollowValidationRoute(keys, bearing, routeRate * dt);
             }
-            else if (Mathf.Abs(Speed) > 0.01f || Mathf.Abs(throttle) > 0.01f)
-            {
-                float travelSign = Mathf.Sign(Mathf.Abs(Speed) > 0.01f ? Speed : throttle);
-                HeadingDeg = Mathf.Repeat(HeadingDeg + Mathf.Clamp(keys.x, -1f, 1f) * travelSign * turnRate * dt, 360f);
-            }
+            else UpdateDriverTurn(keys.x, throttle, dt);
 
             commandedSpeed = Mathf.Abs(targetSpeed);
             float acceleration = commandedSpeed > 0.001f ? P.Accel : P.FrictionDecel;
             Speed = Mathf.MoveTowards(Speed, targetSpeed, acceleration * dt);
+        }
+
+        void UpdateDriverTurn(float steering, float throttle, float dt)
+        {
+            float speed = Mathf.Abs(Speed);
+            if (speed <= 0.01f && Mathf.Abs(throttle) <= 0.01f)
+            {
+                TurnVelocityDegPerSec = 0f;
+                return;
+            }
+
+            float previous = TurnVelocityDegPerSec;
+            float travelSign = Mathf.Sign(speed > 0.01f ? Speed : throttle);
+            float speedFraction = Mathf.Lerp(VehicleSpec.LowSpeedTurnFraction, 1f, speed / VehicleSpec.FullTurnSpeed);
+            float target = Mathf.Clamp(steering, -1f, 1f) * travelSign * P.MaxTurnDegPerSec * speedFraction;
+
+            // 반대 조향은 먼저 기존 회전을 멈춘 뒤 반대로 가속한다.
+            if (target * previous < 0f) target = 0f;
+            float acceleration = Mathf.Abs(target) > Mathf.Abs(previous)
+                ? P.TurnAccelerationDegPerSecSq : P.TurnDecelerationDegPerSecSq;
+            TurnVelocityDegPerSec = Mathf.MoveTowards(previous, target, acceleration * dt);
+            if (previous != 0f || TurnVelocityDegPerSec != 0f)
+                HeadingDeg = Mathf.Repeat(HeadingDeg + (previous + TurnVelocityDegPerSec) * (0.5f * dt), 360f);
         }
 
         // 기존 갱도·충돌 검증의 주행 경로를 재현할 때 사용하는 월드 방위 제어.
@@ -483,6 +508,7 @@ namespace ProjectMine.World
                 RevertTo(c);
                 VerticalVelocity = 0f;
                 Speed = 0f;
+                TurnVelocityDegPerSec = 0f;
                 stallCounter = 0;
                 Blocked = false;
                 return true;

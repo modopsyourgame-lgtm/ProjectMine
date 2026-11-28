@@ -95,6 +95,30 @@ namespace ProjectMine.World
             }
         }
 
+        /// <summary>출발 조향의 목표 각속도 비율과 최대 목표에 도달하는 주행 속도 (m/s).</summary>
+        public const float LowSpeedTurnFraction = 0.42f;
+        public const float FullTurnSpeed = 1.5f;
+
+        public static float TurnAcceleration(VehicleKind kind)
+        {
+            switch (kind)
+            {
+                case VehicleKind.SmallTruck: return 360f;
+                case VehicleKind.LargeTruck: return 240f;
+                default: return 800f;
+            }
+        }
+
+        public static float TurnDeceleration(VehicleKind kind)
+        {
+            switch (kind)
+            {
+                case VehicleKind.SmallTruck: return 560f;
+                case VehicleKind.LargeTruck: return 360f;
+                default: return 1080f;
+            }
+        }
+
         /// <summary>
         /// 오를 수 있는 최대 경사각 (°) = CharacterController.slopeLimit. 입구 경사로 29.05°를 반드시 오르고, 걷기 실측 한계 35.1°보다 위에 여유를 두되,
         /// 직선 갱도 깊이 35 를 광산 폭(64m) 안에서 오르려면 35.5° 이상이 필요하다는 계산 때문에 40°(수평 41.7m)로 잡는다. 45° 이상은 "가파르다" 로 못 오른다.

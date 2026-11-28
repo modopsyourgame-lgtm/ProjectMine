@@ -1867,10 +1867,13 @@ namespace ProjectMine.Tests
                     afterA += Mathf.DeltaAngle(previousHeading, v.HeadingDeg);
                     previousHeading = v.HeadingDeg;
                 }
-                // S 단독: 후진 — 달리던 속도에서 제동한 뒤 후진 최대(11 x 0.4 = 4.4 m/s)까지, 방향 유지
+                // S 단독: 잔여 각속도를 감쇠한 뒤 같은 방위로 후진한다.
                 float headingBeforeS = v.HeadingDeg;
+                float turnVelocityBeforeS = v.Motor.TurnVelocityDegPerSec;
                 Hold(Key.S);
-                for (int i = 0; i < 150; i++) yield return null;
+                for (int i = 0; i < 35; i++) yield return null;
+                float settledHeading = v.HeadingDeg;
+                for (int i = 35; i < 150; i++) yield return null;
                 float speedS = v.Speed;
                 Hold();
                 for (int i = 0; i < 90; i++) yield return null;
@@ -1879,7 +1882,9 @@ namespace ProjectMine.Tests
                 Assert.Greater(afterD, 20f, "W+D 로 오른쪽으로 안 돈다");
                 Assert.Less(afterA, -20f, "W+A 로 왼쪽으로 안 돈다");
                 Assert.AreEqual(-VehicleSpec.MaxReverseSpeed(K), speedS, 0.05f, "S 단독이 후진 최대 속도에 못 이르렀다");
-                Assert.AreEqual(0f, Mathf.Abs(Mathf.DeltaAngle(headingBeforeS, v.HeadingDeg)), 1f, "후진하면서 방향이 틀어졌다");
+                float coastAngle = turnVelocityBeforeS * turnVelocityBeforeS / (2f * VehicleSpec.TurnDeceleration(K));
+                Assert.LessOrEqual(Mathf.Abs(Mathf.DeltaAngle(headingBeforeS, settledHeading)), coastAngle + 3f, "조향을 놓은 뒤의 잔여 선회가 과하다");
+                Assert.AreEqual(0f, Mathf.Abs(Mathf.DeltaAngle(settledHeading, v.HeadingDeg)), 0.1f, "각속도가 멎은 뒤 후진하면서 방향이 틀어졌다");
                 Assert.AreEqual(0f, v.Speed, 0.05f, "손을 뗐는데 차가 안 선다");
                 Assert.Less(p95, 16.67, $"달리는 동안 프레임 p95 {p95:0.00}ms 가 예산을 넘는다");
 
