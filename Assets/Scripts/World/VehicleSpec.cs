@@ -203,7 +203,7 @@ namespace ProjectMine.World
         }
 
         /// <summary>
-        /// 몸통 색. ATV 초록 / 소형 트럭 주황 / 대형 트럭 짙은 빨강 — 상자 갈색·금고 강철색·컨테이너 붉은 갈색, 판매기 초록과는 크기·모양이 달라 헷갈리지 않는다.
+        /// 몸통 색. ATV 초록 / 소형 트럭 주황 / 대형 트럭 장비 노랑.
         /// 게임(GameBootstrap)과 배치모드 스크린샷(MineValidation)이 같은 값을 쓰도록 여기 한 곳에만 둔다.
         /// </summary>
         public static Color BodyColor(VehicleKind kind)
@@ -211,7 +211,7 @@ namespace ProjectMine.World
             switch (kind)
             {
                 case VehicleKind.SmallTruck: return new Color(0.92f, 0.55f, 0.14f);
-                case VehicleKind.LargeTruck: return new Color(0.55f, 0.10f, 0.09f);
+                case VehicleKind.LargeTruck: return new Color(1f, 0.82f, 0.11f);
                 default: return new Color(0.28f, 0.58f, 0.26f);
             }
         }

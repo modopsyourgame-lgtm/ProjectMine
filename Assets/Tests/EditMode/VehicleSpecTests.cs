@@ -137,21 +137,21 @@ namespace ProjectMine.Tests
         }
 
         [Test]
-        public void 몸통_색은_명세_색_그대로다_ATV_초록_소형_주황_대형_짙은_빨강()
+        public void 몸통_색은_명세_색_그대로다_ATV_초록_소형_주황_대형_노랑()
         {
-            // 사용자 명세의 트럭 색(소형 주황 · 대형 어두운 빨강)을 값으로 못 박는다 — 서로 다르기만 하면 어떤 색이든 통과하던 "이름_약자_색은_종류마다_다르다" 를 보강한다.
+            // 사용자 명세의 트럭 색(소형 주황 · 대형 노랑)을 값으로 확인한다.
             // (게임이 이 색을 실제 Body 렌더러 재질에 입히는지는 PlayMode VehicleTruckTests.몸통_색은_명세_색이고…)
             AssertColor(new Color(0.28f, 0.58f, 0.26f), VehicleSpec.BodyColor(VehicleKind.Atv), "ATV 초록");
             AssertColor(new Color(0.92f, 0.55f, 0.14f), VehicleSpec.BodyColor(VehicleKind.SmallTruck), "소형 트럭 주황");
-            AssertColor(new Color(0.55f, 0.10f, 0.09f), VehicleSpec.BodyColor(VehicleKind.LargeTruck), "대형 트럭 짙은 빨강");
+            AssertColor(new Color(1f, 0.82f, 0.11f), VehicleSpec.BodyColor(VehicleKind.LargeTruck), "대형 트럭 노랑");
 
-            // 색 성격: 주황 = 빨강 높고 녹색 중간 파랑 낮음 (색상 약 30°), 짙은 빨강 = 빨강이 지배하고 전체가 어둡다 (색상 약 0°, 밝기 V 0.55)
+            // 소형의 주황과 대형의 장비 노랑이 색상으로 구별된다.
             Color.RGBToHSV(VehicleSpec.BodyColor(VehicleKind.SmallTruck), out float orangeH, out float orangeS, out float orangeV);
             Assert.That(orangeH * 360f, Is.InRange(20f, 40f), "소형 트럭 색상(주황)");
             Assert.Greater(orangeS, 0.7f); Assert.Greater(orangeV, 0.85f);
-            Color.RGBToHSV(VehicleSpec.BodyColor(VehicleKind.LargeTruck), out float redH, out float redS, out float redV);
-            Assert.That(redH * 360f < 10f || redH * 360f > 350f, "대형 트럭 색상(빨강): " + redH * 360f);
-            Assert.Greater(redS, 0.7f); Assert.Less(redV, 0.7f);
+            Color.RGBToHSV(VehicleSpec.BodyColor(VehicleKind.LargeTruck), out float yellowH, out float yellowS, out float yellowV);
+            Assert.That(yellowH * 360f, Is.InRange(44f, 58f), "대형 트럭 색상(노랑)");
+            Assert.Greater(yellowS, 0.7f); Assert.Greater(yellowV, 0.9f);
         }
 
         static void AssertColor(Color expected, Color actual, string label)

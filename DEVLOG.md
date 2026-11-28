@@ -5,6 +5,60 @@
 
 ---
 
+## 2026-11-28 — 실차 사진 기반 노란 대형 덤프트럭 (terrain-density)
+
+### 1. 만든 것
+
+| 파일 | 변경 |
+|---|---|
+| `Assets/Resources/VehicleModels/LargeTruck*` | 실차 사진에서 생성한 대형 차체, 노란 2K 텍스처, 분리된 유리와 네 바퀴 피벗의 메시 |
+| `Vehicle.cs`, `VehicleSpec.cs` | 새 편심 운전석에 광부를 정렬하고 대형 기본 표시색을 노랑으로 맞춤 |
+| `VehicleTests.cs`, `VehicleSpecTests.cs`, `VehicleTruckTests.cs`, `MineValidation.cs` | 모델 길이·축간·타이어 단면·복륜·기존 캡슐과 측면 캡처 |
+| `SPEC.md` 22장 | 대형 외형 치수와 복륜 표시, 충돌 규칙 |
+
+### 2. 설계 판단과 이유
+
+- Komatsu HD785-8 공식 사진에서 전방의 운전석, 긴 적재함, 넓게 벌어진 차축, 뒤 복륜을 참고했다. Meshy T2.5로 형상과 Meshy 7로 2K 노란색을 생성했다. 작업 ID는 `01a220d8-c791-710d-a158-77aa5a1b21e4`, 승인 가격은 15크레딧이다. [Komatsu HD785-8 공식 사진](https://www.komatsu.com/en-us/products/equipment/trucks/mechanical-trucks/hd785-8)
+- 모델 전장은 5.53m에서 6.55m로 1.02m 늘렸고, 앞뒤 차축 간격은 2.90m로 맞췄다. 차체를 길이 방향으로 조정하고 타이어는 차축 중심에서 원형 단면을 유지했다. 좌우 뒤 복륜은 각 뒤 피벗에서 함께 회전한다.
+- 사진에서 재생성된 제조사 표기는 차체 메시의 해당 UV 구역을 무표기 도장 영역으로 옮겨 표시에서 뺐다.
+- 앞뒤 차체 돌출은 외형으로 확인한다. 폭 2.50m·높이 3.00m의 직립 충돌 캡슐, 속도·조향·카메라와 세이브 v17을 동일하게 사용한다. 앞 유리와 옆 유리의 위치를 기준으로 광부의 표시 좌석을 맞췄다.
+
+### 3. 성능
+
+- Meshy GLB에는 삼각형 10,113개가 있다. UV 조정 후 10,321개다. 배치는 차체 1, 바퀴 피벗별 4, 유리 1의 6개 렌더러이며 실제 탑승 중에는 기존 광부 렌더러 1개가 추가된다. 설치물 500개 옆 대형 트럭 전속 주행 600프레임의 CPU p95는 0.86ms, 20Hz 굴착을 겹치면 3.57ms였다.
+
+### 4. 직접 검증한 것
+
+- 변환 메시 외곽은 2.50×2.60×6.55m이며 앞·뒤 타이어 원형 단면은 각각 약 1.14m와 1.15m다. 최초 타깃 PlayMode 3개 통과. 최종 Unity 결과와 캡처는 `%TEMP%/ProjectMine-HaulTruck/final`에 기록한다.
+- 최종 EditMode 437/437(126.71초), PlayMode 955/955(549.79초), 실패·스킵 및 C# 오류·경고 0건. Unity 측정 전장 6.55m, 축간 2.90m, 캡슐 1개. 마지막 측면·정면 사선 캡처에서 노란 적재함, 무표기 패널, 운전석을 확인했다.
+
+### 5. 조절 가능한 값
+
+- 모델 길이와 차축 위치는 대형 OBJ 메시에서 조정한다. 대형 운전자와 유리의 위치 맞춤은 `Vehicle.cs`에 있다.
+
+### 6. 안 만든 것
+
+- 적재함은 외형이며 덤프 작동과 화물 모양은 이전 방식 그대로다.
+
+### 7. 실행 방법
+
+- Unity `Mine`에서 대형 트럭에 F로 타고 우클릭을 눌러 측면을 본다. 입구 시험 사본에서는 F10으로 대형 트럭을 고른다.
+
+### 8. 검증 재실행 명령
+
+```powershell
+.\Tools\run-tests-mirror.ps1 -Platform EditMode
+.\Tools\run-tests-mirror.ps1 -Platform PlayMode
+$env:SHOT_ONLY = 'vehicle_fleet'
+.\Tools\run-tests-mirror.ps1 -Shots -ShotMethod RunTerrainValidation
+```
+
+### 9. 미해결
+
+- 새 측면 비율과 좁은 굴에서 차체 앞뒤 돌출이 자연스럽게 보이는지 사용자가 확인한다.
+
+---
+
 ## 2026-11-28 — 차량 회전 무게감 4단계 최종 검증·인계 (terrain-density)
 
 ### 1. 만든 것

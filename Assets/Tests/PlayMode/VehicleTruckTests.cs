@@ -23,7 +23,7 @@ namespace ProjectMine.Tests
     ///    + 1단계는 닫힌 벽 앞(13.73)에서 서고 문틀(14.1)이 아니다 / 2단계 문은 폭만 남겨도 높이만 남겨도 막는다(한 치수씩 3단계 값으로 풀어 몬다)
     ///  - 설치물은 장애물: 컨베이어 줄·상자 줄·평 레일 줄·경사 레일 줄에 전속 돌진 → 침투 ≤ 5mm · 설치물 불변, 트럭 키(2.65m → 칸 3층)의 **윗층 칸**(발 위 2m)도 막고 ATV 는 그 밑을 지난다
     ///  - 차량이 선 칸 · 설치물이 있는 칸: 트럭을 칸 경계(정수 중심)에 세워 발자국 반지름 1.275(12열 x 3층)가 맞는지, 그 칸의 설치 거부 · 설치물이 있는 칸에 트럭 설치 거부(옆 열 1.0m · 윗층 발 위 2m) · 같은 자리 ATV 대조
-    ///  - 몸통 색이 명세(주황 · 짙은 빨강)이고 실제 Body 렌더러 재질에 입혀지는가
+    ///  - 몸통 색이 명세(주황 · 노랑)이고 실제 Body 렌더러에 명세의 텍스처를 적용하는가
     ///  - 차량끼리: 세 종류 모든 ordered 쌍을 정면·옆으로 박는다 → 서로 막고 올라타지 않고 밀지 않는다
     /// 무대: 지상 평지(x &lt; 0)는 진짜 부트스트랩 그대로, 지하는 깊이 20 에 정수 평면 바닥의 방(CellStage.Room). 시간은 60fps 고정, Update 는 끄고 Step 을 직접 부른다.
     /// 판매 합산(세 대 동시 포함)은 4a 의 VehicleShopTests 가 이미 트럭으로 증명했다. 좁은 굴·드릴 경사 갱도는 VehicleTruckTunnelTests / VehicleShaftTests, Q/X/F/E 는 VehicleTruckInteractionTests.
@@ -933,12 +933,11 @@ namespace ProjectMine.Tests
         [UnityTest]
         public IEnumerator 차량_모델에_종류별_색_텍스처를_적용한다()
         {
-            // 명세 값을 문자 그대로 못 박는다: ATV 초록 / 소형 트럭 주황 / 대형 트럭 짙은 빨강. 서로 다르기만 하면 어떤 색이든 통과하던 EditMode 시험(Distinct)을 보강한다.
             var literal = new Dictionary<VehicleKind, Color>
             {
                 { VehicleKind.Atv, new Color(0.28f, 0.58f, 0.26f) },
                 { VehicleKind.SmallTruck, new Color(0.92f, 0.55f, 0.14f) },
-                { VehicleKind.LargeTruck, new Color(0.55f, 0.10f, 0.09f) },
+                { VehicleKind.LargeTruck, new Color(1f, 0.82f, 0.11f) },
             };
             foreach (var kind in AllKinds)
             {
@@ -956,10 +955,9 @@ namespace ProjectMine.Tests
                 Assert.AreEqual(literal[kind], spec, $"{Name(kind)}: 기본 명세색");
                 Debug.Log($"[검증] {Name(kind)} 텍스처 {material.mainTexture.name}: {material.mainTexture.width}x{material.mainTexture.height}");
             }
-            // 사용자 명세 말: 소형 주황(빨강 높고 녹색 중간, 파랑 낮음) / 대형 어두운 빨강(전부 어둡고 빨강이 지배)
-            Color orange = VehicleSpec.BodyColor(VehicleKind.SmallTruck), darkRed = VehicleSpec.BodyColor(VehicleKind.LargeTruck);
+            Color orange = VehicleSpec.BodyColor(VehicleKind.SmallTruck), yellow = VehicleSpec.BodyColor(VehicleKind.LargeTruck);
             Assert.Greater(orange.r, 0.8f); Assert.That(orange.g, Is.InRange(0.4f, 0.7f)); Assert.Less(orange.b, 0.3f);
-            Assert.Less(darkRed.r, 0.7f); Assert.Greater(darkRed.r, 3f * Mathf.Max(darkRed.g, darkRed.b));
+            Assert.Greater(yellow.g, 0.8f); Assert.Less(yellow.b, 0.2f);
             yield return null;
         }
 

@@ -1554,12 +1554,30 @@ namespace ProjectMine.EditorTools
                 s.Shots.Add(new ShotSpec
                 {
                     File = $"89c_driver_{kind}.png",
-                    Position = new Vector3(x + 5.2f, 2.8f, z + 2.8f),
+                    Position = kind == VehicleKind.LargeTruck
+                        ? new Vector3(x + 7.1f, 3.0f, z + 4.0f)
+                        : new Vector3(x + 5.2f, 2.8f, z + 2.8f),
                     LookAt = new Vector3(x, 1.55f, z),
                     Fov = 46f,
                     Prepare = () => fleet.ForEach(other => other.IsRidden = other == vehicle),
                     Caption = $"{VehicleSpec.DisplayName(kind)} 운전자 표시와 가동 바퀴",
                 });
+                if (kind == VehicleKind.LargeTruck)
+                {
+                    s.Shots.Add(new ShotSpec
+                    {
+                        File = "89d_large_truck_side.png",
+                        Position = new Vector3(x, 1.85f, z + 9.2f),
+                        LookAt = new Vector3(x, 1.35f, z),
+                        Fov = 42f,
+                        Prepare = () =>
+                        {
+                            fleet.ForEach(other => other.gameObject.SetActive(other == vehicle));
+                            vehicle.IsRidden = true;
+                        },
+                        Caption = "노란 대형 덤프트럭 측면 — 전장 6.55m, 축간 2.90m, 뒤 복륜",
+                    });
+                }
             }
             return s;
         }
