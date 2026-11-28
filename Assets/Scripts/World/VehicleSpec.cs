@@ -119,6 +119,32 @@ namespace ProjectMine.World
             }
         }
 
+        /// <summary>경사 기울기에 더하는 시각 피치(x)·롤(y)의 최대 절댓값 (도).</summary>
+        public static Vector2 BodyLeanLimits(VehicleKind kind)
+        {
+            switch (kind)
+            {
+                case VehicleKind.SmallTruck: return new Vector2(3f, 5f);
+                case VehicleKind.LargeTruck: return new Vector2(3.5f, 6f);
+                default: return new Vector2(2.5f, 4f);
+            }
+        }
+
+        /// <summary>시각 차체 스프링의 고유 각주파수 (rad/s).</summary>
+        public static float BodyLeanFrequency(VehicleKind kind)
+        {
+            switch (kind)
+            {
+                case VehicleKind.SmallTruck: return 12f;
+                case VehicleKind.LargeTruck: return 10f;
+                default: return 14f;
+            }
+        }
+
+        public const float BodyLeanDampingRatio = 0.65f;
+        public const float BodyLeanTargetFraction = 0.9f;
+        public const float BodyLeanLateralFull = 8f;
+
         /// <summary>
         /// 오를 수 있는 최대 경사각 (°) = CharacterController.slopeLimit. 입구 경사로 29.05°를 반드시 오르고, 걷기 실측 한계 35.1°보다 위에 여유를 두되,
         /// 직선 갱도 깊이 35 를 광산 폭(64m) 안에서 오르려면 35.5° 이상이 필요하다는 계산 때문에 40°(수평 41.7m)로 잡는다. 45° 이상은 "가파르다" 로 못 오른다.

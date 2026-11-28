@@ -135,6 +135,8 @@ namespace ProjectMine.EditorTools
             ("vehicle_truck_obstacle_hint", BuildTruckObstacleHintScene),
             ("vehicle_truck_tunnel", () => BuildVehicleTunnelScene(VehicleKind.LargeTruck, "88", "vehicle_truck_tunnel")),
             ("vehicle_fleet", BuildVehicleFleetScene),
+            ("vehicle_turn_flat", () => BuildVehicleCorneringScene(false)),
+            ("vehicle_turn_slope", () => BuildVehicleCorneringScene(true)),
         };
 
         /// <summary>
@@ -1560,6 +1562,66 @@ namespace ProjectMine.EditorTools
                 });
             }
             return s;
+        }
+
+        static TerrainScene BuildVehicleCorneringScene(bool onSlope)
+        {
+            string name = onSlope ? "vehicle_turn_slope" : "vehicle_turn_flat";
+            var scene = NewTerrainScene(name);
+            var surface = AddSurface(scene);
+            scene.World.FlushDirtyChunks();
+
+            float slope = onSlope ? 20f : 0f;
+            if (onSlope)
+            {
+                var ramp = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                ramp.name = "Cornering ramp";
+                ramp.transform.SetParent(scene.Root.transform, false);
+                ramp.transform.SetPositionAndRotation(new Vector3(-44f, 4f, 52f), Quaternion.AngleAxis(slope, Vector3.forward));
+                ramp.transform.localScale = new Vector3(26f, 2f, 19f);
+                ramp.GetComponent<Renderer>().sharedMaterial = surface.CreateUnlitMaterial(new Color(0.30f, 0.36f, 0.38f));
+            }
+            Physics.SyncTransforms();
+
+            const VehicleKind kind = VehicleKind.LargeTruck;
+            const float dt = 1f / 60f;
+            var rayStart = onSlope ? new Vector3(-50f, 18f, 53f) : new Vector3(-52f, 18f, 27f);
+            if (!Physics.Raycast(rayStart, Vector3.down, out var surfaceHit, 30f, Physics.DefaultRaycastLayers))
+                throw new InvalidOperationException($"선회 장면의 바닥을 찾지 못했다: {name}");
+
+            float contactOffset = VehicleSpec.ControllerRadius(kind)
+                * (1f / surfaceHit.normal.y - 1f) + VehicleSpec.SkinWidth(kind);
+            Vector3 start = surfaceHit.point + Vector3.up * contactOffset;
+            var truck = SpawnVehicle(scene, surface, kind, start, 90f);
+            truck.Seat(start, 90f);
+            truck.IsRidden = true;
+            var yard = truck.GetComponentInParent<VehicleYard>();
+            truck.Input = new VehicleInput { Move = Vector2.up };
+            for (int frame = 0; frame < 65; frame++) yard.Step(dt);
+            truck.Input = new VehicleInput { Move = Vector2.one };
+            for (int frame = 0; frame < 55; frame++) yard.Step(dt);
+
+            Vector2 lean = truck.VisualLeanDegrees;
+            if (lean.y < 0.5f) throw new InvalidOperationException($"선회 롤을 재현하지 못했다: {name}");
+            if (onSlope && Vector3.Angle(truck.Motor.GroundNormal, surfaceHit.normal) > 2f)
+            {
+                // Edit mode에서는 CC의 스크립트 접촉 콜백이 생략될 수 있다. 측정한 경사 법선과 모터 주행의 실제 롤을 합쳐 캡처한다.
+                Vector3 localUp = truck.transform.InverseTransformDirection(surfaceHit.normal);
+                truck.transform.Find("Body").localRotation = Quaternion.FromToRotation(Vector3.up, localUp)
+                    * Quaternion.Euler(lean.x, 0f, lean.y);
+                Debug.Log("[Turn 2] EditMode 캡처에 레이로 측정한 경사 법선을 사용했다.");
+            }
+
+            Vector3 foot = truck.Foot;
+            scene.Shots.Add(new ShotSpec
+            {
+                File = onSlope ? "91_vehicle_turn_slope.png" : "90_vehicle_turn_flat.png",
+                Position = foot + truck.transform.forward * 6.7f + truck.transform.right * 2.6f + Vector3.up * 2.9f,
+                LookAt = foot + Vector3.up * 1.5f,
+                Fov = 46f,
+                Caption = $"대형 트럭 우회전, 경사 {slope:0}°, 롤 {lean.y:0.00}°, 피치 {lean.x:0.00}°",
+            });
+            return scene;
         }
 
         static string GetOutputDir()

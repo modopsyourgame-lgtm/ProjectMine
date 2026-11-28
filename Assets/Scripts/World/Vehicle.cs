@@ -164,6 +164,12 @@ namespace ProjectMine.World
         float visualSteer;
         Vector3 visualUp = Vector3.up;
         float visualAirTime;
+        float lastVisualSpeed;
+        Vector2 visualLean;
+        Vector2 visualLeanVelocity;
+
+        /// <summary>경사 기울기에 더한 표시 피치(x)와 롤(y), 단위는 도다.</summary>
+        public Vector2 VisualLeanDegrees => visualLean;
 
         sealed class WheelVisual
         {
@@ -395,6 +401,9 @@ namespace ProjectMine.World
             Motor.Teleport(foot, yawDeg);
             visualUp = Vector3.up;
             visualAirTime = 0f;
+            lastVisualSpeed = 0f;
+            visualLean = Vector2.zero;
+            visualLeanVelocity = Vector2.zero;
             if (bodyTransform != null) bodyTransform.localRotation = Quaternion.identity;
             visualSteer = 0f;
             foreach (var wheel in wheels)
@@ -437,7 +446,7 @@ namespace ProjectMine.World
             }
         }
 
-        /// <summary>모터가 이미 얻은 법선을 시간으로 평활화해 표시 몸체만 기울인다. 짧게 뜨는 동안에는 이전 기울기를 유지한다.</summary>
+        /// <summary>평활화한 지면 법선과 관성 쏠림을 표시 몸체에만 합친다.</summary>
         internal void UpdateVisualTilt(float dt)
         {
             if (bodyTransform == null) return;
@@ -447,10 +456,61 @@ namespace ProjectMine.World
             Vector3 targetUp = grounded ? Motor.GroundNormal
                 : visualAirTime <= VisualContactGrace ? visualUp : Vector3.up;
 
-            if (targetUp == Vector3.up && visualUp == Vector3.up) return;
-            visualUp = Vector3.Slerp(visualUp, targetUp, 1f - Mathf.Exp(-dt / VisualTiltTime));
+            bool tiltedByTerrain = targetUp != Vector3.up || visualUp != Vector3.up;
+            if (tiltedByTerrain)
+                visualUp = Vector3.Slerp(visualUp, targetUp, 1f - Mathf.Exp(-dt / VisualTiltTime));
+
+            Vector2 lastLean = visualLean;
+            UpdateBodyLean(grounded, dt);
+            if (!tiltedByTerrain && lastLean == Vector2.zero && visualLean == Vector2.zero)
+                return;
+
             Vector3 localUp = transform.InverseTransformDirection(visualUp);
-            bodyTransform.localRotation = Quaternion.FromToRotation(Vector3.up, localUp);
+            bodyTransform.localRotation = Quaternion.FromToRotation(Vector3.up, localUp)
+                * Quaternion.Euler(visualLean.x, 0f, visualLean.y);
+        }
+
+        void UpdateBodyLean(bool grounded, float dt)
+        {
+            float speedChange = Speed - lastVisualSpeed;
+            lastVisualSpeed = Speed;
+            Vector2 load = Vector2.zero;
+            if (grounded)
+            {
+                float lateral = Speed * Motor.TurnVelocityDegPerSec * Mathf.Deg2Rad;
+                float motorDt = Mathf.Min(dt, Motor.P.MaxStepSeconds);
+                float pitch = Mathf.Clamp(-speedChange / (motorDt * VehicleSpec.Acceleration(Kind)), -1f, 1f);
+                float roll = Mathf.Clamp(lateral / VehicleSpec.BodyLeanLateralFull, -1f, 1f);
+                load = new Vector2(pitch, roll);
+            }
+
+            if (load == Vector2.zero && visualLean.sqrMagnitude < 1e-6f && visualLeanVelocity.sqrMagnitude < 1e-6f)
+            {
+                visualLean = Vector2.zero;
+                visualLeanVelocity = Vector2.zero;
+                return;
+            }
+
+            Vector2 limits = VehicleSpec.BodyLeanLimits(Kind);
+            Vector2 target = Vector2.Scale(limits, load) * VehicleSpec.BodyLeanTargetFraction;
+            // 감쇠 조화 진동의 해를 한 번에 적용해 프레임 간격이 달라도 반동이 튀지 않는다.
+            float frequency = VehicleSpec.BodyLeanFrequency(Kind);
+            float decayRate = frequency * VehicleSpec.BodyLeanDampingRatio;
+            float wave = Mathf.Sqrt(frequency * frequency - decayRate * decayRate);
+            float envelope = Mathf.Exp(-decayRate * dt);
+            float cosine = Mathf.Cos(wave * dt);
+            float sine = Mathf.Sin(wave * dt) / wave;
+            Vector2 offset = visualLean - target;
+            visualLean = target + envelope * (offset * cosine + (visualLeanVelocity + decayRate * offset) * sine);
+            visualLeanVelocity = envelope * (visualLeanVelocity * cosine
+                - (decayRate * visualLeanVelocity + frequency * frequency * offset) * sine);
+            for (int axis = 0; axis < 2; axis++)
+            {
+                float limit = limits[axis];
+                if (Mathf.Abs(visualLean[axis]) <= limit) continue;
+                visualLean[axis] = Mathf.Clamp(visualLean[axis], -limit, limit);
+                visualLeanVelocity[axis] = 0f;
+            }
         }
 
         /// <summary>
@@ -532,6 +592,7 @@ namespace ProjectMine.World
         public void Halt()
         {
             Input = default;
+            lastVisualSpeed = 0f;
             visualSteer = 0f;
             foreach (var wheel in wheels) wheel.Pivot.localRotation = Quaternion.Euler(wheel.Roll, 0f, 0f);
             Motor?.Halt();

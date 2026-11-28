@@ -213,6 +213,81 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
+        public IEnumerator 표시_쪽_롤과_피치는_상한_안에서_반동을_보이고_캡슐과_주행은_모터와_같다(
+            [Values(VehicleKind.Atv, VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
+        {
+            const int accelerationFrames = 46;
+            const int steeringFrames = 38;
+            const int brakingFrames = 190;
+            int endTurn = accelerationFrames + steeringFrames;
+            int frames = endTurn + brakingFrames;
+            var vehicle = yard.Get(kind);
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            floor.transform.SetParent(yardGo.transform, false);
+            floor.transform.position = new Vector3(-40f, 19.5f, 32f);
+            floor.transform.localScale = new Vector3(80f, 1f, 80f);
+            vehicle.gameObject.SetActive(true);
+            Vector3 start = new Vector3(-47f, 20f + VehicleSpec.SkinWidth(kind), 32f);
+            var baseline = new (Vector3 foot, Quaternion rotation, float speed, bool grounded, bool blocked)[frames];
+            var body = vehicle.transform.Find("Body");
+            Vector2 limit = VehicleSpec.BodyLeanLimits(kind);
+            float radius = vehicle.Controller.radius, height = vehicle.Controller.height;
+            Vector3 center = vehicle.Controller.center;
+            float up = 0f, down = 0f, outward = 0f, returnRoll = 0f, maximumError = 0f;
+
+            VehicleInput InputAt(int frame) => new VehicleInput
+            {
+                Move = frame < accelerationFrames ? Vector2.up
+                    : frame < endTurn ? Vector2.one : Vector2.zero,
+            };
+
+            vehicle.Seat(start, 90f);
+            for (int i = 0; i < frames; i++)
+            {
+                vehicle.Motor.Tick(InputAt(i), Dt);
+                baseline[i] = (vehicle.Foot, vehicle.transform.rotation, vehicle.Speed,
+                    vehicle.Controller.isGrounded, vehicle.Blocked);
+            }
+
+            vehicle.Seat(start, 90f);
+            for (int i = 0; i < frames; i++)
+            {
+                vehicle.Input = InputAt(i);
+                yard.Step(Dt);
+                var expected = baseline[i];
+                Vector2 lean = vehicle.VisualLeanDegrees;
+                Assert.That(lean.x, Is.InRange(-limit.x, limit.x));
+                Assert.That(lean.y, Is.InRange(-limit.y, limit.y));
+                Assert.AreEqual(-lean.x, Mathf.Asin(body.forward.y) * Mathf.Rad2Deg, 0.05f, "피치는 표시 몸통에 적용된다");
+                if (lean.y > 0.5f) Assert.Greater(body.right.y, 0f, "오른쪽이 올라가 바깥으로 기운다");
+                float error = Vector3.Distance(vehicle.Foot, expected.foot);
+                maximumError = Mathf.Max(maximumError, error);
+                Assert.LessOrEqual(error, 0.001f, "같은 모터의 발 위치");
+                Assert.LessOrEqual(Quaternion.Angle(vehicle.transform.rotation, expected.rotation), 0.01f);
+                Assert.AreEqual(Vector3.up, vehicle.transform.up);
+                Assert.AreEqual(expected.speed, vehicle.Speed, 0.001f);
+                Assert.AreEqual(expected.grounded, vehicle.Controller.isGrounded);
+                Assert.AreEqual(expected.blocked, vehicle.Blocked);
+                if (i < accelerationFrames) up = Mathf.Max(up, -lean.x);
+                if (i >= endTurn) down = Mathf.Max(down, lean.x);
+                outward = Mathf.Max(outward, lean.y);
+                if (i >= endTurn) returnRoll = Mathf.Min(returnRoll, lean.y);
+            }
+
+            Assert.Greater(up, limit.x * VehicleSpec.BodyLeanTargetFraction + 0.02f, "가속 피치가 스프링 목표를 살짝 지난다");
+            Assert.Greater(down, 0.5f, "제동에서 앞으로 숙인다");
+            Assert.Greater(outward, 0.5f, "우선회에서 몸통 오른쪽이 올라가 바깥으로 기운다");
+            Assert.Less(returnRoll, -0.01f, "롤 복귀가 중립을 살짝 지나 돌아온다");
+            Assert.Less(vehicle.VisualLeanDegrees.magnitude, 0.03f);
+            Assert.Less(Quaternion.Angle(body.localRotation, Quaternion.identity), 0.1f);
+            Assert.AreEqual(radius, vehicle.Controller.radius);
+            Assert.AreEqual(height, vehicle.Controller.height);
+            Assert.AreEqual(center, vehicle.Controller.center);
+            Debug.Log($"[Turn 2] {kind} pitch up {up:0.00}°, down {down:0.00}°, roll {outward:0.00}°, return {returnRoll:0.00}°, trajectory max {maximumError * 1000f:0.000} mm");
+            yield return null;
+        }
+
+        [UnityTest]
         public IEnumerator 몸통은_경사_법선을_부드럽게_따르고_직립_캡슐과_모터_궤적은_그대로다(
             [Values(VehicleKind.Atv, VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
         {
