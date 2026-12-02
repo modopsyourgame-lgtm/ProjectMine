@@ -10,6 +10,8 @@ using ProjectMine.World;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
 
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ProjectMine.EditTests")]
+
 namespace ProjectMine.Save
 {
     public enum LoadStatus
@@ -72,6 +74,8 @@ namespace ProjectMine.Save
             Path.Combine(Application.persistentDataPath, SaveFormat.FileName);
 
         public static bool Exists(string path = null) => File.Exists(path ?? DefaultPath);
+
+        internal static string BackupPath(string path) => (path ?? DefaultPath) + ".bak";
 
         internal static bool TryArchive(string path, string reason, out string error)
         {
@@ -555,9 +559,11 @@ namespace ProjectMine.Save
                                    cart, yard, hotbar, vehicles);
                 string json = JsonUtility.ToJson(file, prettyPrint: true);
 
-                string dir = Path.GetDirectoryName(path);
-                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                File.WriteAllText(path, json);
+                WriteAtomically(path, stream =>
+                {
+                    using var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(false), 4096, leaveOpen: true);
+                    writer.Write(json);
+                });
                 watch.Stop();
 
                 var report = new SaveReport
@@ -584,6 +590,39 @@ namespace ProjectMine.Save
                 watch.Stop();
                 Debug.LogError($"[세이브] 저장 실패 — {e.GetType().Name}: {e.Message}");
                 return new SaveReport { Ok = false, Path = path, Message = $"저장 실패: {e.Message}" };
+            }
+        }
+
+        internal static void WriteAtomically(string path, Action<Stream> write)
+        {
+            string directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+
+            // 같은 폴더에 임시 파일을 써야 파일 교체가 볼륨을 가로지르지 않는다.
+            string tempPath = $"{path}.tmp-{Guid.NewGuid():N}";
+            bool ownsTemp = false;
+            try
+            {
+                using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    ownsTemp = true;
+                    write(stream);
+                    stream.Flush(flushToDisk: true);
+                }
+
+                if (File.Exists(path)) File.Replace(tempPath, path, BackupPath(path));
+                else File.Move(tempPath, path);
+            }
+            finally
+            {
+                if (ownsTemp)
+                {
+                    try { File.Delete(tempPath); }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                    {
+                        Debug.LogWarning($"[세이브] 임시 파일 정리 실패 — {e.Message}");
+                    }
+                }
             }
         }
 

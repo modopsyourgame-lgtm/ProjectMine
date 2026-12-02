@@ -104,7 +104,7 @@ namespace ProjectMine.Game
                 view.OnConfirmNewGame = StartNewGame;
             }
 
-            if (loadOnStartup) RestoreOnStartup();
+            if (loadOnStartup) LoadCurrent(onStartup: true);
             if (clock != null) clock.DayEnded += OnDayEnded;
         }
 
@@ -227,7 +227,7 @@ namespace ProjectMine.Game
 
         // --- 저장 / 불러오기 ---
 
-        void RefreshLoadButton() => view?.SetLoadAvailable(SaveSystem.Exists(savePath));
+        void RefreshLoadButton() => view?.SetLoadAvailable(SaveSystem.Exists(savePath) || SaveSystem.Exists(SaveSystem.BackupPath(savePath)));
 
         SaveReport SaveCurrent()
         {
@@ -253,26 +253,49 @@ namespace ProjectMine.Game
             return report;
         }
 
-        LoadReport LoadCurrent()
+        LoadReport LoadFrom(string path) => SaveSystem.Load(world, player, controller, inventory, finances, pickaxes, clock,
+                                                           path, cart, yard, hotbar, vehicles);
+
+        LoadReport LoadCurrent(bool onStartup = false)
         {
-            var report = SaveSystem.Load(world, player, controller, inventory, finances, pickaxes, clock,
-                                          savePath, cart, yard, hotbar, vehicles);
+            var report = LoadFrom(savePath);
             if (report.Ok)
             {
                 saveBlocked = false;
                 AfterLoad?.Invoke();
+                return report;
+            }
+
+            bool hasPrimary = report.Status != LoadStatus.NoFile;
+            string backupPath = SaveSystem.BackupPath(savePath);
+            bool hasRejectedBackup = false;
+            if (report.Status == LoadStatus.Corrupt || !hasPrimary)
+            {
+                var backup = LoadFrom(backupPath);
+                if (backup.Ok)
+                {
+                    saveBlocked = hasPrimary && !SaveSystem.TryArchive(savePath, "rejected", out _);
+                    AfterLoad?.Invoke();
+                    backup.Message = saveBlocked
+                        ? "백업(.bak)에서 복원했다. 본 파일 보존 실패로 저장을 중지했다"
+                        : "백업(.bak)에서 복원했다";
+                    hud?.ShowSaveNotice(backup.Message);
+                    return backup;
+                }
+                hasRejectedBackup = backup.Status != LoadStatus.NoFile;
+                if (!hasPrimary && hasRejectedBackup) report = backup;
+            }
+
+            if (onStartup && (hasPrimary || hasRejectedBackup))
+            {
+                bool primaryPreserved = !hasPrimary || SaveSystem.TryArchive(savePath, "rejected", out _);
+                bool preserveBackup = hasRejectedBackup || report.Status == LoadStatus.VersionMismatch;
+                bool backupPreserved = !preserveBackup || SaveSystem.TryArchive(backupPath, "rejected", out _);
+                saveBlocked = !primaryPreserved || !backupPreserved;
+                string outcome = saveBlocked ? "파일 보존 실패로 저장을 중지했다" : "파일을 보존하고 새 게임으로 시작했다";
+                hud?.ShowSaveNotice($"{report.Message}\n{outcome}");
             }
             return report;
-        }
-
-        void RestoreOnStartup()
-        {
-            var report = LoadCurrent();
-            if (report.Ok || report.Status == LoadStatus.NoFile) return;
-
-            saveBlocked = !SaveSystem.TryArchive(savePath, "rejected", out _);
-            string outcome = saveBlocked ? "파일 보존 실패로 저장을 중지했다" : "파일을 보존하고 새 게임으로 시작했다";
-            hud?.ShowSaveNotice($"{report.Message}\n{outcome}");
         }
 
         public LoadReport DoLoad()
@@ -301,7 +324,9 @@ namespace ProjectMine.Game
                 view.ShowStatus("이 씬을 다시 열 수 없다");
                 return;
             }
-            if (!SaveSystem.TryArchive(savePath, "new-game", out _))
+            // 백업부터 보존해야 이전 씬을 다시 켜도 거기서 복원되지 않는다.
+            if (!SaveSystem.TryArchive(SaveSystem.BackupPath(savePath), "new-game", out _) ||
+                !SaveSystem.TryArchive(savePath, "new-game", out _))
             {
                 view.ShowStatus("이전 세이브를 보존하지 못했다. 새 게임을 시작할 수 없다");
                 return;

@@ -45,6 +45,8 @@ namespace ProjectMine.Tests
             bootstrap.Interactor.enabled = false;
             bootstrap.Cheats.enabled = false;
             bootstrap.Pause.enabled = false;   // ESC 를 테스트가 직접 부른다
+            // 시간 복원 시험이 넘는 하루 경계도 실제 슬롯이나 직접 왕복할 표본 파일을 바꾸지 않는다.
+            bootstrap.Pause.savePath = savePath + ".autosave";
             yield return null;
         }
 
@@ -53,7 +55,13 @@ namespace ProjectMine.Tests
         {
             Time.captureDeltaTime = 0f;
             if (bootstrapGo != null) Object.Destroy(bootstrapGo);
-            if (savePath != null && File.Exists(savePath)) File.Delete(savePath);
+            if (savePath != null)
+            {
+                File.Delete(savePath);
+                File.Delete(savePath + ".bak");
+                File.Delete(savePath + ".autosave");
+                File.Delete(savePath + ".autosave.bak");
+            }
             yield return null;
         }
 
@@ -449,31 +457,17 @@ namespace ProjectMine.Tests
         [UnityTest]
         public IEnumerator 하루가_끝나면_자동_저장된다()
         {
-            // 자동 저장은 기본 경로에 쓴다. 테스트가 남긴 파일을 정리하기 위해 경로를 기억해 둔다.
-            string defaultPath = SaveSystem.DefaultPath;
-            bool existedBefore = File.Exists(defaultPath);
-            string backup = existedBefore ? File.ReadAllText(defaultPath) : null;
+            string autoSavePath = bootstrap.Pause.savePath;
+            bootstrap.Pause.enabled = true;
+            Assert.AreEqual(-1, bootstrap.Pause.LastAutoSaveDay, "아직 자동 저장이 일어나면 안 된다");
+            bootstrap.Clock.Advance(GameClock.RealSecondsPerDay + 1f);
+            yield return null;
 
-            try
-            {
-                bootstrap.Pause.enabled = true;
-                Assert.AreEqual(-1, bootstrap.Pause.LastAutoSaveDay, "아직 자동 저장이 일어나면 안 된다");
+            Debug.Log($"[검증] 하루 경과 자동 저장 — 저장된 날짜 {bootstrap.Pause.LastAutoSaveDay}일차, " +
+                      $"파일 존재={File.Exists(autoSavePath)}\n        {autoSavePath}");
 
-                // 하루 경계를 넘긴다
-                bootstrap.Clock.Advance(GameClock.RealSecondsPerDay + 1f);
-                yield return null;
-
-                Debug.Log($"[검증] 하루 경과 자동 저장 — 저장된 날짜 {bootstrap.Pause.LastAutoSaveDay}일차, " +
-                          $"파일 존재={File.Exists(defaultPath)}\n        {defaultPath}");
-
-                Assert.AreEqual(1, bootstrap.Pause.LastAutoSaveDay, "하루가 끝났는데 자동 저장이 안 걸렸다");
-                Assert.IsTrue(File.Exists(defaultPath), "자동 저장 파일이 만들어지지 않았다");
-            }
-            finally
-            {
-                if (backup != null) File.WriteAllText(defaultPath, backup);
-                else if (File.Exists(defaultPath)) File.Delete(defaultPath);
-            }
+            Assert.AreEqual(1, bootstrap.Pause.LastAutoSaveDay, "하루가 끝났는데 자동 저장이 안 걸렸다");
+            Assert.IsTrue(File.Exists(autoSavePath), "자동 저장 파일이 만들어지지 않았다");
         }
     }
 
@@ -608,10 +602,51 @@ namespace ProjectMine.Tests
             Assert.AreEqual(12, current.inventory.slotCounts[0]);
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void 본_파일이_깨지면_백업을_복원하고_손상본은_보존한다(bool autoLoad)
+        {
+            var saved = new SaveFile { version = SaveFormat.CurrentVersion };
+            saved.economy.money = 7200;
+            File.WriteAllText(path + ".bak", JsonUtility.ToJson(saved));
+            const string corrupt = "{ broken primary";
+            File.WriteAllText(path, corrupt);
+
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("불러오기 거부"));
+            StartGame(autoLoad);
+            if (!autoLoad) Assert.IsTrue(bootstrap.Pause.DoLoad().Ok);
+
+            Assert.AreEqual(7200, bootstrap.Finances.Money);
+            Assert.IsFalse(File.Exists(path));
+            Assert.AreEqual(corrupt, File.ReadAllText(Directory.GetFiles(directory, "save01-density.rejected-*.json").Single()));
+            StringAssert.Contains("백업(.bak)에서 복원했다", bootstrap.Hud.SaveNotice);
+            Assert.IsTrue(bootstrap.Pause.DoSave().Ok);
+            Assert.IsTrue(SaveSystem.Read(out var backup, path + ".bak").Ok);
+            Assert.AreEqual(7200, backup.economy.money);
+        }
+
+        [Test]
+        public void 본_파일이_없고_백업만_있어도_시작할_때_이어진다()
+        {
+            var saved = new SaveFile { version = SaveFormat.CurrentVersion };
+            saved.economy.money = 7200;
+            File.WriteAllText(path + ".bak", JsonUtility.ToJson(saved));
+
+            StartGame();
+
+            Assert.AreEqual(7200, bootstrap.Finances.Money);
+            StringAssert.Contains("백업(.bak)에서 복원했다", bootstrap.Hud.SaveNotice);
+            Assert.IsTrue(bootstrap.Pause.Open());
+            Assert.IsTrue(bootstrap.PauseMenu.LoadButton.interactable);
+        }
+
         [UnityTest]
         public IEnumerator 새_게임은_확인을_받고_현재_파일을_백업한_뒤_빈_월드를_연다()
         {
             StartGame();
+            bootstrap.Finances.Earn(2500);
+            Assert.IsTrue(bootstrap.Pause.DoSave().Ok);
+            string previous = File.ReadAllText(path);
             bootstrap.Finances.Earn(2500);
             Assert.IsTrue(bootstrap.Pause.DoSave().Ok);
             string original = File.ReadAllText(path);
@@ -632,8 +667,11 @@ namespace ProjectMine.Tests
 
             Assert.IsTrue(restartRequested);
             Assert.IsFalse(File.Exists(path));
+            Assert.IsFalse(File.Exists(path + ".bak"));
             string archived = Directory.GetFiles(directory, "save01-density.new-game-*.json").Single();
             Assert.AreEqual(original, File.ReadAllText(archived));
+            string archivedBackup = Directory.GetFiles(directory, "save01-density.json.new-game-*.bak").Single();
+            Assert.AreEqual(previous, File.ReadAllText(archivedBackup));
             bootstrap.Clock.Advance(GameClock.RealSecondsPerDay + 1f);
             Assert.IsFalse(File.Exists(path), "이전 씬에서 재시작 직전에 저장했다");
 
@@ -650,6 +688,7 @@ namespace ProjectMine.Tests
     {
         GameObject bootstrapGo;
         GameBootstrap bootstrap;
+        string savePath;
 
         [UnitySetUp]
         public IEnumerator Setup()
@@ -657,6 +696,8 @@ namespace ProjectMine.Tests
             Time.captureDeltaTime = 1f / 60f;
             bootstrapGo = new GameObject("Bootstrap");
             bootstrap = bootstrapGo.AddComponent<GameBootstrap>();
+            savePath = Path.Combine(Path.GetTempPath(), $"ProjectMine-pause-{System.Guid.NewGuid():N}.json");
+            bootstrap.Pause.savePath = savePath;
             yield return null;
             bootstrap.Cheats.enabled = false;
             yield return null;
@@ -668,6 +709,8 @@ namespace ProjectMine.Tests
             Time.captureDeltaTime = 0f;
             if (bootstrapGo != null) Object.Destroy(bootstrapGo);
             yield return null;
+            File.Delete(savePath);
+            File.Delete(savePath + ".bak");
         }
 
         [UnityTest]
@@ -718,51 +761,37 @@ namespace ProjectMine.Tests
             // ExecuteEvents 는 EventSystem 을 건너뛰므로, 입력 경로도 함께 본다.
             Assert.IsTrue(EventSystem.current != null, "씬에 EventSystem 이 없다. 버튼 클릭이 동작하지 않는다");
 
-            string defaultPath = SaveSystem.DefaultPath;
-            bool existedBefore = File.Exists(defaultPath);
-            string backup = existedBefore ? File.ReadAllText(defaultPath) : null;
+            bootstrap.Finances.Earn(2500);
+            bootstrap.Inventory.Add(ItemType.IronOre, 31);
+            SaveStage.Dig(bootstrap.World, new Vector3(12.5f, -7.5f, 18.5f));
+            bootstrap.World.FlushDirtyChunks();
 
-            try
-            {
-                bootstrap.Finances.Earn(2500);
-                bootstrap.Inventory.Add(ItemType.IronOre, 31);
-                SaveStage.Dig(bootstrap.World, new Vector3(12.5f, -7.5f, 18.5f));
-                bootstrap.World.FlushDirtyChunks();
+            bootstrap.Pause.Open();
+            yield return null;
 
-                bootstrap.Pause.Open();
-                yield return null;
+            Click(bootstrap.PauseMenu.SaveButton);
+            yield return null;
+            string afterSave = bootstrap.PauseMenu.StatusText;
+            Assert.IsTrue(File.Exists(savePath), "저장 버튼을 눌렀는데 파일이 없다");
 
-                Click(bootstrap.PauseMenu.SaveButton);
-                yield return null;
-                string afterSave = bootstrap.PauseMenu.StatusText;
-                Assert.IsTrue(File.Exists(defaultPath), "저장 버튼을 눌렀는데 파일이 없다");
+            bootstrap.Finances.Earn(50000);
+            bootstrap.Inventory.Clear();
+            Click(bootstrap.PauseMenu.LoadButton);
+            yield return null;
 
-                // 상태를 망가뜨린 뒤 불러오기 버튼
-                bootstrap.Finances.Earn(50000);
-                bootstrap.Inventory.Clear();
-                Click(bootstrap.PauseMenu.LoadButton);
-                yield return null;
+            Debug.Log($"[검증] ESC 메뉴 버튼 실제 클릭\n" +
+                      $"        저장 후 표시: \"{afterSave}\"\n" +
+                      $"        불러오기 후 표시: \"{bootstrap.PauseMenu.StatusText}\"\n" +
+                      $"        소지금 2,500 → (망침 52,500) → {bootstrap.Finances.Money:N0}, 인벤 {bootstrap.Inventory}");
 
-                Debug.Log($"[검증] ESC 메뉴 버튼 실제 클릭\n" +
-                          $"        저장 후 표시: \"{afterSave}\"\n" +
-                          $"        불러오기 후 표시: \"{bootstrap.PauseMenu.StatusText}\"\n" +
-                          $"        소지금 2,500 → (망침 52,500) → {bootstrap.Finances.Money:N0}, 인벤 {bootstrap.Inventory}");
+            Assert.AreEqual(2500, bootstrap.Finances.Money, "불러오기 버튼이 소지금을 되돌리지 못했다");
+            Assert.AreEqual(31, bootstrap.Inventory.TotalCount(ItemType.IronOre), "인벤이 되돌아오지 않았다");
+            StringAssert.Contains("저장했다", afterSave);
 
-                Assert.AreEqual(2500, bootstrap.Finances.Money, "불러오기 버튼이 소지금을 되돌리지 못했다");
-                Assert.AreEqual(31, bootstrap.Inventory.TotalCount(ItemType.IronOre), "인벤이 되돌아오지 않았다");
-                StringAssert.Contains("저장했다", afterSave);
-
-                // 계속하기 버튼이 메뉴를 닫는다
-                Click(bootstrap.PauseMenu.ResumeButton);
-                yield return null;
-                Debug.Log($"[검증] 계속하기 버튼 클릭 → 메뉴 열림={bootstrap.Pause.IsOpen}");
-                Assert.IsFalse(bootstrap.Pause.IsOpen, "계속하기를 눌렀는데 메뉴가 안 닫혔다");
-            }
-            finally
-            {
-                if (backup != null) File.WriteAllText(defaultPath, backup);
-                else if (File.Exists(defaultPath)) File.Delete(defaultPath);
-            }
+            Click(bootstrap.PauseMenu.ResumeButton);
+            yield return null;
+            Debug.Log($"[검증] 계속하기 버튼 클릭 → 메뉴 열림={bootstrap.Pause.IsOpen}");
+            Assert.IsFalse(bootstrap.Pause.IsOpen, "계속하기를 눌렀는데 메뉴가 안 닫혔다");
         }
 
         [UnityTest]
@@ -793,32 +822,19 @@ namespace ProjectMine.Tests
         [UnityTest]
         public IEnumerator 저장_파일이_없으면_불러오기_버튼이_비활성이다()
         {
-            string defaultPath = SaveSystem.DefaultPath;
-            bool existedBefore = File.Exists(defaultPath);
-            string backup = existedBefore ? File.ReadAllText(defaultPath) : null;
-            if (existedBefore) File.Delete(defaultPath);
+            bootstrap.Pause.Open();
+            yield return null;
 
-            try
-            {
-                bootstrap.Pause.Open();
-                yield return null;
+            bool disabled = !bootstrap.PauseMenu.LoadButton.interactable;
+            Click(bootstrap.PauseMenu.SaveButton);
+            yield return null;
+            bool enabledAfterSave = bootstrap.PauseMenu.LoadButton.interactable;
 
-                bool disabled = !bootstrap.PauseMenu.LoadButton.interactable;
-                Click(bootstrap.PauseMenu.SaveButton);
-                yield return null;
-                bool enabledAfterSave = bootstrap.PauseMenu.LoadButton.interactable;
+            Debug.Log($"[검증] 불러오기 버튼 상태 — 파일 없을 때 비활성={disabled}, " +
+                      $"저장 후 활성={enabledAfterSave}");
 
-                Debug.Log($"[검증] 불러오기 버튼 상태 — 파일 없을 때 비활성={disabled}, " +
-                          $"저장 후 활성={enabledAfterSave}");
-
-                Assert.IsTrue(disabled, "저장 파일이 없는데 불러오기를 누를 수 있다");
-                Assert.IsTrue(enabledAfterSave, "저장했는데 불러오기가 여전히 비활성이다");
-            }
-            finally
-            {
-                if (backup != null) File.WriteAllText(defaultPath, backup);
-                else if (File.Exists(defaultPath)) File.Delete(defaultPath);
-            }
+            Assert.IsTrue(disabled, "저장 파일이 없는데 불러오기를 누를 수 있다");
+            Assert.IsTrue(enabledAfterSave, "저장했는데 불러오기가 여전히 비활성이다");
         }
 
         static void Click(UnityEngine.UI.Button button)

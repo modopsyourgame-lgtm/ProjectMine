@@ -33,7 +33,72 @@ namespace ProjectMine.Tests
         public void TearDown()
         {
             if (host != null) Object.DestroyImmediate(host);
-            if (tempPath != null && File.Exists(tempPath)) File.Delete(tempPath);
+            if (tempPath != null)
+            {
+                File.Delete(tempPath);
+                File.Delete(tempPath + ".bak");
+            }
+        }
+
+        [Test]
+        public void 임시_파일을_쓰는_도중_실패해도_본_파일이_그대로다()
+        {
+            Assert.IsTrue(SaveSystem.Save(world, null, null, null, null, null, null, tempPath).Ok);
+            byte[] primary = File.ReadAllBytes(tempPath);
+
+            Assert.Throws<IOException>(() => SaveSystem.WriteAtomically(tempPath, stream =>
+            {
+                stream.WriteByte((byte)'{');
+                stream.Flush();
+                throw new IOException("임시 파일 기록 중단");
+            }));
+
+            CollectionAssert.AreEqual(primary, File.ReadAllBytes(tempPath));
+            Assert.IsFalse(File.Exists(tempPath + ".bak"));
+            Assert.IsEmpty(Directory.GetFiles(Path.GetDirectoryName(tempPath), Path.GetFileName(tempPath) + ".tmp-*"));
+        }
+
+        [Test]
+        public void 원자적_교체가_실패해도_본_파일과_이전_백업이_그대로다()
+        {
+            var finances = new Finances(1000);
+            Assert.IsTrue(SaveSystem.Save(world, null, null, null, finances, null, null, tempPath).Ok);
+            finances.Earn(1000);
+            Assert.IsTrue(SaveSystem.Save(world, null, null, null, finances, null, null, tempPath).Ok);
+            byte[] previous = File.ReadAllBytes(tempPath + ".bak");
+            byte[] primary = File.ReadAllBytes(tempPath);
+            finances.Earn(1000);
+
+            // 본 파일은 읽기와 쓰기는 허용하고 삭제·교체만 막는다. 본 파일에 바로 쓰는 코드는 여기서 원본을 변경한다.
+            using (File.Open(tempPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("저장 실패"));
+                Assert.IsFalse(SaveSystem.Save(world, null, null, null, finances, null, null, tempPath).Ok);
+            }
+            CollectionAssert.AreEqual(primary, File.ReadAllBytes(tempPath));
+            CollectionAssert.AreEqual(previous, File.ReadAllBytes(tempPath + ".bak"));
+            Assert.IsEmpty(Directory.GetFiles(Path.GetDirectoryName(tempPath), Path.GetFileName(tempPath) + ".tmp-*"));
+        }
+
+        [Test]
+        public void 저장할_때마다_바로_전_파일이_백업으로_남는다()
+        {
+            var finances = new Finances(1000);
+            Assert.IsTrue(SaveSystem.Save(world, null, null, null, finances, null, null, tempPath).Ok);
+            Assert.IsFalse(File.Exists(tempPath + ".bak"));
+
+            for (int money = 2000; money <= 3000; money += 1000)
+            {
+                byte[] previous = File.ReadAllBytes(tempPath);
+                finances.Earn(1000);
+                Assert.IsTrue(SaveSystem.Save(world, null, null, null, finances, null, null, tempPath).Ok);
+
+                CollectionAssert.AreEqual(previous, File.ReadAllBytes(tempPath + ".bak"));
+                Assert.IsTrue(SaveSystem.Read(out var primary, tempPath).Ok);
+                Assert.AreEqual(money, primary.economy.money);
+                Assert.IsTrue(SaveSystem.Read(out var backup, tempPath + ".bak").Ok);
+                Assert.AreEqual(money - 1000, backup.economy.money);
+            }
         }
 
         [Test]
