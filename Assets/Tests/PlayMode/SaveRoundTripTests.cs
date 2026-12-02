@@ -477,6 +477,174 @@ namespace ProjectMine.Tests
         }
     }
 
+    public class SaveStartupTests
+    {
+        string directory;
+        string path;
+        GameBootstrap bootstrap;
+
+        [SetUp]
+        public void Setup()
+        {
+            directory = Path.Combine(Path.GetTempPath(), "ProjectMine-save-startup-" + System.Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            path = Path.Combine(directory, SaveFormat.FileName);
+        }
+
+        [UnityTearDown]
+        public IEnumerator TearDown()
+        {
+            if (bootstrap != null) Object.Destroy(bootstrap.gameObject);
+            yield return null;
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+
+        void StartGame(bool autoLoad = true)
+        {
+            var root = new GameObject("Bootstrap");
+            root.SetActive(false);
+            bootstrap = root.AddComponent<GameBootstrap>();
+            bootstrap.SavePath = path;
+            bootstrap.loadSaveOnStartup = autoLoad;
+            root.SetActive(true);
+        }
+
+        [UnityTest]
+        public IEnumerator 시작할_때_이전_월드와_플레이어를_복원한다()
+        {
+            StartGame(autoLoad: false);
+            bootstrap.Finances.Earn(2500);
+            bootstrap.Inventory.Add(ItemType.IronOre, 31);
+            bootstrap.Clock.RestoreElapsed(387f);
+            var point = new Vector3(12.5f, -7.5f, 18.5f);
+            SaveStage.Dig(bootstrap.World, point);
+            int solid = bootstrap.World.Field.CountSolidSamples();
+            Assert.IsTrue(bootstrap.Pause.DoSave().Ok);
+            Object.Destroy(bootstrap.gameObject);
+            yield return null;
+
+            StartGame();
+
+            Assert.AreEqual(2500, bootstrap.Finances.Money);
+            Assert.AreEqual(31, bootstrap.Inventory.TotalCount(ItemType.IronOre));
+            Assert.AreEqual(387f, bootstrap.Clock.ElapsedGameSeconds);
+            Assert.AreEqual(solid, bootstrap.World.Field.CountSolidSamples());
+            Assert.AreEqual(-1, bootstrap.Pause.LastAutoSaveDay);
+        }
+
+        [Test]
+        public void 세이브가_없으면_새_게임으로_시작한다()
+        {
+            StartGame();
+
+            Assert.AreEqual(Finances.StartingMoney, bootstrap.Finances.Money);
+            Assert.AreEqual(0f, bootstrap.Clock.ElapsedGameSeconds);
+            Assert.AreEqual(bootstrap.Surface.PlayerSpawn, bootstrap.PlayerController.transform.position);
+            Assert.IsEmpty(bootstrap.Hud.SaveNotice);
+            Assert.IsFalse(File.Exists(path));
+        }
+
+        [TestCase("손상", "손상")]
+        [TestCase("버전", "버전")]
+        [TestCase("지문", "지문 불일치")]
+        public void 거부된_파일은_원본을_보존하고_HUD에_이유를_알린다(string problem, string expectedNotice)
+        {
+            var save = new SaveFile { version = SaveFormat.CurrentVersion, terrainFingerprint = "rejected" };
+            save.economy.money = 9999;
+            if (problem == "버전") save.version--;
+            string original = problem == "손상" ? "{ broken save" : JsonUtility.ToJson(save);
+            File.WriteAllText(path, original);
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("불러오기 거부"));
+
+            StartGame();
+
+            Assert.AreEqual(Finances.StartingMoney, bootstrap.Finances.Money);
+            Assert.IsFalse(File.Exists(path));
+            string archived = Directory.GetFiles(directory, "save01-density.rejected-*.json").Single();
+            Assert.AreEqual(original, File.ReadAllText(archived));
+            StringAssert.Contains(expectedNotice, bootstrap.Hud.SaveNotice);
+            bootstrap.Clock.Advance(GameClock.RealSecondsPerDay + 1f);
+            Assert.IsTrue(File.Exists(path));
+            Assert.AreEqual(original, File.ReadAllText(archived));
+        }
+
+        [Test]
+        public void 보존하지_못한_세이브에는_자동과_수동_저장을_모두_막는다()
+        {
+            const string original = "{ broken save";
+            File.WriteAllText(path, original);
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("불러오기 거부"));
+                LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("파일 보존 실패"));
+                StartGame();
+                StringAssert.Contains("저장을 중지했다", bootstrap.Hud.SaveNotice);
+            }
+
+            bootstrap.Clock.Advance(GameClock.RealSecondsPerDay + 1f);
+            Assert.AreEqual(-1, bootstrap.Pause.LastAutoSaveDay);
+            Assert.IsFalse(bootstrap.Pause.DoSave().Ok);
+            Assert.AreEqual(original, File.ReadAllText(path));
+        }
+
+        [Test]
+        public void 첫_하루_경계_자동_저장에는_시작할_때_복원한_진행이_실린다()
+        {
+            var saved = new SaveFile { version = SaveFormat.CurrentVersion };
+            saved.economy.money = 7200;
+            saved.economy.elapsedGameSeconds = GameClock.RealSecondsPerDay - 0.1f;
+            saved.inventory.slotTypes = new[] { (int)ItemType.CopperOre };
+            saved.inventory.slotCounts = new[] { 12 };
+            File.WriteAllText(path, JsonUtility.ToJson(saved));
+
+            StartGame();
+
+            Assert.AreEqual(-1, bootstrap.Pause.LastAutoSaveDay);
+            Assert.AreEqual(saved.economy.elapsedGameSeconds, bootstrap.Clock.ElapsedGameSeconds);
+            bootstrap.Clock.Advance(0.5f);
+            Assert.AreEqual(1, bootstrap.Pause.LastAutoSaveDay);
+            Assert.IsTrue(SaveSystem.Read(out var current, path).Ok);
+            Assert.AreEqual(7200, current.economy.money);
+            Assert.AreEqual(12, current.inventory.slotCounts[0]);
+        }
+
+        [UnityTest]
+        public IEnumerator 새_게임은_확인을_받고_현재_파일을_백업한_뒤_빈_월드를_연다()
+        {
+            StartGame();
+            bootstrap.Finances.Earn(2500);
+            Assert.IsTrue(bootstrap.Pause.DoSave().Ok);
+            string original = File.ReadAllText(path);
+            bool restartRequested = false;
+            bootstrap.Pause.ReloadScene = () => restartRequested = true;
+            Assert.IsTrue(bootstrap.Pause.Open());
+
+            bootstrap.PauseMenu.NewGameButton.onClick.Invoke();
+            Assert.IsTrue(bootstrap.PauseMenu.IsConfirmingNewGame);
+            bootstrap.Pause.HandleEscape();
+            Assert.IsFalse(bootstrap.PauseMenu.IsConfirmingNewGame);
+            Assert.IsTrue(bootstrap.Pause.IsOpen);
+            Assert.IsFalse(restartRequested);
+            Assert.AreEqual(original, File.ReadAllText(path));
+
+            bootstrap.PauseMenu.NewGameButton.onClick.Invoke();
+            bootstrap.PauseMenu.ConfirmNewGameButton.onClick.Invoke();
+
+            Assert.IsTrue(restartRequested);
+            Assert.IsFalse(File.Exists(path));
+            string archived = Directory.GetFiles(directory, "save01-density.new-game-*.json").Single();
+            Assert.AreEqual(original, File.ReadAllText(archived));
+            bootstrap.Clock.Advance(GameClock.RealSecondsPerDay + 1f);
+            Assert.IsFalse(File.Exists(path), "이전 씬에서 재시작 직전에 저장했다");
+
+            Object.Destroy(bootstrap.gameObject);
+            yield return null;
+            StartGame();
+            Assert.AreEqual(Finances.StartingMoney, bootstrap.Finances.Money);
+            Assert.AreEqual(0f, bootstrap.Clock.ElapsedGameSeconds);
+        }
+    }
+
     /// <summary>ESC 메뉴가 실제로 뜨고, 열린 동안 게임이 멈추는지.</summary>
     public class PauseMenuTests
     {

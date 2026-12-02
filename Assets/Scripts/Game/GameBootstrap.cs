@@ -6,6 +6,7 @@ using ProjectMine.UI;
 using ProjectMine.Voxel;
 using ProjectMine.World;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace ProjectMine.Game
 {
@@ -20,6 +21,12 @@ namespace ProjectMine.Game
         [Header("배경")]
         [Tooltip("SPEC 9장: 광산 내부는 항상 깜깜하다. 조명 시스템은 범위 밖이라 배경만 어둡게 둔다.")]
         public Color background = new Color(0.02f, 0.02f, 0.03f, 1f);
+
+        [Tooltip("게임 씬에서 시작할 때 슬롯을 자동으로 불러온다.")]
+        public bool loadSaveOnStartup;
+
+        /// <summary>시험에서 실제 게임 폴더와 분리된 슬롯을 사용한다.</summary>
+        public string SavePath { get; set; }
 
         [Header("개발용 치트")]
         [Tooltip("치트 전체 스위치. 끄면 시작 소지금과 F5~F9 / 1/2/3 단축키가 전부 죽는다. 출시 전에 끈다.")]
@@ -121,7 +128,7 @@ namespace ProjectMine.Game
 
         void BuildEconomy()
         {
-            Inventory = Inventory.CreatePlayer();   // 핫바 9 + 본 격자 18. 전부 빈 칸으로 시작한다
+            Inventory = Inventory.CreatePlayer();   // 핫바 9 + 본 격자 9. 전부 빈 칸으로 시작한다
 
             // SPEC 7장은 소지금 0 / 부채 10,000 이다. debugStartMoney 는 개발용 예외라
             // 치트가 꺼져 있으면 값이 뭐든 무시한다.
@@ -452,8 +459,12 @@ namespace ProjectMine.Game
             Pause = go.AddComponent<PauseMenuController>();
 
             Pause.view = PauseMenu;
+            Pause.hud = Hud;
             Pause.shopView = ShopView;
             Pause.interactor = Interactor;
+            Pause.savePath = SavePath;
+            int sceneIndex = gameObject.scene.buildIndex;
+            if (sceneIndex >= 0) Pause.ReloadScene = () => SceneManager.LoadSceneAsync(sceneIndex);
 
             Pause.world = World;
             Pause.player = PlayerController.transform;
@@ -484,7 +495,7 @@ namespace ProjectMine.Game
 
             // 필드를 다 채운 뒤에 불러야 한다. AddComponent 가 이미 Awake 를 돌려버린 뒤라
             // 구독을 Awake 에 두면 clock 이 null 인 상태로 지나간다.
-            Pause.Bind();
+            Pause.Bind(loadSaveOnStartup);
         }
 
         void WireInteractions()

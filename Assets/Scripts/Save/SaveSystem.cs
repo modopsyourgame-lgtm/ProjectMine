@@ -73,6 +73,29 @@ namespace ProjectMine.Save
 
         public static bool Exists(string path = null) => File.Exists(path ?? DefaultPath);
 
+        internal static bool TryArchive(string path, string reason, out string error)
+        {
+            path ??= DefaultPath;
+            string timestamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff", System.Globalization.CultureInfo.InvariantCulture);
+            string archive = Path.Combine(Path.GetDirectoryName(path) ?? "",
+                $"{Path.GetFileNameWithoutExtension(path)}.{reason}-{timestamp}{Path.GetExtension(path)}");
+            error = null;
+            try
+            {
+                File.Move(path, archive);
+                Debug.Log($"[세이브] 파일 보존 — {archive}");
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                error = e.Message;
+                Debug.LogWarning($"[세이브] 파일 보존 실패 — {error}");
+                return false;
+            }
+            return true;
+        }
+
         public static bool Delete(string path = null)
         {
             path ??= DefaultPath;
@@ -575,13 +598,6 @@ namespace ProjectMine.Save
             path ??= DefaultPath;
             file = null;
 
-            if (!File.Exists(path))
-                return new LoadReport
-                {
-                    Status = LoadStatus.NoFile, Path = path,
-                    Message = "저장된 게임이 없다",
-                };
-
             try
             {
                 string json = File.ReadAllText(path);
@@ -609,6 +625,10 @@ namespace ProjectMine.Save
                     FileVersion = parsed.version,
                     Bytes = System.Text.Encoding.UTF8.GetByteCount(json),
                 };
+            }
+            catch (Exception e) when (e is FileNotFoundException || e is DirectoryNotFoundException)
+            {
+                return new LoadReport { Status = LoadStatus.NoFile, Path = path, Message = "저장된 게임이 없다" };
             }
             catch (Exception e)
             {
@@ -845,7 +865,7 @@ namespace ProjectMine.Save
             if (!report.Ok)
             {
                 watch.Stop();
-                Debug.LogWarning($"[세이브] 불러오기 거부 — {report.Message}");
+                if (report.Status != LoadStatus.NoFile) Debug.LogWarning($"[세이브] 불러오기 거부 — {report.Message}");
                 return report;
             }
 

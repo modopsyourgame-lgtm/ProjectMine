@@ -150,6 +150,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: ProjectMine::ProjectMine.Game.GameBootstrap
   spawnColumn: {x: 32, y: 32}
   background: {r: 0.02, g: 0.02, b: 0.03, a: 1}
+  loadSaveOnStartup: 1
 --- !u!4 &621478462
 Transform:
   m_ObjectHideFlags: 0
