@@ -990,8 +990,8 @@ namespace ProjectMine.Save
                         if (seated) cart.Inventory.Restore(file.minecart.slotTypes, file.minecart.slotCounts);
                         else
                         {
-                            // 손상된 파일(설치 칸에 레일이 없다). 산 물건은 사라지지 않는다 — 수레와 내용물을 인벤으로 돌린다.
-                            // 인벤(1,800)이 수레(2,000)보다 작아 다 못 들어갈 수 있다 — 그때는 몇 개가 사라졌는지 적어도 남긴다.
+                            // 설치 칸에 레일이 없으면 수레와 내용물을 플레이어 인벤의 남은 자리에 돌려준다.
+                            // 수레 아이템이나 내용물이 다 들어가지 않으면 손실 수량을 경고에 남긴다.
                             int back = inventory.Add(ItemType.Minecart, 1);
                             var tmp = new Inventory(Inventory.MinecartSlotCount);
                             tmp.Restore(file.minecart.slotTypes, file.minecart.slotCounts);
