@@ -330,6 +330,17 @@ namespace ProjectMine.Player
             Physics.SyncTransforms();
         }
 
+        internal void ResetForNewGame(Vector3 foot)
+        {
+            PlaceFoot(foot);
+            OnRideEnded();
+            controller.enabled = true;
+            verticalVelocity = 0f;
+            prone = false;
+            ApplyHeight(standHeight);
+            RestoreLook(90f, 0f);
+        }
+
         /// <summary>
         /// ESC 는 더 이상 여기서 처리하지 않는다. PauseMenuController 가 ESC 메뉴를 띄우면서
         /// 커서를 함께 푼다. 두 곳에서 커서를 잡으면 서로 싸운다.

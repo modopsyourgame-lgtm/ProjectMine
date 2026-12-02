@@ -26,7 +26,8 @@ namespace ProjectMine.Voxel
         public bool logStatsOnGenerate = true;
 
         [Tooltip("지형 생성 시드. 같은 시드는 항상 같은 지형을 만든다.")]
-        public int seed = 20260902;
+        public const int DefaultSeed = 20260902;
+        public int seed = DefaultSeed;
 
         /// <summary>표본 데이터. 깎기·세이브·조준이 직접 읽고 쓴다.</summary>
         public readonly DensityField Field = new DensityField();

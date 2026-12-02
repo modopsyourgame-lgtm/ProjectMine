@@ -54,6 +54,8 @@ namespace ProjectMine.Save
         public int FileVersion;
         public double Milliseconds;
         public string Message;
+        public bool RestoreFailed;
+        public bool ResetToNewGame;
 
         public bool Ok => Status == LoadStatus.Ok;
     }
@@ -449,18 +451,51 @@ namespace ProjectMine.Save
             file.machines.conveyors = list.ToArray();
         }
 
-        static void RestoreMachines(SaveFile file, MachineYard yard)
+        static bool ValidByteEnum<T>(int value) where T : struct, Enum =>
+            (uint)value <= byte.MaxValue && Enum.IsDefined(typeof(T), (byte)value);
+
+        static ItemType ReadItem(int value, string location)
+        {
+            if (ItemDatabase.TryReadSavedType(value, out var type)) return type;
+            Debug.LogWarning($"[세이브] {location}의 아이템 종류 {value}는 알 수 없다 — 건너뛴다");
+            return ItemType.None;
+        }
+
+        static void AddRecoveredItem(List<Inventory.Slot> recovered, ItemType type, int count)
+        {
+            if (type != ItemType.None && count > 0) recovered.Add(new Inventory.Slot { Type = type, Count = count });
+        }
+
+        static void RecoverSlots(List<Inventory.Slot> recovered, int[] types, int[] counts, string location)
+        {
+            if (types == null || counts == null) return;
+            int slots = Math.Min(types.Length, counts.Length);
+            for (int i = 0; i < slots; i++)
+                AddRecoveredItem(recovered, ReadItem(types[i], location), counts[i]);
+        }
+
+        static void RestoreMachines(SaveFile file, MachineYard yard, List<Inventory.Slot> recovered)
         {
             if (yard == null) return;
 
             // 지금 놓여 있는 것을 전부 치우고 파일 내용으로 다시 세운다.
             // 남겨 두면 저장 후에 설치한 것이 그대로 남는다.
             yard.Clear();
+            if (file.machines == null) return;
 
             if (file.machines.extractors != null)
             {
                 foreach (var e in file.machines.extractors)
                 {
+                    if (e == null) continue;
+                    bool knownTier = ValidByteEnum<ExtractorTier>(e.tier);
+                    if (!knownTier || !ValidByteEnum<BlockType>(e.veinType))
+                    {
+                        Debug.LogWarning($"[세이브] 추출기 티어 {e.tier} 또는 광맥 종류 {e.veinType}가 범위 밖이다 — 건너뛴다");
+                        if (knownTier) AddRecoveredItem(recovered, ItemDatabase.ItemOf((ExtractorTier)e.tier), 1);
+                        AddRecoveredItem(recovered, ReadItem(e.itemType, "추출기"), e.itemCount);
+                        continue;
+                    }
                     // 저장된 posX/Y/Z 는 읽지 않는다 — 자리는 광맥 원점에서 다시 계산한다 (MachineYard.RestoreExtractor).
                     var restored = yard.RestoreExtractor(
                         new Vector3Int(e.veinX, e.veinY, e.veinZ),
@@ -476,13 +511,15 @@ namespace ProjectMine.Save
             {
                 foreach (var b in file.machines.boxes)
                 {
+                    if (b == null) continue;
                     // 깨진 파일의 범위 밖 티어는 건너뛴다 — 상자로 뭉개 놓으면 칸 수가 모자라 안의 것이 잘려 사라진다.
                     if (!StorageSpec.IsValid(b.tier))
                     {
                         Debug.LogWarning($"[세이브] 알 수 없는 저장고 티어 {b.tier} @ ({b.cellX},{b.cellY},{b.cellZ}) — 건너뛴다");
+                        RecoverSlots(recovered, b.slotTypes, b.slotCounts, "저장고");
                         continue;
                     }
-                    var box = yard.RestoreBox(new Vector3Int(b.cellX, b.cellY, b.cellZ), b.yaw, (StorageTier)b.tier);
+                    var box = yard.RestoreBox(new Vector3Int(b.cellX, b.cellY, b.cellZ), float.IsFinite(b.yaw) ? b.yaw : 90f, (StorageTier)b.tier);
                     if (box != null) box.Inventory.Restore(b.slotTypes, b.slotCounts);
                 }
             }
@@ -491,58 +528,110 @@ namespace ProjectMine.Save
             if (net != null && file.machines.conveyors != null)
             {
                 foreach (var c in file.machines.conveyors)
-                    net.Restore(new Vector3Int(c.cellX, c.cellY, c.cellZ),
-                                (ConveyorKind)c.kind,
-                                (Facing)c.facing,
-                                c.liftUp,
-                                (ItemType)c.itemType,
-                                c.progress,
-                                (ItemType)c.filterItem);
+                {
+                    if (c == null) continue;
+                    var cell = new Vector3Int(c.cellX, c.cellY, c.cellZ);
+                    bool knownKind = ValidByteEnum<ConveyorKind>(c.kind);
+                    if (!knownKind || !ValidByteEnum<Facing>(c.facing))
+                    {
+                        Debug.LogWarning($"[세이브] 컨베이어 {cell}의 종류 {c.kind} 또는 방향 {c.facing}이 범위 밖이다 — 건너뛴다");
+                        if (knownKind) AddRecoveredItem(recovered, ItemDatabase.ItemOf((ConveyorKind)c.kind), 1);
+                        AddRecoveredItem(recovered, ReadItem(c.itemType, "컨베이어"), 1);
+                        continue;
+                    }
+                    var item = ReadItem(c.itemType, "컨베이어");
+                    var filter = ReadItem(c.filterItem, "컨베이어 지정");
+                    net.Restore(cell, (ConveyorKind)c.kind, (Facing)c.facing, c.liftUp, item,
+                                float.IsFinite(c.progress) ? c.progress : 0f, filter);
+                }
             }
 
             // 2c: 레일 → 레버 → 하역장. 레버·하역장은 붙을 레일 칸을 다시 찾는다 (RefreshWiring).
             if (file.machines.rails != null)
                 foreach (var r in file.machines.rails)
-                    yard.RestoreRail(new Vector3Int(r.cellX, r.cellY, r.cellZ), (RailKind)r.kind, (Facing)r.facing);
+                {
+                    if (r == null) continue;
+                    var cell = new Vector3Int(r.cellX, r.cellY, r.cellZ);
+                    bool knownKind = ValidByteEnum<RailKind>(r.kind);
+                    if (!knownKind || !ValidByteEnum<Facing>(r.facing))
+                    {
+                        Debug.LogWarning($"[세이브] 레일 {cell}의 종류 {r.kind} 또는 방향 {r.facing}이 범위 밖이다 — 건너뛴다");
+                        if (knownKind) AddRecoveredItem(recovered, ItemDatabase.ItemOf((RailKind)r.kind), 1);
+                        continue;
+                    }
+                    yard.RestoreRail(cell, (RailKind)r.kind, (Facing)r.facing);
+                }
             if (file.machines.levers != null)
                 foreach (var l in file.machines.levers)
-                    yard.RestoreLever(new Vector3Int(l.cellX, l.cellY, l.cellZ), (Facing)l.facing);
+                {
+                    if (l == null) continue;
+                    if (ValidByteEnum<Facing>(l.facing)) yard.RestoreLever(new Vector3Int(l.cellX, l.cellY, l.cellZ), (Facing)l.facing);
+                    else
+                    {
+                        Debug.LogWarning($"[세이브] 레버 방향 {l.facing}이 범위 밖이다 — 건너뛴다");
+                        AddRecoveredItem(recovered, ItemType.Lever, 1);
+                    }
+                }
             if (file.machines.docks != null)
                 foreach (var d in file.machines.docks)
-                    yard.RestoreDock(new Vector3Int(d.cellX, d.cellY, d.cellZ), (Facing)d.facing, (DockMode)d.mode);
+                {
+                    if (d == null) continue;
+                    bool knownMode = ValidByteEnum<DockMode>(d.mode);
+                    if (knownMode && ValidByteEnum<Facing>(d.facing)) yard.RestoreDock(new Vector3Int(d.cellX, d.cellY, d.cellZ), (Facing)d.facing, (DockMode)d.mode);
+                    else
+                    {
+                        Debug.LogWarning($"[세이브] 하역·적재장 모드 {d.mode} 또는 방향 {d.facing}이 범위 밖이다 — 건너뛴다");
+                        if (knownMode) AddRecoveredItem(recovered, ItemDatabase.ItemOf((DockMode)d.mode), 1);
+                    }
+                }
 
             // 2d-1: 판매기는 레일에 의존하지 않으므로 순서가 상관없다.
             if (file.machines.vendors != null)
                 foreach (var v in file.machines.vendors)
-                    yard.RestoreVendor(new Vector3Int(v.cellX, v.cellY, v.cellZ), v.soldCount, v.revenue);
+                    if (v != null) yard.RestoreVendor(new Vector3Int(v.cellX, v.cellY, v.cellZ), v.soldCount, v.revenue);
 
             // 2e-2 후속: 언로더도 순서가 상관없다 — 붙은 저장고·출구 벨트를 저장하지 않고 매 Step 이웃에서 다시 찾는다.
-            // 방향은 0~3 으로 걸러 읽고(깨진 파일이 범위 밖 값을 줘도 Facing 의 4방위 안에 든다), 벨트를 탈 수 없는 지정 종류는
-            // 미지정으로 복원한다 — 그 언로더만 조용히 "아무것도 안 꺼내는 것" 이 되지 않게 경고를 남긴다.
+            // 벨트를 탈 수 없는 지정 종류는 경고 후 미지정으로 복원한다.
             if (file.machines.unloaders != null)
                 foreach (var u in file.machines.unloaders)
                 {
-                    var filter = (ItemType)u.filterItem;
+                    if (u == null) continue;
+                    if (!ValidByteEnum<Facing>(u.facing))
+                    {
+                        Debug.LogWarning($"[세이브] 언로더 방향 {u.facing}이 범위 밖이다 — 건너뛴다");
+                        AddRecoveredItem(recovered, ItemType.Unloader, 1);
+                        continue;
+                    }
+                    var filter = ReadItem(u.filterItem, "언로더 지정");
                     if (filter != ItemType.None && !ItemDatabase.IsFilterable(filter))
                     {
                         Debug.LogWarning($"[세이브] 언로더 @ ({u.cellX},{u.cellY},{u.cellZ}) 의 지정 종류 {u.filterItem} 는 벨트를 탈 수 없다 — 지정 없이 복원한다");
                         filter = ItemType.None;
                     }
-                    yard.RestoreUnloader(new Vector3Int(u.cellX, u.cellY, u.cellZ), (Facing)(u.facing & 3), filter);
+                    yard.RestoreUnloader(new Vector3Int(u.cellX, u.cellY, u.cellZ), (Facing)u.facing, filter);
                 }
 
             // 2d-2: 용광로/주조기/조합기도 순서가 상관없다 — 주조기·조합기는 붙은 용광로를 저장하지 않고
             // 매 프레임 인접 칸에서 다시 찾으므로(FurnaceSave 주석), 용광로가 먼저 복원되지 않아도 된다.
             if (file.machines.furnaces != null)
                 foreach (var f in file.machines.furnaces)
-                    yard.RestoreFurnace(new Vector3Int(f.cellX, f.cellY, f.cellZ),
-                                        (ItemType)f.oreItemType, f.oreCount, f.moltenAmount, f.lockedMetal);
+                {
+                    if (f == null) continue;
+                    int metal = f.lockedMetal;
+                    if (metal != -1 && !Enum.IsDefined(typeof(MetalKind), metal))
+                    {
+                        Debug.LogWarning($"[세이브] 용광로의 금속 종류 {metal}은 알 수 없다 — 녹은 금속은 건너뛴다");
+                        metal = -1;
+                    }
+                    yard.RestoreFurnace(new Vector3Int(f.cellX, f.cellY, f.cellZ), ReadItem(f.oreItemType, "용광로"),
+                                        f.oreCount, metal == -1 ? 0 : f.moltenAmount, metal);
+                }
             if (file.machines.casters != null)
                 foreach (var c in file.machines.casters)
-                    yard.RestoreCaster(new Vector3Int(c.cellX, c.cellY, c.cellZ), (ItemType)c.outputItemType, c.outputCount);
+                    if (c != null) yard.RestoreCaster(new Vector3Int(c.cellX, c.cellY, c.cellZ), ReadItem(c.outputItemType, "주조기"), c.outputCount);
             if (file.machines.combiners != null)
                 foreach (var c in file.machines.combiners)
-                    yard.RestoreCombiner(new Vector3Int(c.cellX, c.cellY, c.cellZ), (ItemType)c.outputItemType, c.outputCount);
+                    if (c != null) yard.RestoreCombiner(new Vector3Int(c.cellX, c.cellY, c.cellZ), ReadItem(c.outputItemType, "조합기"), c.outputCount);
         }
 
         public static SaveReport Save(VoxelWorld world, Transform player, FirstPersonController controller,
@@ -710,9 +799,9 @@ namespace ProjectMine.Save
         /// <summary>
         /// 파일의 차량 항목 중 쓸 수 있는 것 (종류 순서는 파일 그대로). 월드를 건드리기 **전에** 거른다 — 종류가 범위 밖이거나(<see cref="VehicleSpec.IsValid"/>) 같은 종류가 둘이면
         /// 그 항목만 건너뛰고 경고한다 (같은 종류를 둘 다 복원하면 두 번째가 "이미 설치됨" 으로 실패해 없는 차량을 환수하는 복제가 된다).
-        /// 위치가 NaN/무한 같은 손상은 여기서 거르지 않는다 — 종류는 알아볼 수 있으니 복원 단계에서 "놓을 수 없음" 으로 보고 차량을 인벤으로 돌린다.
+        /// 종류를 알 수 없는 차량 본체는 건너뛰고, 정체가 확인되는 화물은 따로 보관한다.
         /// </summary>
-        static List<VehicleSave> ReadVehicles(SaveFile file)
+        static List<VehicleSave> ReadVehicles(SaveFile file, List<Inventory.Slot> displaced)
         {
             var list = new List<VehicleSave>(VehicleSpec.KindCount);
             if (file.vehicles == null) return list;
@@ -724,6 +813,7 @@ namespace ProjectMine.Save
                 if (!VehicleSpec.IsValid(s.kind))
                 {
                     Debug.LogWarning($"[세이브] 차량 종류 {s.kind} 은 범위 밖이다 (0~{VehicleSpec.KindCount - 1}) — 그 차량은 건너뛴다");
+                    RecoverSlots(displaced, s.slotTypes, s.slotCounts, "차량 화물");
                     continue;
                 }
                 if (!seen.Add(s.kind))
@@ -736,13 +826,12 @@ namespace ProjectMine.Save
             return list;
         }
 
-        static bool HasValidVehiclePose(VehicleSave save) =>
-            float.IsFinite(save.posX) && float.IsFinite(save.posY) && float.IsFinite(save.posZ) && float.IsFinite(save.yaw);
+        static bool IsFinitePosition(float x, float y, float z) => float.IsFinite(x) && float.IsFinite(y) && float.IsFinite(z);
 
         static Vector3 SavedVehicleFoot(VehicleSave save) => new Vector3(save.posX, save.posY, save.posZ);
 
-        static void RestoreVehicles(VehicleYard vehicles, MachineYard yard, List<VehicleSave> entries,
-                                    Inventory inventory, InventorySave pending, ref LoadReport report)
+        static void RestoreVehicles(VehicleYard vehicles, List<VehicleSave> entries,
+                                    Inventory inventory, List<Inventory.Slot> recovered, ref LoadReport report)
         {
             vehicles.Clear();
             var refused = new List<(VehicleSave save, string reason)>();
@@ -751,7 +840,12 @@ namespace ProjectMine.Save
             {
                 var kind = (VehicleKind)save.kind;
                 string reason = "위치가 손상됐다";
-                if (HasValidVehiclePose(save) &&
+                if (!float.IsFinite(save.yaw))
+                {
+                    Debug.LogWarning($"[세이브] {VehicleSpec.DisplayName(kind)}의 방향이 NaN 또는 무한대다 — 90°를 사용한다");
+                    save.yaw = 90f;
+                }
+                if (IsFinitePosition(save.posX, save.posY, save.posZ) &&
                     vehicles.Restore(kind, SavedVehicleFoot(save), save.yaw, save.slotTypes, save.slotCounts, out reason))
                 {
                     report.RestoredVehicles++;
@@ -760,17 +854,20 @@ namespace ProjectMine.Save
                 refused.Add((save, reason));
             }
 
-            var recovered = new List<Inventory.Slot>();
             var toReturn = new List<(VehicleSave save, string reason)>();
             foreach (var (save, reason) in refused)
             {
                 var kind = (VehicleKind)save.kind;
-                if (HasValidVehiclePose(save) &&
-                    vehicles.RestoreNearby(kind, SavedVehicleFoot(save), save.yaw, save.slotTypes, save.slotCounts, out var foot))
+                bool valid = IsFinitePosition(save.posX, save.posY, save.posZ);
+                Vector3 origin = valid ? SavedVehicleFoot(save) : SurfaceWorld.PlayerStartPoint + new Vector3(8f, 0f, 5f + 4f * save.kind);
+                if (!valid)
+                    Debug.LogWarning($"[세이브] {VehicleSpec.DisplayName(kind)} 위치가 NaN 또는 무한대다 — 지상 시작점 주변을 찾는다");
+
+                if (vehicles.RestoreNearby(kind, origin, save.yaw, save.slotTypes, save.slotCounts, out var foot))
                 {
                     report.RestoredVehicles++;
                     report.RelocatedVehicles++;
-                    Debug.Log($"[세이브] {VehicleSpec.DisplayName(kind)} 근처 복원 — {SavedVehicleFoot(save):0.00} → {foot:0.00} ({reason})");
+                    Debug.Log($"[세이브] {VehicleSpec.DisplayName(kind)} 근처 복원 — {origin:0.00} → {foot:0.00} ({reason})");
                     continue;
                 }
                 toReturn.Add((save, reason));
@@ -794,15 +891,121 @@ namespace ProjectMine.Save
                     + $"차량과 내용물을 환수했다. 내용물 {moved}개를 인벤으로 돌렸다");
             }
 
-            int previousSlots = Math.Min(pending?.slotTypes?.Length ?? 0, pending?.slotCounts?.Length ?? 0);
-            if (previousSlots > 0)
+        }
+
+        static bool IsCartCoordinate(double value) => value >= int.MinValue && value <= int.MaxValue && Math.Truncate(value) == value;
+
+        static bool TrySeatCartAtStart(MachineYard yard)
+        {
+            if (yard?.Rails == null) return false;
+            Vector3 start = SurfaceWorld.PlayerStartPoint;
+            float nearest = float.PositiveInfinity;
+            Vector3Int target = default;
+            foreach (var rail in yard.Rails.All)
             {
-                var previous = new Inventory(previousSlots);
-                previous.Restore(pending.slotTypes, pending.slotCounts);
-                recovered.AddRange(previous.Contents());
+                var cell = rail.Cell;
+                if (rail.Kind != RailKind.Flat || !SurfaceWorld.IsGroundCell(cell) || SurfaceWorld.StructureAt(cell) != null) continue;
+                float distance = (RailNetwork.CenterPoint(rail) - start).sqrMagnitude;
+                if (distance >= nearest) continue;
+                target = cell;
+                nearest = distance;
             }
-            if (recovered.Count > 0)
-                StoreVehicleRecovery(vehicles, yard, recovered, ref report);
+            return float.IsFinite(nearest) && yard.RestoreCart(target);
+        }
+
+        static void RestoreCart(Minecart cart, MachineYard yard, MinecartSave saved, List<Inventory.Slot> displaced)
+        {
+            if (cart == null) return;
+            cart.EndTravel();
+            if (saved != null && saved.placed)
+            {
+                bool seated;
+                if (IsCartCoordinate(saved.cellX) && IsCartCoordinate(saved.cellY) && IsCartCoordinate(saved.cellZ))
+                {
+                    var cell = new Vector3Int((int)saved.cellX, (int)saved.cellY, (int)saved.cellZ);
+                    seated = yard != null && yard.RestoreCart(cell);
+                    if (!seated) Debug.LogWarning($"[세이브] 수레 칸 {cell}에 레일이 없다 — 수레와 내용물을 환수한다");
+                }
+                else
+                {
+                    seated = TrySeatCartAtStart(yard);
+                    string outcome = seated ? "시작점에 가까운 지상 평레일에 놓았다" : "안전한 지상 평레일이 없어 수레와 내용물을 환수한다";
+                    Debug.LogWarning($"[세이브] 수레 좌표가 잘못됐다 ({saved.cellX}, {saved.cellY}, {saved.cellZ}) — {outcome}");
+                }
+
+                if (seated)
+                {
+                    cart.Inventory.Restore(saved.slotTypes, saved.slotCounts);
+                    return;
+                }
+                AddRecoveredItem(displaced, ItemType.Minecart, 1);
+                RecoverSlots(displaced, saved.slotTypes, saved.slotCounts, "수레");
+            }
+            cart.Inventory.Clear();
+            cart.gameObject.SetActive(false);
+        }
+
+        static void RestorePlayer(Transform player, FirstPersonController controller, Vector3 position, float yaw, float pitch)
+        {
+            if (player == null) return;
+            var cc = player.GetComponent<CharacterController>();
+            bool enabled = cc != null && cc.enabled;
+            if (enabled) cc.enabled = false;
+            try
+            {
+                player.position = position;
+                player.rotation = Quaternion.Euler(0f, yaw, 0f);
+                controller?.RestoreLook(yaw, pitch);
+            }
+            finally { if (enabled) cc.enabled = true; }
+        }
+
+        static bool ResetAfterRestoreFailure(VoxelWorld world, Transform player, FirstPersonController controller,
+                                             Inventory inventory, Finances finances, PickaxeRack rack, GameClock clock,
+                                             Minecart cart, MachineYard yard, Hotbar hotbar, VehicleYard vehicles, Action finalizeRestore)
+        {
+            bool ok = true;
+            void Reset(string label, Action action)
+            {
+                try { action(); }
+                catch (Exception error)
+                {
+                    ok = false;
+                    Debug.LogError($"[세이브] 새 게임 초기화 중 {label} 실패 — {error.Message}");
+                }
+            }
+
+            Reset("차량", () => vehicles?.Clear());
+            Reset("설치물", () => yard?.Clear());
+            if (cart != null)
+            {
+                Reset("수레", () =>
+                {
+                    cart.EndTravel();
+                    cart.gameObject.SetActive(false);
+                    cart.Inventory.Clear();
+                });
+            }
+            if (world != null)
+            {
+                Reset("지형", () =>
+                {
+                    world.seed = VoxelWorld.DefaultSeed;
+                    world.Generate();
+                });
+            }
+            Reset("플레이어", () =>
+            {
+                if (controller != null) controller.ResetForNewGame(SurfaceWorld.PlayerStartPoint);
+                else RestorePlayer(player, null, SurfaceWorld.PlayerStartPoint, 90f, 0f);
+            });
+            Reset("시간", () => clock?.RestoreElapsed(0f));
+            Reset("경제", () => finances?.Restore(Finances.StartingMoney, Finances.StartingDebt, false));
+            Reset("인벤", () => inventory?.Clear());
+            Reset("도구", () => rack?.Restore(null, null));
+            Reset("핫바", () => hotbar?.Restore(-1));
+            Reset("UI 동기화", () => finalizeRestore?.Invoke());
+            return ok;
         }
 
         static int ReturnItem(ItemType type, int count, Inventory inventory, List<Inventory.Slot> recovery)
@@ -840,7 +1043,7 @@ namespace ProjectMine.Save
             return cells;
         }
 
-        static void StoreVehicleRecovery(VehicleYard vehicles, MachineYard yard, List<Inventory.Slot> items, ref LoadReport report)
+        static void StoreRecovery(VehicleYard vehicles, MachineYard yard, List<Inventory.Slot> items, ref LoadReport report)
         {
             StorageBox vault = null;
             int nextCell = 0;
@@ -867,8 +1070,12 @@ namespace ProjectMine.Save
                     }
 
                     if (vault != null) continue;
-                    vehicles.PendingRecovery.Add(new Inventory.Slot { Type = slot.Type, Count = remaining });
-                    report.RecoveryPendingItems += remaining;
+                    if (vehicles != null)
+                    {
+                        vehicles.PendingRecovery.Add(new Inventory.Slot { Type = slot.Type, Count = remaining });
+                        report.RecoveryPendingItems += remaining;
+                    }
+                    else Debug.LogWarning($"[세이브] {slot.Type} {remaining}개를 보관할 인벤·금고·보관 대기가 없다");
                     break;
                 }
             }
@@ -897,7 +1104,7 @@ namespace ProjectMine.Save
                                       Inventory inventory, Finances finances, PickaxeRack rack, GameClock clock,
                                       string path = null, Minecart cart = null,
                                       MachineYard yard = null, Hotbar hotbar = null,
-                                      VehicleYard vehicles = null)
+                                      VehicleYard vehicles = null, Action finalizeRestore = null)
         {
             var watch = Stopwatch.StartNew();
             var report = Read(out var file, path);
@@ -961,7 +1168,8 @@ namespace ProjectMine.Save
             }
 
             // 차량 항목(v16)도 월드를 건드리기 전에 거른다: 종류가 범위 밖이거나 같은 종류가 둘이면 그 항목만 건너뛰고 경고한다 (상자 티어 범위 검사와 같은 패턴 — 파일 전체를 거부하지 않는다).
-            var vehicleEntries = ReadVehicles(file);
+            var displaced = new List<Inventory.Slot>();
+            var vehicleEntries = ReadVehicles(file, displaced);
 
             try
             {
@@ -982,11 +1190,7 @@ namespace ProjectMine.Save
                         report.RestoredMaterialSamples = decoded.TotalMaterialSamples;
                     });
 
-                    if (mismatch)
-                    {
-                        watch.Stop();
-                        return FingerprintMismatch(report, file);
-                    }
+                    if (mismatch) throw new InvalidDataException("재생성된 지형의 지문이 저장 파일과 다르다");
 
                     // 치트 광맥 원점 표: 지형(밀도+재질)이 다 복원된 **뒤**에, 인벤·설치물(추출기가 이 표로 광맥을 찾는다)보다 **앞**에서 되살린다.
                     // Generate 가 표를 비웠으므로 저장된 목록으로 다시 세운다 — 재질과 안 맞는 항목은 경고하고 건너뛴다.
@@ -1003,84 +1207,70 @@ namespace ProjectMine.Save
 
                 if (player != null)
                 {
-                    // CharacterController 가 붙어 있으면 위치 대입이 먹히지 않는다. 잠시 끈다.
-                    var cc = player.GetComponent<CharacterController>();
-                    bool had = cc != null && cc.enabled;
-                    if (had) cc.enabled = false;
-
-                    player.position = new Vector3(file.player.posX, file.player.posY, file.player.posZ);
-                    player.rotation = Quaternion.Euler(0f, file.player.yaw, 0f);
-                    if (controller != null) controller.RestoreLook(file.player.yaw, file.player.pitch);
-
-                    if (had) cc.enabled = true;
+                    var p = file.player;
+                    if (p == null || !IsFinitePosition(p.posX, p.posY, p.posZ))
+                    {
+                        Debug.LogWarning("[세이브] 플레이어 위치가 없거나 NaN 또는 무한대다 — 지상 시작점에 놓는다");
+                        RestorePlayer(player, controller, SurfaceWorld.PlayerStartPoint, 90f, 0f);
+                    }
+                    else
+                    {
+                        float yaw = float.IsFinite(p.yaw) ? p.yaw : 90f;
+                        float pitch = float.IsFinite(p.pitch) ? p.pitch : 0f;
+                        if (yaw != p.yaw || pitch != p.pitch) Debug.LogWarning("[세이브] 플레이어 시선이 NaN 또는 무한대다 — 시작 시선을 사용한다");
+                        RestorePlayer(player, controller, new Vector3(p.posX, p.posY, p.posZ), yaw, pitch);
+                    }
                 }
 
-                finances?.Restore(file.economy.money, file.economy.debt, file.economy.bankrupt);
-                if (clock != null) clock.RestoreElapsed(file.economy.elapsedGameSeconds);
+                if (file.economy != null) finances?.Restore(file.economy.money, file.economy.debt, file.economy.bankrupt);
+                float elapsed = file.economy?.elapsedGameSeconds ?? 0f;
+                if (!float.IsFinite(elapsed)) Debug.LogWarning("[세이브] 경과 시간이 NaN 또는 무한대다 — 0일차로 복원한다");
+                clock?.RestoreElapsed(float.IsFinite(elapsed) ? elapsed : 0f);
                 // 인벤(핫바 0~8 + 곡괭이 + 설치물 재고)을 먼저 되돌리고, 그 위에 장착을 얹는다.
                 // 인벤 복원이 Changed 를 쏘면 랙이 "장착 곡괭이가 아직 있나" 를 스스로 맞추지만,
                 // 파일에 적힌 장착 티어가 최종이다.
-                inventory?.Restore(file.inventory.slotTypes, file.inventory.slotCounts);
+                inventory?.Restore(file.inventory?.slotTypes, file.inventory?.slotCounts);
 
                 if (rack != null)
                 {
-                    PickaxeTier? equipped = file.pickaxes.equipped >= 0
-                        ? (PickaxeTier)file.pickaxes.equipped
+                    int savedTier = file.pickaxes?.equipped ?? -1;
+                    bool knownTier = ValidByteEnum<PickaxeTier>(savedTier);
+                    if (!knownTier && savedTier != -1) Debug.LogWarning($"[세이브] 장착 도구 종류 {savedTier}는 알 수 없다 — 장착하지 않는다");
+                    PickaxeTier? equipped = knownTier
+                        ? (PickaxeTier)savedTier
                         : (PickaxeTier?)null;
                     rack.Restore(null, equipped);
                 }
 
-                RestoreMachines(file, yard);
+                RestoreMachines(file, yard, displaced);
 
                 // 고른 칸만 되돌린다. 칸 내용은 인벤이 이미 복원했다.
                 // SelectionChanged 를 안 쏘는 이유는 Hotbar.Restore 주석에 있다 (곡괭이 장착의 원천은 하나여야 한다).
-                hotbar?.Restore(file.hotbar.selected);
+                hotbar?.Restore(file.hotbar?.selected ?? -1);
 
                 // 수레: RestoreMachines 가 레일을 다시 세운 뒤에 그 칸에 놓는다(Yard.Clear 가 내려 두었다).
                 // 달리던 중이었어도 그 칸에 정렬돼 선다 — 폴리라인은 옛것이라 이어 달리지 않는다 (탄 사람은 내린다).
-                if (cart != null)
-                {
-                    cart.EndTravel();
-                    bool seated = false;
-                    if (file.minecart.placed && yard != null)
-                    {
-                        var cell = new Vector3Int(file.minecart.cellX, file.minecart.cellY, file.minecart.cellZ);
-                        seated = yard.RestoreCart(cell);
-                        if (seated) cart.Inventory.Restore(file.minecart.slotTypes, file.minecart.slotCounts);
-                        else
-                        {
-                            // 설치 칸에 레일이 없으면 수레와 내용물을 플레이어 인벤의 남은 자리에 돌려준다.
-                            // 수레 아이템이나 내용물이 다 들어가지 않으면 손실 수량을 경고에 남긴다.
-                            int back = inventory.Add(ItemType.Minecart, 1);
-                            var tmp = new Inventory(Inventory.MinecartSlotCount);
-                            tmp.Restore(file.minecart.slotTypes, file.minecart.slotCounts);
-                            int moved = 0, lost = 0;
-                            foreach (var slot in tmp.Contents()) { int n = inventory.Add(slot.Type, slot.Count); moved += n; lost += slot.Count - n; }
-                            UnityEngine.Debug.LogWarning($"[세이브] 수레 칸 {cell} 에 레일이 없다 — 수레{(back == 1 ? "" : "(자리 없음, 사라짐)")}와 내용물 {moved}개를 인벤으로 돌렸다"
-                                                         + (lost > 0 ? $" (자리가 없어 {lost}개는 사라졌다)" : ""));
-                        }
-                    }
-                    if (!seated)
-                    {
-                        cart.Inventory.Clear();
-                        cart.gameObject.SetActive(false);
-                    }
-                }
+                RestoreCart(cart, yard, file.minecart, displaced);
 
                 // 차량: 맨 마지막. 지형 콜라이더·설치물·플레이어 위치가 다 정해진 뒤에, 월드의 차량을 항상 전부 치우고 파일의 것을 다시 세운다.
+                var overflow = new List<Inventory.Slot>();
                 if (vehicles != null)
                 {
                     Physics.SyncTransforms();   // Generate 가 방금 만든 지형 콜라이더를 아래 설치 판정 질의가 보게 한다
-                    RestoreVehicles(vehicles, yard, vehicleEntries, inventory, file.vehicleRecovery, ref report);
+                    RestoreVehicles(vehicles, vehicleEntries, inventory, overflow, ref report);
                 }
+                foreach (var slot in displaced) ReturnItem(slot.Type, slot.Count, inventory, overflow);
+                if (vehicles != null) RecoverSlots(overflow, file.vehicleRecovery?.slotTypes, file.vehicleRecovery?.slotCounts, "보관 대기");
+                if (overflow.Count > 0) StoreRecovery(vehicles, yard, overflow, ref report);
+                finalizeRestore?.Invoke();
 
                 watch.Stop();
                 report.Milliseconds = watch.Elapsed.TotalMilliseconds;
                 report.Message = "불러왔다";
                 if (report.RecoveryStoredItems > 0)
-                    report.Message += $" · 상점 옆 금고에 차량 물품 {report.RecoveryStoredItems:N0}개 보관";
+                    report.Message += $" · 상점 옆 금고에 환수 물품 {report.RecoveryStoredItems:N0}개 보관";
                 if (report.RecoveryPendingItems > 0)
-                    report.Message += $" · 차량 물품 {report.RecoveryPendingItems:N0}개 보관 대기. 상점 옆 자리를 비운 뒤 저장하고 불러오면 금고에 옮긴다";
+                    report.Message += $" · 환수 물품 {report.RecoveryPendingItems:N0}개 보관 대기. 상점 옆 자리를 비운 뒤 저장하고 불러오면 금고에 옮긴다";
                 Debug.Log($"[세이브] 불러오기 완료 — 되돌린 표본 {report.RestoredSamples:N0}개, 재질 표본 {report.RestoredMaterialSamples:N0}개, " +
                           $"치트 광맥 {report.RestoredVeinOverrides}개, 입구 {report.RestoredEntranceStage}단계, 차량 {report.RestoredVehicles}대" +
                           (report.ReturnedVehicles > 0 ? $"(환수 {report.ReturnedVehicles}대)" : "") +
@@ -1089,11 +1279,14 @@ namespace ProjectMine.Save
             }
             catch (Exception e)
             {
-                watch.Stop();
                 Debug.LogError($"[세이브] 불러오기 실패 — {e.GetType().Name}: {e.Message}");
+                bool reset = ResetAfterRestoreFailure(world, player, controller, inventory, finances, rack, clock, cart, yard, hotbar, vehicles, finalizeRestore);
+                watch.Stop();
                 return new LoadReport
                 {
                     Status = LoadStatus.Corrupt, Path = report.Path,
+                    FileVersion = report.FileVersion, Milliseconds = watch.Elapsed.TotalMilliseconds,
+                    RestoreFailed = true, ResetToNewGame = reset,
                     Message = $"불러오기 실패: {e.Message}",
                 };
             }

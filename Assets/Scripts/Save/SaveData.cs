@@ -120,7 +120,7 @@ namespace ProjectMine.Save
     /// 인벤은 칸 순서가 의미를 가지므로 (칸별 종류, 개수) 두 배열로 그대로 뜬다.
     /// JsonUtility 는 Dictionary 를 직렬화하지 못해서 배열 두 개로 나눴다.
     ///
-    /// 버전 6 부터 플레이어 인벤 27칸 전부다: 칸 0~8 이 핫바이고, 광석·곡괭이·설치물이 한 배열에 든다.
+        /// 플레이어 인벤 전부를 저장한다. 칸 0~8이 핫바이고, 광석·곡괭이·설치물이 한 배열에 든다.
     /// 핫바 칸은 개수 0 이어도 종류가 남는다("회색 0") — 복원할 때 그 종류를 살린다.
     /// </summary>
     [Serializable]
@@ -151,8 +151,8 @@ namespace ProjectMine.Save
         /// <summary>레일 위에 설치돼 있는가. 아니면 아래 값들은 의미가 없다.</summary>
         public bool placed;
 
-        /// <summary>설치된 레일 칸(입구 경사로면 표면 칸 키). 달리던 중이면 저장 시점 발 위치의 칸.</summary>
-        public int cellX, cellY, cellZ;
+        /// <summary>설치된 레일 칸(정수). JSON에서 비유한 좌표가 들어와도 정수로 바뀌기 전에 걸러낸다.</summary>
+        public double cellX, cellY, cellZ;
 
         public int[] slotTypes = Array.Empty<int>();
         public int[] slotCounts = Array.Empty<int>();

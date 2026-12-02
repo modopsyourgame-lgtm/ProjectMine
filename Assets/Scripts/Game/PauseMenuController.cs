@@ -79,6 +79,7 @@ namespace ProjectMine.Game
 
         bool bound;
         bool saveBlocked;
+        string saveBlockReason;
         bool restarting;
 
         /// <summary>
@@ -232,7 +233,7 @@ namespace ProjectMine.Game
         SaveReport SaveCurrent()
         {
             if (saveBlocked || restarting)
-                return new SaveReport { Path = savePath ?? SaveSystem.DefaultPath, Message = "이전 저장 파일을 보존할 때까지 저장할 수 없다" };
+                return new SaveReport { Path = savePath ?? SaveSystem.DefaultPath, Message = saveBlockReason ?? "새 게임을 여는 중에는 저장할 수 없다" };
 
             return SaveSystem.Save(world, player, controller, inventory, finances, pickaxes, clock,
                                    savePath, cart, yard, hotbar, vehicles);
@@ -254,7 +255,7 @@ namespace ProjectMine.Game
         }
 
         LoadReport LoadFrom(string path) => SaveSystem.Load(world, player, controller, inventory, finances, pickaxes, clock,
-                                                           path, cart, yard, hotbar, vehicles);
+                                                           path, cart, yard, hotbar, vehicles, AfterLoad);
 
         LoadReport LoadCurrent(bool onStartup = false)
         {
@@ -262,10 +263,11 @@ namespace ProjectMine.Game
             if (report.Ok)
             {
                 saveBlocked = false;
-                AfterLoad?.Invoke();
+                saveBlockReason = null;
                 return report;
             }
 
+            var restoreFailure = report;
             bool hasPrimary = report.Status != LoadStatus.NoFile;
             string backupPath = SaveSystem.BackupPath(savePath);
             bool hasRejectedBackup = false;
@@ -275,7 +277,7 @@ namespace ProjectMine.Game
                 if (backup.Ok)
                 {
                     saveBlocked = hasPrimary && !SaveSystem.TryArchive(savePath, "rejected", out _);
-                    AfterLoad?.Invoke();
+                    saveBlockReason = saveBlocked ? "손상된 본 파일을 보존할 때까지 저장할 수 없다" : null;
                     backup.Message = saveBlocked
                         ? "백업(.bak)에서 복원했다. 본 파일 보존 실패로 저장을 중지했다"
                         : "백업(.bak)에서 복원했다";
@@ -283,17 +285,24 @@ namespace ProjectMine.Game
                     return backup;
                 }
                 hasRejectedBackup = backup.Status != LoadStatus.NoFile;
+                if (backup.RestoreFailed) restoreFailure = backup;
                 if (!hasPrimary && hasRejectedBackup) report = backup;
             }
 
-            if (onStartup && (hasPrimary || hasRejectedBackup))
+            if (hasPrimary || hasRejectedBackup)
             {
                 bool primaryPreserved = !hasPrimary || SaveSystem.TryArchive(savePath, "rejected", out _);
                 bool preserveBackup = hasRejectedBackup || report.Status == LoadStatus.VersionMismatch;
                 bool backupPreserved = !preserveBackup || SaveSystem.TryArchive(backupPath, "rejected", out _);
-                saveBlocked = !primaryPreserved || !backupPreserved;
-                string outcome = saveBlocked ? "파일 보존 실패로 저장을 중지했다" : "파일을 보존하고 새 게임으로 시작했다";
-                hud?.ShowSaveNotice($"{report.Message}\n{outcome}");
+                bool resetIncomplete = restoreFailure.RestoreFailed && !restoreFailure.ResetToNewGame;
+                saveBlocked = !primaryPreserved || !backupPreserved || resetIncomplete;
+                saveBlockReason = resetIncomplete ? "초기화를 끝내지 못했다. 새 게임을 시작할 때까지 저장을 중지했다"
+                    : saveBlocked ? "파일 보존 실패로 저장을 중지했다" : null;
+                string outcome = saveBlockReason ?? (onStartup || restoreFailure.RestoreFailed
+                    ? "파일을 보존하고 새 게임으로 시작했다" : "읽지 못한 파일을 보존했다. 현재 게임을 계속할 수 있다");
+                if (restoreFailure.RestoreFailed) report = restoreFailure;
+                report.Message = $"{report.Message}\n{outcome}";
+                hud?.ShowSaveNotice(report.Message);
             }
             return report;
         }
@@ -312,6 +321,7 @@ namespace ProjectMine.Game
             {
                 view.ShowStatus(report.Message);
             }
+            RefreshLoadButton();
             return report;
         }
 

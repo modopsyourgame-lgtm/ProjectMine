@@ -387,7 +387,9 @@ namespace ProjectMine.Items
             for (int i = 0; i < SlotCount; i++)
             {
                 bool has = types != null && counts != null && i < types.Length && i < counts.Length;
-                var type = has ? (ItemType)types[i] : ItemType.None;
+                var type = ItemType.None;
+                if (has && !ItemDatabase.TryReadSavedType(types[i], out type))
+                    UnityEngine.Debug.LogWarning($"[세이브] 인벤 {i}번 칸의 아이템 종류 {types[i]} (수량 {counts[i]})는 알 수 없다 — 건너뛴다");
                 int count = has ? Math.Max(0, Math.Min(counts[i], StackSize)) : 0;
 
                 if (type == ItemType.None || (count <= 0 && !IsHotbarIndex(i)))

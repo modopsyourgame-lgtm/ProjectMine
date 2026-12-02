@@ -143,6 +143,24 @@ namespace ProjectMine.Items
         /// </summary>
         public static bool IsFilterable(ItemType type) => System.Array.IndexOf(FilterableItems, type) >= 0;
 
+        static readonly bool[] KnownItemIds = BuildKnownItemIds();
+
+        static bool[] BuildKnownItemIds()
+        {
+            var known = new bool[byte.MaxValue + 1];
+            known[(int)ItemType.None] = true;
+            foreach (var type in AllItems) known[(int)type] = true;
+            return known;
+        }
+
+        internal static bool TryReadSavedType(int id, out ItemType type)
+        {
+            // int 원본을 먼저 검사해야 257이 구리(1)로 잘려 복원되지 않는다.
+            bool known = (uint)id < KnownItemIds.Length && KnownItemIds[id];
+            type = known ? (ItemType)id : ItemType.None;
+            return known;
+        }
+
         public static bool IsRefined(ItemType type) =>
             type == ItemType.CopperIngot || type == ItemType.IronIngot || type == ItemType.GoldIngot
             || type == ItemType.AlloyCopperIron || type == ItemType.AlloyCopperGold || type == ItemType.AlloyIronGold;

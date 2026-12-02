@@ -640,6 +640,152 @@ namespace ProjectMine.Tests
             Assert.IsTrue(bootstrap.PauseMenu.LoadButton.interactable);
         }
 
+        [Test]
+        public void 알_수_없는_열거값은_해당_항목만_건너뛰고_정상_아이템은_보존한다()
+        {
+            var saved = new SaveFile { version = SaveFormat.CurrentVersion, seed = VoxelWorld.DefaultSeed };
+            saved.inventory.slotTypes = new[] { 257, 19, (int)ItemType.IronOre };
+            saved.inventory.slotCounts = new[] { 80, 90, 7 };
+            saved.machines.conveyors = new[]
+            {
+                new ConveyorSave { cellX = -30, cellZ = 35, kind = 256, facing = 1, itemType = (int)ItemType.CopperOre },
+                new ConveyorSave { cellX = -29, cellZ = 35, kind = 1, facing = -1, itemType = (int)ItemType.IronOre },
+                new ConveyorSave { cellX = -28, cellZ = 35, kind = 0, facing = 1, itemType = (int)ItemType.GoldOre },
+                new ConveyorSave { cellX = -27, cellZ = 35, kind = 0, facing = 1, itemType = 257 },
+            };
+            saved.machines.rails = new[]
+            {
+                new RailSave { cellX = -30, cellZ = 39, kind = 257, facing = 1 },
+                new RailSave { cellX = -29, cellZ = 39, kind = 1, facing = 256 },
+                new RailSave { cellX = -28, cellZ = 39, kind = 0, facing = 1 },
+            };
+            saved.machines.unloaders = new[] { new UnloaderSave { cellX = -30, cellZ = 36, facing = 6 } };
+            File.WriteAllText(path, JsonUtility.ToJson(saved));
+
+            var expectedWarnings = new[] { "아이템 종류 257", "아이템 종류 19", "컨베이어.*종류 256", "컨베이어.*방향 -1",
+                "컨베이어의 아이템 종류 257", "레일.*종류 257", "레일.*방향 256", "언로더 방향 6" };
+            foreach (string warning in expectedWarnings) LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex(warning));
+            StartGame();
+
+            Assert.AreEqual(0, bootstrap.Inventory.TotalCount((ItemType)19));
+            Assert.AreEqual(ItemType.IronOre, bootstrap.Inventory.GetSlot(2).Type);
+            Assert.AreEqual(8, bootstrap.Inventory.TotalCount(ItemType.IronOre), "정상 인벤 7개 + 알 수 있는 벨트 화물 1개");
+            Assert.AreEqual(1, bootstrap.Inventory.TotalCount(ItemType.CopperOre), "알 수 있는 벨트 화물만 남는다");
+            Assert.AreEqual(1, bootstrap.Inventory.TotalCount(ItemType.ConveyorTurnLeft));
+            Assert.AreEqual(1, bootstrap.Inventory.TotalCount(ItemType.RailRamp));
+            Assert.AreEqual(1, bootstrap.Inventory.TotalCount(ItemType.Unloader));
+            Assert.AreEqual(2, bootstrap.Yard.Conveyors.Count);
+            Assert.AreEqual(ItemType.GoldOre, bootstrap.Yard.Conveyors.ItemAt(new Vector3Int(-28, 0, 35)));
+            Assert.AreEqual(ItemType.None, bootstrap.Yard.Conveyors.ItemAt(new Vector3Int(-27, 0, 35)));
+            Assert.AreEqual(1, bootstrap.Yard.Rails.Count);
+            Assert.IsTrue(bootstrap.Yard.Rails.Has(new Vector3Int(-28, 0, 39)));
+        }
+
+        [TestCase(float.NaN)]
+        [TestCase(float.PositiveInfinity)]
+        public void 비유한_플레이어_차량_수레_좌표를_안전한_곳으로_옮긴다(float outside)
+        {
+            var saved = new SaveFile { version = SaveFormat.CurrentVersion, seed = VoxelWorld.DefaultSeed };
+            saved.player.posX = outside;
+            saved.minecart.placed = true;
+            saved.minecart.cellX = outside;
+            saved.minecart.slotTypes = new[] { (int)ItemType.IronOre };
+            saved.minecart.slotCounts = new[] { 12 };
+            saved.machines.rails = new[]
+            {
+                new RailSave { cellX = -46, cellZ = 30, kind = 0, facing = 1 },
+                new RailSave { cellX = -60, cellZ = 31, kind = 0, facing = 1 },
+            };
+            saved.vehicles = new[] { new VehicleSave { kind = 0, posX = -55f, posY = outside, posZ = 34f, yaw = 90f,
+                slotTypes = new[] { (int)ItemType.GoldOre }, slotCounts = new[] { 5 } } };
+            File.WriteAllText(path, JsonUtility.ToJson(saved));
+            Assert.IsTrue(SaveSystem.Read(out var parsed, path).Ok);
+            Assert.IsFalse(float.IsFinite(parsed.player.posX));
+            Assert.IsFalse(float.IsFinite(parsed.vehicles[0].posY));
+            Assert.IsFalse(double.IsFinite(parsed.minecart.cellX));
+            foreach (string warning in new[] { "플레이어 위치", "수레 좌표", "ATV 위치" })
+                LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex(warning));
+
+            StartGame();
+
+            Assert.AreEqual(bootstrap.Surface.PlayerSpawn, bootstrap.PlayerController.transform.position);
+            Assert.IsTrue(bootstrap.Yard.CartRailCell(out var cell));
+            Assert.AreEqual(new Vector3Int(-60, 0, 31), cell);
+            Assert.AreEqual(12, bootstrap.Cart.Inventory.TotalCount(ItemType.IronOre));
+            var atv = bootstrap.Vehicles.Get(VehicleKind.Atv);
+            Assert.IsTrue(atv.IsPlaced);
+            Assert.That(Vector3.Distance(bootstrap.Surface.PlayerSpawn, atv.Foot), Is.InRange(5f, 15f));
+            Assert.AreEqual(5, atv.Inventory.TotalCount(ItemType.GoldOre));
+        }
+
+        [Test]
+        public void 수레_환수_중_플레이어_인벤이_없으면_물품을_금고에_보존한다()
+        {
+            var saved = new SaveFile { version = SaveFormat.CurrentVersion, seed = VoxelWorld.DefaultSeed };
+            saved.minecart.placed = true;
+            saved.minecart.cellX = -70;
+            saved.minecart.slotTypes = new[] { (int)ItemType.GoldOre };
+            saved.minecart.slotCounts = new[] { 12 };
+            File.WriteAllText(path, JsonUtility.ToJson(saved));
+            StartGame(autoLoad: false);
+            bootstrap.Pause.inventory = null;
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("레일이 없다"));
+
+            var report = bootstrap.Pause.DoLoad();
+
+            Assert.IsTrue(report.Ok, report.Message);
+            Assert.IsFalse(bootstrap.Yard.CartPlaced);
+            Assert.AreEqual(13, report.RecoveryStoredItems);
+            var vault = bootstrap.Yard.Boxes.Single();
+            Assert.AreEqual(1, vault.Inventory.TotalCount(ItemType.Minecart));
+            Assert.AreEqual(12, vault.Inventory.TotalCount(ItemType.GoldOre));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void 복원_후반의_예외는_파일을_보존하고_가능한_상태를_초기화한다(bool canResetUi)
+        {
+            StartGame(autoLoad: false);
+            bootstrap.World.seed++;
+            bootstrap.World.Generate();
+            bootstrap.Finances.Earn(5000);
+            bootstrap.Clock.RestoreElapsed(601f);
+            bootstrap.Inventory.Add(ItemType.GoldOre, 12);
+            bootstrap.Yard.RestoreRail(new Vector3Int(-50, 0, 31), RailKind.Flat, Facing.East);
+            var point = new Vector3(12.5f, -7.5f, 18.5f);
+            SaveStage.Dig(bootstrap.World, point);
+            Assert.IsTrue(bootstrap.Pause.DoSave().Ok);
+            string original = File.ReadAllText(path);
+            string failure = "후반 복원 예외 주입";
+            var originalFinalize = bootstrap.Pause.AfterLoad;
+            int calls = 0;
+            bootstrap.Pause.AfterLoad = () =>
+            {
+                if (++calls == 1 || !canResetUi) throw new System.InvalidOperationException(failure);
+                originalFinalize();
+            };
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("불러오기 실패.*후반 복원 예외"));
+            if (!canResetUi) LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("초기화 중 UI 동기화 실패"));
+
+            var report = bootstrap.Pause.DoLoad();
+
+            Assert.AreEqual(LoadStatus.Corrupt, report.Status);
+            Assert.IsTrue(report.RestoreFailed);
+            Assert.AreEqual(canResetUi, report.ResetToNewGame);
+            Assert.AreEqual(VoxelWorld.DefaultSeed, bootstrap.World.seed);
+            Assert.AreEqual(EntranceStages.First, bootstrap.World.EntranceStage);
+            Assert.AreEqual(0, VoxelDelta.Encode(bootstrap.World).ChangedSamples);
+            Assert.AreEqual(0, bootstrap.Yard.Rails.Count);
+            Assert.AreEqual(Finances.StartingMoney, bootstrap.Finances.Money);
+            Assert.AreEqual(Finances.StartingDebt, bootstrap.Finances.Debt);
+            Assert.AreEqual(0f, bootstrap.Clock.ElapsedGameSeconds);
+            Assert.AreEqual(0, bootstrap.Inventory.TotalCount());
+            Assert.AreEqual(bootstrap.Surface.PlayerSpawn, bootstrap.PlayerController.transform.position);
+            Assert.IsFalse(File.Exists(path));
+            Assert.AreEqual(original, File.ReadAllText(Directory.GetFiles(directory, "save01-density.rejected-*.json").Single()));
+            Assert.AreEqual(canResetUi, bootstrap.Pause.DoSave().Ok);
+        }
+
         [UnityTest]
         public IEnumerator 새_게임은_확인을_받고_현재_파일을_백업한_뒤_빈_월드를_연다()
         {

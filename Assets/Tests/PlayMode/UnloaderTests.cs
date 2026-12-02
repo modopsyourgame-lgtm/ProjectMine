@@ -1246,14 +1246,11 @@ namespace ProjectMine.Tests
             var save = SaveNow();
             Assert.IsTrue(save.Ok);
 
-            // 지정 종류를 판매기(55)로, 방향을 범위 밖(6)으로 망가뜨린다
+            // 정의된 아이템이라도 언로더 필터로 쓸 수 없는 판매기(55)로 바꾼다.
             string text = File.ReadAllText(savePath);
             string broken = Regex.Replace(text, "\"filterItem\": \\d+", "\"filterItem\": 55");
-            broken = Regex.Replace(broken, "\"facing\": 1,\\s*\"filterItem\"", "\"facing\": 6,\n                    \"filterItem\"");
             Assert.AreNotEqual(text, broken, "무대: 파일을 못 망가뜨렸다");
-            // 두 군데를 다 망가뜨렸는지 따로 본다 — 방향 치환이 빗나가도 지정 치환만으로 위 검사는 통과하기 때문이다
             StringAssert.Contains("\"filterItem\": 55", broken);
-            StringAssert.Contains("\"facing\": 6", broken, "방향 치환이 빗나갔다 — 아래 '4방위 밖' 검사가 헛돈다");
             File.WriteAllText(savePath, broken);
 
             LogAssert.Expect(LogType.Warning, new Regex("지정 종류 55"));
@@ -1264,7 +1261,7 @@ namespace ProjectMine.Tests
             var restored = Yard.UnloaderAtCell(Cell(10, TestDepth, 10));
             Assert.IsNotNull(restored, "그 언로더까지 통째로 사라졌다");
             Assert.AreEqual(ItemType.None, restored.Filter, "벨트를 탈 수 없는 지정이 남았다");
-            Assert.That((int)restored.Facing, Is.InRange(0, 3), "방향이 4방위 밖이다");
+            Assert.AreEqual(Facing.East, restored.Facing);
         }
 
         // ── 11. 상점 ─────────────────────────────────────────────────────────

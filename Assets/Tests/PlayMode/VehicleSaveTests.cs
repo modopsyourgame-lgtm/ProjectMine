@@ -398,7 +398,8 @@ namespace ProjectMine.Tests
             Assert.IsTrue(Atv.IsPlaced);
             Assert.AreEqual(foot.x, Atv.Foot.x, 0.01f, "중복의 뒤 항목이 아니라 첫 항목이 쓰여야 한다");
             Assert.AreEqual(250, Atv.Inventory.TotalCount(ItemType.CopperOre));
-            Assert.AreEqual(0, Inv.TotalCount(ItemType.GoldOre) + Inv.TotalCount(ItemType.IronOre), "건너뛴 항목의 내용물이 인벤에 들어왔다 (복제)");
+            Assert.AreEqual(99, Inv.TotalCount(ItemType.GoldOre), "차량 종류를 알 수 없어도 확인된 화물은 남는다");
+            Assert.AreEqual(0, Inv.TotalCount(ItemType.IronOre), "중복 차량의 화물은 복제하지 않는다");
             yield return null;
         }
 

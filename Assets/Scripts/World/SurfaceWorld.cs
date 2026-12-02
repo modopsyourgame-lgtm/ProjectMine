@@ -66,7 +66,7 @@ namespace ProjectMine.World
             BuildEntranceRamp();
 
             // 상점 앞에서 시작한다. 대출을 막 받은 상태라는 설정과 맞는다.
-            PlayerSpawn = new Vector3(ShopX + 8f, 0.2f, LaneZ);
+            PlayerSpawn = PlayerStartPoint;
 
             Debug.Log($"[지상] 상점 x={ShopX} / 계곡 x={ValleyX} / 광산 입구 x={EntranceX}~{TrenchEndX} (모두 z={LaneZ})\n" +
                       $"        상점→계곡 {ValleyX - ShopX:0}m, 계곡→입구 {EntranceX - ValleyX:0}m, " +
@@ -241,6 +241,7 @@ namespace ProjectMine.World
         const float ShopHalf = 4f;
 
         public static Vector3 ShopDoorPoint => new Vector3(ShopX + ShopHalf, 0f, LaneZ);
+        public static Vector3 PlayerStartPoint => new Vector3(ShopX + 8f, 0.2f, LaneZ);
 
         /// <summary>
         /// 이 칸을 차지한 지상 구조물의 이름. 없으면 null. 설치 판정(레일·컨베이어·상자·레버·하역장)이 y=0 칸마다 묻는다 —
