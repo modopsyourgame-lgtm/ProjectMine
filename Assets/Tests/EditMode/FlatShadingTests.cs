@@ -34,6 +34,25 @@ namespace ProjectMine.Tests
             if (host != null) Object.DestroyImmediate(host);
         }
 
+        [Test]
+        public void 이름으로_찾는_런타임_셰이더는_빌드에_포함한다()
+        {
+            var graphics = UnityEditor.AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
+            Assert.IsNotEmpty(graphics);
+            using var settings = new UnityEditor.SerializedObject(graphics[0]);
+            var included = settings.FindProperty("m_AlwaysIncludedShaders");
+            Assert.IsNotNull(included);
+            var names = new HashSet<string>();
+            for (int i = 0; i < included.arraySize; i++)
+            {
+                var shader = included.GetArrayElementAtIndex(i).objectReferenceValue as Shader;
+                if (shader != null) names.Add(shader.name);
+            }
+
+            CollectionAssert.IsSubsetOf(new[] { VoxelMaterial.ShaderName, "ProjectMine/BlockHighlight",
+                "Universal Render Pipeline/Unlit", "Unlit/Color" }, names);
+        }
+
         // ── 도우미 ──
 
         sealed class MeshData
