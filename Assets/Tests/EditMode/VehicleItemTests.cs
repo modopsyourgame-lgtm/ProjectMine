@@ -428,7 +428,7 @@ namespace ProjectMine.Tests
         {
             Assert.GreaterOrEqual(SaveVersion.Expected, SaveVersion.Vehicles);
 
-            var file = new SaveFile();
+            var file = new SaveFile { version = SaveFormat.CurrentVersion };
             Assert.IsNotNull(file.vehicles, "기본값은 빈 배열이어야 한다 (null 이면 구 코드가 NRE)");
             Assert.AreEqual(0, file.vehicles.Length);
 
@@ -490,7 +490,7 @@ namespace ProjectMine.Tests
             Assert.AreEqual(50, list[1].slotTypes.Length);
             Assert.AreEqual(100, list[2].slotTypes.Length);
 
-            var file = new SaveFile { vehicles = list.ToArray() };
+            var file = new SaveFile { version = SaveFormat.CurrentVersion, vehicles = list.ToArray() };
             var back = JsonUtility.FromJson<SaveFile>(JsonUtility.ToJson(file));
             Assert.AreEqual(3, back.vehicles.Length);
             for (int i = 0; i < 3; i++)

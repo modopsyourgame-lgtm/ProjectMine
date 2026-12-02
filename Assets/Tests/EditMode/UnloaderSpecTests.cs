@@ -345,7 +345,7 @@ namespace ProjectMine.Tests
         {
             Assert.GreaterOrEqual(SaveVersion.Expected, SaveVersion.UnloaderField);   // 언로더 필드는 13 에서 들어왔고 이후 버전에도 그대로다
 
-            var file = new SaveFile();
+            var file = new SaveFile { version = SaveFormat.CurrentVersion };
             file.machines.unloaders = new[]
             {
                 new UnloaderSave { cellX = 10, cellY = -6, cellZ = 20, facing = (int)Facing.West, filterItem = (int)ItemType.IronOre },

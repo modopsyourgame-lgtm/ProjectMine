@@ -232,6 +232,19 @@ namespace ProjectMine.Tests
         }
 
         [Test]
+        public void version_필드가_없는_JSON은_버전_0으로_거부한다()
+        {
+            Assert.AreEqual(0, new SaveFile().version);
+            File.WriteAllText(tempPath, "{\"seed\":20260902,\"economy\":{\"money\":9000}}");
+
+            var report = SaveSystem.Read(out var loaded, tempPath);
+
+            Assert.AreEqual(LoadStatus.VersionMismatch, report.Status);
+            Assert.AreEqual(0, report.FileVersion);
+            Assert.IsNull(loaded);
+        }
+
+        [Test]
         public void B1_이전_버전_13_파일은_명시적으로_거부한다()
         {
             // B-1(밀도 지형)은 세이브 버전을 13 → 14 로 올렸다. 블록 지형 델타는 밀도 지형 위에 얹을 수 없다.
