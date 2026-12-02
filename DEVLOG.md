@@ -5,6 +5,73 @@
 
 ---
 
+## 2026-12-02 — 세이브 안정화와 Windows 빌드 검증 (terrain-density)
+
+### 1. 만든 것
+
+| 파일 | 변경 |
+|---|---|
+| `GameBootstrap.cs`, `PauseMenuController.cs`, `Mine.unity` | 시작 자동 불러오기, 하루 저장 연결 순서, ESC 새 게임과 보존 실패 시 쓰기 차단 |
+| `PauseMenuView.cs`, `HudView.cs` | 새 게임 확인·취소, 8초간 표시하는 저장·복원 알림 |
+| `SaveSystem.cs`, `SaveData.cs` | 임시 파일 쓰기와 원자적 교체, `.bak` 복원, 거부 파일 보존, 버전 누락·복원값 검증과 실패 초기화 |
+| `Inventory.cs`, `ItemType.cs`, `FirstPersonController.cs` | 원본 아이템 ID 검증, 안전한 플레이어 시작점 복귀 |
+| `ProjectSettings/GraphicsSettings.asset` | 이름으로 찾는 런타임 셰이더 네 종을 Always Included Shaders에 등록 |
+| EditMode·PlayMode 테스트, `AGENTS.md`, `SPEC.md`, `HANDOFF.md` | 실패 주입과 배치 검증, 사용자 작성 규칙 보존, 현행 사양과 인수인계 |
+
+### 2. 설계 판단과 이유
+
+- 시작 시 사용자 결정에 따라 본 파일을 읽은 뒤 하루 저장을 연결한다. 게임 시각 복원은 하루 경계 이벤트를 발생시키지 않는다. 새 게임은 한 번 확인하고 두 저장 파일을 날짜가 붙은 `.new-game-…` 이름으로 옮긴 뒤 씬을 다시 연다.
+- 저장소와 같은 디렉터리에 임시 파일을 써서 플러시한다. 기존 파일이 있으면 `File.Replace`로 반영하며 이전 본 파일을 `.bak`으로 유지한다. 첫 저장은 같은 폴더에서 `File.Move`로 반영한다. 본 파일 손상·누락 시 `.bak`을 한 번 시도한다. 읽을 수 없는 파일은 `.rejected-…`로 보존하며 보존에 실패한 세션의 쓰기는 차단한다.
+- 알 수 없는 열거값은 `byte` 변환 전에 검사한다. 확인할 수 있는 환수 물품은 인벤·금고·보관 대기 순으로 남긴다. 비유한 위치의 플레이어는 상점 앞, 차량은 차종별 지상 시작 구역, 수레는 가까운 지상 평레일로 복원한다. 안전한 자리가 없는 차량·수레와 화물은 환수한다.
+- 참조가 씬에 직접 들어가지 않는 `ProjectMine/VoxelUnlit`, `ProjectMine/BlockHighlight`, `Universal Render Pipeline/Unlit`, `Unlit/Color`를 모두 Always Included에 추가했다. 에디터의 `MineValidation`에서 이름으로 확인하는 두 커스텀 셰이더도 이 목록에 들어 있다.
+
+### 3. 성능
+
+- 원자적 저장 집중 검사에서 지형 변화가 없는 1,345~1,352바이트 파일 기록은 6회 측정됐다. 5회 5.1~8.3ms, 첫 실행 38.2ms였다. 디스크 플러시를 포함한 테스트 로그의 단일 환경 측정이다.
+- Windows 개발 빌드는 179,157,245바이트, 117.9초였다. Direct3D 11의 예제 v17 파일 복원은 336.3ms였다.
+
+### 4. 직접 검증한 것
+
+| 단계 · 커밋 | EditMode | PlayMode | 참고 |
+|---|---:|---:|---|
+| 0 · `eda7cbc` | 437/437 | 955/955 | 최초 431/437·952/955. 시간 기준 9건을 전체 스위트에서 분리해 재실행했고 EditMode 필터 20/20·PlayMode 필터 3/3에서 모두 통과했다. |
+| 1 · `3bcb9ee` | 437/437 | 963/963 | 최초 EditMode 436/437. 지형 보호 검사 180초 제한 1건을 따로 재실행해 필터 2/2로 통과했다. 시작·메뉴 집중 검사 12/12. |
+| 2 · `8620a9c` | 440/440 | 966/966 | 임시 쓰기 중단·교체 실패·백업 회전 검사 3/3. 왕복 표본과 자동 저장의 시험 경로를 분리한 뒤 집중 PlayMode 24/24. |
+| 3 · `34e32c9` | 441/441 | 966/966 | `version` 없는 JSON은 0으로 거부했고 새 파일에는 v17이 들어갔다. |
+| 4 · `382f178` | 441/441 | 972/972 | 복원 집중 검사 64/64. 수레 화물 구리 2,000개는 인벤 1,700개와 금고 300개로 보존했다. NaN·무한대 및 후반 예외를 주입했다. |
+| 5 · `9f3cd2e` | 442/442 | 972/972 | 빌드 오류·경고 0, 네 셰이더가 컴파일 대상에 들어갔다. Direct3D 11 새 시작 0원, v17 재개 7,200원, 셰이더 누락·대체 진단 0. |
+| 6 · `git log -1 --oneline` | 442/442 | 972/972 | 최초 PlayMode 970/972. 광맥 추출기 검사 2건이 180초 제한을 넘겨 단독 필터로 재실행했고 7/7 통과로 두 건 모두 복구했다. C# 오류·경고, 스킵 0. |
+
+결과 XML과 Unity 로그는 `%TEMP%/ProjectMine-SaveHardening/stage-0`부터 `stage-6`까지 단계별로 쌓인다. 시간 기준 재실행은 해당 단계의 `retry-1`을 본다. 지정된 옛 스파이크는 Git 워크트리와 디스크에 모두 없었고, `AGENTS.md` 사용자 규칙 17줄은 원본 그대로 커밋했다.
+
+### 5. 조절 가능한 값
+
+- `HudView` 저장 알림은 8초다. 새 게임 보존본과 거부 보존본의 이름에는 UTC 날짜·시각을 쓴다. 쓰기 시 자동 교체되는 `.bak`은 직전 한 세대다.
+- v17의 금고 환수는 상점 문에서 수평 8m 이내를 사용한다. 비유한 차량 좌표의 안전 위치에는 기존 복원 검색 규칙(수평 4m, 높이 차 1.5m)을 적용한다.
+
+### 6. 복원 실패의 한계
+
+후반 복원 예외가 발생하면 지형·플레이어·시간·경제·인벤·설치물·수레·차량을 개별적으로 새 게임 기본값으로 되돌린다. 이 초기화에는 복원 직전 세션의 스냅샷이 없다. 반복해서 예외를 내는 시스템이나 콜백이 있으면 나머지 초기화를 계속 시도하고 저장을 차단한다. 손상된 본 파일을 보존하는 데 실패하더라도 해당 파일에 쓰지 않는다.
+
+### 7. 실행 방법
+
+- `%TEMP%/ProjectMine-SaveHardening/stage-5/Windows/ProjectMine.exe`를 사용한다. 배치 빌드는 미러에서 `BuildPipeline.BuildPlayer`의 `BuildOptions.Development`와 활성 빌드 씬으로 만들었다. 시험판 제품명 `ProjectMine Save Hardening 20261202`는 독립된 저장 경로를 사용한다.
+- `Esc → 저장 → 종료` 후 다시 실행해 이어하기를 확인한다. `Esc → 새 게임`에서 취소와 시작을 각각 누른다.
+
+### 8. 검증 재실행 명령
+
+```powershell
+.\Tools\run-tests-mirror.ps1 -Platform EditMode
+.\Tools\run-tests-mirror.ps1 -Platform PlayMode
+.\Tools\run-tests-mirror.ps1 -Platform PlayMode -Filter 'SaveStartupTests|MinecartTests|VehicleSaveTests'
+```
+
+### 9. 미해결
+
+사용자가 재시작 후 이어하기와 새 게임 확인 문구가 자연스러운지 확인한다.
+
+---
+
 ## 2026-11-28 — 스몰트럭 전장과 적재함 수정 (terrain-density)
 
 ### 1. 만든 것
