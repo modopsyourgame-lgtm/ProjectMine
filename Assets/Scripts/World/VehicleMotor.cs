@@ -54,6 +54,8 @@ namespace ProjectMine.World
         public float StepLookAhead;
         /// <summary>넘는 턱 높이 상한 (m). 보조 걸음의 위치 변화가 이보다 크면 되돌린다.</summary>
         public float StepMax;
+        public float InclinedStepMax;
+        public float InclinedStepMinRun;
         /// <summary>턱 올라서기 때 CC 에 주는 stepOffset (m). StepMax 보다 커야 CC 가 StepMax 높이 턱을 확실히 오른다 — 정확한 상한은 위치 변화 검사가 정한다.</summary>
         public float LedgeStepOffset;
         /// <summary>
@@ -65,10 +67,10 @@ namespace ProjectMine.World
         /// <summary>턱 올라서기를 시도할 때 앞으로 밀어 주는 최소 속도 (m/s). 턱 발치에서 속도가 0 으로 깎인 채 W 만 눌러서는 한 틱 이동량(수 mm)이 CC 가 계단을 오르기엔 너무 작다.</summary>
         public float AssistPushSpeed;
         /// <summary>
-        /// 턱 올라서기 걸음(B) 동안만 CC 에 주는 slopeLimit (도). 평소 <see cref="SlopeLimitDeg"/>(43°) 는 가파른 면을 벽으로 막는데, **굵은 캡슐이 구 모양 홈이 이어진 바닥(사람이 드릴로 판 굴)을 달릴 때는
+        /// 턱 올라서기 걸음(B) 동안만 CC 에 주는 slopeLimit (도). 평소 <see cref="SlopeLimitDeg"/>는 가파른 면을 벽으로 막는데, **굵은 캡슐이 구 모양 홈이 이어진 바닥(사람이 드릴로 판 굴)을 달릴 때는
         /// 홈 사이 능선이 캡슐 구에 닿는 접촉 법선이 바닥 경사보다 훨씬 가파르다**(실측: 소형·대형 트럭 반지름 1.225 가 37° 굴 바닥에서 54° 능선에 걸려 어느 자리에서도 못 올라왔다 — 스텝을 1.2 까지 키워도
         /// 머리 위 여유가 0.4~0.55m 뿐이라 천장에 닿는다). 이 걸음에서만 한계를 풀어 능선을 타넘게 하되, **받아들이는 건 발자국 규모의 평균 경사가 걸을 만할 때뿐**이다(<c>LandingWalkable</c> —
-        /// 접촉 법선 한 점이 아니라 앞뒤 ±<see cref="LandingWindow"/> 의 지면 높이로 잰다) — 45° 이상 긴 비탈은 평균이 43° 를 넘어 되돌려진다. 0 이면 이 보조를 끈다 (순정 CC 리그).
+        /// 접촉 법선 한 점이 아니라 앞뒤 ±<see cref="LandingWindow"/> 의 지면 높이로 잰다). 0 이면 이 보조를 끈다 (순정 CC 리그).
         /// **차량 종류와 무관하다** (<see cref="VehicleSpec.RidgeAssistSlopeDegrees"/> 한 값). 예전엔 트럭에만 켜서 ATV 와 한계가 갈렸다.
         /// </summary>
         public float AssistSlopeLimitDeg;
@@ -116,7 +118,8 @@ namespace ProjectMine.World
             return new VehicleMotorParams
             {
                 FrictionDecel = 6f, ReverseRatio = 0.4f,
-                SlopeLimitDeg = 43f, ClimbLimitDeg = 40f, ClimbToleranceDeg = 3f,
+                SlopeLimitDeg = VehicleSpec.MaxSlopeDegrees + VehicleSpec.ClimbToleranceDegrees,
+                ClimbLimitDeg = VehicleSpec.MaxSlopeDegrees, ClimbToleranceDeg = VehicleSpec.ClimbToleranceDegrees,
                 BaseStepMax = 0.3f, StepMin = 0.05f, FixedStepOffset = 0.3f, StepLookAhead = 0f,
                 StepMax = 1.0f, LedgeStepOffset = 1.2f, SmallAssistStep = 0.65f, LedgeTolerance = 0.05f, AssistPushSpeed = 3f, AssistSlopeLimitDeg = 0f,
                 LandingWindow = 1.5f, LandingAhead = 2.5f, LandingStep = 0.25f,
@@ -129,8 +132,7 @@ namespace ProjectMine.World
 
         /// <summary>
         /// 이 차량 종류의 모터 파라미터 — 몸 크기(반지름·높이·skin)·최대 속도·가속·후진 비율·선회·최대 오르막·넘는 턱 높이를 <see cref="VehicleSpec"/> 에서 읽는다.
-        /// 오르막: 보증 각도 <see cref="VehicleSpec.MaxSlopeDegrees"/>(40°) + 허용 3° = <c>cc.slopeLimit</c> 43° (측정 E1b: CC 는 slopeLimit 바로 위 각도부터 막는다 —
-        /// 43° 면 40° 는 3° 여유로 안정적으로 오르고 44° 부터 막힌다). 이 모터는 매 틱 CC 에 이 값을 다시 써 넣는다(<c>ApplyControllerSettings</c>) — 한 번 복사하고 마는 수레의 방식이 아니다.
+        /// 오르막: 보증 각도 + 삼각형 오차 허용각을 매 틱 CC에 반영한다(<c>ApplyControllerSettings</c>).
         /// </summary>
         public static VehicleMotorParams For(VehicleKind kind)
         {
@@ -147,6 +149,8 @@ namespace ProjectMine.World
             p.ClimbLimitDeg = VehicleSpec.MaxSlopeDegrees;
             p.SlopeLimitDeg = VehicleSpec.MaxSlopeDegrees + p.ClimbToleranceDeg;
             p.StepMax = VehicleSpec.MaxStepHeight;
+            p.InclinedStepMax = VehicleSpec.MaxInclinedStepHeight;
+            p.InclinedStepMinRun = VehicleSpec.MinInclinedStepRun;
             p.StepLookAhead = p.Radius + 1.0f;
             p.AssistSlopeLimitDeg = VehicleSpec.RidgeAssistSlopeDegrees;
             return p;
@@ -332,7 +336,14 @@ namespace ProjectMine.World
             {
                 // LastAchievedSpeed 는 이동 방향(후진이면 뒤쪽)으로 잰 값이라 부호를 뒤집을 필요가 없다.
                 float along = Mathf.Max(0f, LastAchievedSpeed);
-                if (along < Mathf.Abs(Speed) * P.SideDampMaxAlongFraction) Speed = Mathf.Sign(Speed) * along;
+                if (along < Mathf.Abs(Speed) * P.SideDampMaxAlongFraction)
+                {
+                    float collisionSpeed = Mathf.Sign(Speed) * along;
+                    Vector3 travelDirection = Speed < 0f ? -dir : dir;
+                    Speed = OnUphillRidge(GroundNormal, travelDirection)
+                        ? Mathf.MoveTowards(Speed, collisionSpeed, P.Accel * VehicleSpec.RidgeSpeedLossPerAcceleration * dt)
+                        : collisionSpeed;
+                }
             }
 
             // 스톨 판정은 현재 속도가 아니라 **운전자가 원하는 속도**로 한다 — 막혀서 속도가 0 으로 깎이면 "원하는 속도" 가 0 이 되어 영영 안 걸린다(P4 에서 확인).
@@ -589,11 +600,19 @@ namespace ProjectMine.World
             movedA.y = 0f;
             float intended = new Vector2(delta.x, delta.z).magnitude;
             float achievedA = Vector3.Dot(movedA, dirH);
-            if (intended < 0.0005f || achievedA > 0.4f * intended) return false;
+            bool uphill = OnUphillRidge(GroundNormal, dirH);
+            float assistThreshold = uphill ? VehicleSpec.RidgeAssistProgressFraction : 0.4f;
+            if (intended < 0.0005f || achievedA > assistThreshold * intended) return false;
             if ((LastFlags & CollisionFlags.Sides) == 0) return false;
 
             // 속도가 막혀서 0 근처로 깎인 채 W 만 누르고 있으면 걸음이 수 mm 라 CC 가 계단을 못 오른다 — 올라서는 걸음만 최소 속도로 민다.
-            float push = P.AssistPushSpeed * dt;
+            float assistSpeed = P.AssistPushSpeed;
+            if (uphill)
+            {
+                float speedLimit = P.MaxSpeed * (Speed < 0f ? P.ReverseRatio : 1f);
+                assistSpeed = Mathf.Max(assistSpeed, speedLimit * VehicleSpec.RidgeAssistSpeedFraction);
+            }
+            float push = assistSpeed * dt;
             if (intended < push)
             {
                 delta += dirH * (push - intended);
@@ -672,16 +691,20 @@ namespace ProjectMine.World
             return false;
         }
 
+        bool OnUphillRidge(Vector3 normal, Vector3 travelDirection) =>
+            normal.y >= Mathf.Cos(P.AssistSlopeLimitDeg * Mathf.Deg2Rad)
+            && Vector3.Dot(normal, travelDirection) < -0.15f;
+
         /// <summary>
         /// 앞 턱의 윗면 높이(발 기준 m)를 잰다: 진행 방향으로 ρ+0.25 ~ ρ+1.25m 앞(0.25m 간격 5곳)에서 발 위 StepMax+허용+0.25m 높이에서 아래로 쏘아,
-        /// "걸을 만한 평면"(법선이 ClimbLimit+허용 이내)에 맞은 것 중 **가장 높은** 높이를 돌려준다. 첫 번째 평면을 쓰면 안 된다 —
+        /// 윗면 기준 각도 이하에 맞은 것 중 **가장 높은** 높이를 돌려준다. 첫 번째 평면을 쓰면 안 된다 —
         /// 턱 모서리는 Surface Nets 가 둥글려서(반경 ≈0.25~0.5m) 모서리 바로 앞이 이미 "걸을 만한" 법선인데 윗면보다 낮다(P2 2차: 1.1m 턱을 1.0 으로 읽어 통과시켰다).
         /// 걸을 만한 윗면이 없거나(가파른 경사·높은 벽) 발보다 낮으면 false.
         /// </summary>
         bool ProbeLedgeHeight(Vector3 foot, Vector3 dirH, out float height)
         {
             height = 0f;
-            float cosLimit = Mathf.Cos((P.ClimbLimitDeg + P.ClimbToleranceDeg) * Mathf.Deg2Rad);
+            float cosLimit = Mathf.Cos(VehicleSpec.LedgeTopMaxSlopeDegrees * Mathf.Deg2Rad);
             float rho = P.Radius + P.SkinWidth;
             float above = P.StepMax + P.LedgeTolerance + 0.25f;
 
@@ -742,11 +765,8 @@ namespace ProjectMine.World
         static readonly RaycastHit[] landingHits = new RaycastHit[8];
 
         /// <summary>
-        /// **발자국 규모의 평균 경사로 착지를 판정한다.** 접촉 법선 한 점은 구 모양 홈 사이 능선(국부 45~65°)에서 늘 가파르게 나와서, 굵은 캡슐(트럭)이 설계 한계(40°) 안의 굴을 올라도 "착지면이 가파르다" 로 거부됐다.
-        /// 진행 방향 앞뒤 ±<see cref="VehicleMotorParams.LandingWindow"/>(1.5m, 드릴 구 홈 주기 2.5배) 안의 지면 높이를 LandingStep 간격 레이로 재서 최소제곱 직선의 기울기가
-        /// ClimbLimit+허용(43°) 이내이면 걸을 만한 착지다 — 차량 종류와 무관하다 (홈은 평균이 40° 안이면 넘고, 45° 평면은 평균이 43° 를 넘어 되돌려진다).
-        /// 더해서, 창(앞쪽은 LandingAhead 까지) 안에 **가파른(국부 43° 초과) 구간이 끊기지 않고 이어지며 오른 높이**가 넘는 턱 한계(StepMax+허용)를 넘으면 거부한다 —
-        /// 홈 능선 하나의 상승은 0.6~0.7m 라 통과하고, 지표 직굴 입구 림(0.75m 수평에 1.32m 상승)은 종류 불문 거부된다.
+        /// 진행 방향 앞뒤의 지면 높이를 재서 발자국 규모의 평균 경사를 판정한다. 앞쪽으로 이어지는 급경사의 연속 상승도 별도로 제한한다.
+        /// 보통 턱 한계를 넘는 구간은 경사면이 능선 보조 각도 이내로 최소 수평 길이만큼 이어지고 정해진 상승 이하일 때 허용한다.
         /// 표본이 모자라면(레이가 절반 넘게 빗나감) false 를 돌려주어 호출자가 옛 3레이 검사로 돌아가게 한다.
         /// </summary>
         bool TryWindowLanding(Vector3 pos, Vector3 dirH, out bool walkable)
@@ -800,16 +820,29 @@ namespace ProjectMine.World
 
             if (walkable)
             {
-                float run = 0f, worst = 0f;
+                float run = 0f, worst = 0f, runLength = 0f, runSlope = 0f;
+                float tanAssist = Mathf.Tan(P.AssistSlopeLimitDeg * Mathf.Deg2Rad);
+                bool overLimit = false;
                 for (int k = 0; k + 1 < total; k++)
                 {
-                    if (!landingOk[k] || !landingOk[k + 1]) { run = 0f; continue; }
-                    float dy = landingY[k + 1] - landingY[k];
-                    if (dy / step > tanLimit) { run += dy; worst = Mathf.Max(worst, run); }
-                    else run = 0f;
+                    float dy = landingOk[k] && landingOk[k + 1] ? landingY[k + 1] - landingY[k] : 0f;
+                    if (dy > step * tanLimit)
+                    {
+                        run += dy;
+                        runLength += step;
+                        runSlope = Mathf.Max(runSlope, dy / step);
+                        worst = Mathf.Max(worst, run);
+                        if (k + 2 < total) continue;
+                    }
+                    bool inclinedStep = runLength >= P.InclinedStepMinRun && runSlope <= tanAssist
+                        && run <= P.InclinedStepMax;
+                    if (run > P.StepMax + P.LedgeTolerance && !inclinedStep) overLimit = true;
+                    run = 0f;
+                    runLength = 0f;
+                    runSlope = 0f;
                 }
                 LastLandingRun = worst;
-                if (worst > P.StepMax + P.LedgeTolerance) { walkable = false; LandingRunRejects++; }
+                if (overLimit) { walkable = false; LandingRunRejects++; }
             }
             return true;
         }

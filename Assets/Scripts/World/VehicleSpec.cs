@@ -146,21 +146,28 @@ namespace ProjectMine.World
         public const float BodyLeanLateralFull = 8f;
 
         /// <summary>
-        /// 오를 수 있는 최대 경사각 (°) = CharacterController.slopeLimit. 입구 경사로 29.05°를 반드시 오르고, 걷기 실측 한계 35.1°보다 위에 여유를 두되,
-        /// 직선 갱도 깊이 35 를 광산 폭(64m) 안에서 오르려면 35.5° 이상이 필요하다는 계산 때문에 40°(수평 41.7m)로 잡는다. 45° 이상은 "가파르다" 로 못 오른다.
+        /// 보증하는 경사각 (°). 한 줄 ATV·두 줄 트럭 갱도의 명목 각도 45°에 삼각형 법선 오차를 더해 CC와 착지 검사에 적용한다.
         /// </summary>
-        public const float MaxSlopeDegrees = 40f;
+        public const float MaxSlopeDegrees = 45f;
+        public const float ClimbToleranceDegrees = 3f;
 
-        /// <summary>넘는 턱 높이 상한 (m) = CharacterController.stepOffset 의 최댓값. 낮은 굴에서는 머리 위 여유가 이보다 작아 실제 값이 줄어든다.</summary>
+        /// <summary>단이 져 있는 일반 턱의 높이 상한 (m).</summary>
         public const float MaxStepHeight = 1.0f;
 
+        /// <summary>지표 직굴 림처럼 경사진 면이 이어지는 턱의 상승 한계와 최소 수평 길이 (m).</summary>
+        public const float MaxInclinedStepHeight = 1.4f;
+        public const float MinInclinedStepRun = 0.75f;
+        public const float UphillSpeedFraction = 0.60f;
+        public const float RidgeAssistProgressFraction = 0.65f;
+        public const float RidgeAssistSpeedFraction = 0.76f;
+        public const float RidgeSpeedLossPerAcceleration = 2f;
+
+        /// <summary>턱 윗면 후보 각도 (°). 굴 바닥의 가파른 모서리를 단의 윗면으로 읽지 않는다.</summary>
+        public const float LedgeTopMaxSlopeDegrees = 43f;
+
         /// <summary>
-        /// 턱 올라서기 걸음(막힌 뒤 한 번 더 미는 재시도)에서만 CharacterController.slopeLimit 을 이 각도(°)까지 푸는 값 (0 = 끔). **차량 종류와 무관한 한 값이다.**
-        /// 사람이 드릴로 판 굴 바닥은 반지름 1.6 구를 1.5m 간격으로 이어 판 구 모양 홈이라, 홈 사이 능선에 굵은 캡슐이 걸치면 접촉 법선이 바닥 경사(37°)보다 훨씬 가파르다 —
-        /// 실측: 트럭(반지름 1.225)이 54~63° 능선에 걸려 이 값을 끄면 깊이 35 갱도를 어느 자리에서도 못 올라온다. 풀되, **받아들이는 기준은 접촉 법선이 아니라 발자국 규모의 평균 경사**다
-        /// (<c>VehicleMotor.LandingWalkable</c>: 앞뒤 ±1.5m 지면 높이의 최소제곱 기울기 ≤ 보증 40° + 허용 3°, 가파른 구간이 끊기지 않고 이어 오른 높이 ≤ 넘는 턱 한계 1.0m) —
-        /// 홈 능선은 평균이 40° 안이면 넘고, 45° 이상 평면이나 지표 직굴 입구 림(0.75m 수평에 1.32m 상승)은 종류 불문 되돌려진다. 설계 한계(40° · 1.0m 턱)를 넘는 것을 새로 허용하지 않는다.
-        /// (예전엔 트럭 70° / ATV 0° 로 갈렸고 착지는 접촉 법선 3레이로 봤다 — 트럭만 림을 넘고 37.5° 이상 굴에서 영구 정지했다.)
+        /// 턱 올라서기 걸음에서만 허용하는 국부 접촉 각도 (°). 드릴 홈 사이 능선의 순간 각도가 54~66°까지 튈 수 있어
+        /// 완만한 구간의 주행을 이어 주되, 착지는 발자국 규모의 평균 경사와 연속 상승 높이로 검증한다.
         /// </summary>
         public const float RidgeAssistSlopeDegrees = 70f;
 

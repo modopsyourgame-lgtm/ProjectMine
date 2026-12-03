@@ -90,7 +90,7 @@ namespace ProjectMine.Tests
             Assert.AreEqual(2.08f, VehicleSpec.EffectiveHeight(VehicleKind.Atv), Eps);
             Assert.AreEqual(3.10f, VehicleSpec.EffectiveHeight(VehicleKind.SmallTruck), Eps);
 
-            Assert.AreEqual(40f, VehicleSpec.MaxSlopeDegrees, "최대 오르막 40° (입구 경사로 29.05° 를 오르고 직선 갱도 깊이 35 를 광산 폭 안에서 오르는 데 필요한 35.5° 보다 위)");
+            Assert.AreEqual(45f, VehicleSpec.MaxSlopeDegrees, "드릴로 판 최대 45° 굴을 보증한다");
             Assert.AreEqual(1.0f, VehicleSpec.MaxStepHeight, "넘는 턱 높이 상한 1.0m");
 
             // RequiredEntranceStage 는 **테스트 전용 명세 값**이다 — 게임 코드가 읽는 곳이 없다(VehicleSpec 주석). 입구를 지나는지는 문 단면과 충돌 몸체의 지오메트리가 정하고,
@@ -332,16 +332,16 @@ namespace ProjectMine.Tests
         }
 
         [Test]
-        public void 모터_cc_slopeLimit_은_보증_오르막_40도에_허용_3도를_더한_43도다()
+        public void 모터_cc_slopeLimit_은_보증_오르막_45도에_허용_3도를_더한_48도다()
         {
-            // 측정 E1b: CC 는 slopeLimit 바로 위 각도부터 막는다. 43 이면 40° 는 오르고 44° 부터 막힌다. 보증 각도(명세)와 CC 값이 어긋나면 안 된다.
+            // 보증 각도(명세)와 CC 값이 어긋나면 안 된다.
             foreach (var kind in Kinds)
             {
                 var p = VehicleMotorParams.For(kind);
-                Assert.AreEqual(40f, VehicleSpec.MaxSlopeDegrees, Eps);
+                Assert.AreEqual(45f, VehicleSpec.MaxSlopeDegrees, Eps);
                 Assert.AreEqual(VehicleSpec.MaxSlopeDegrees + p.ClimbToleranceDeg, p.SlopeLimitDeg, Eps, $"{kind}: cc.slopeLimit");
-                Assert.AreEqual(43f, p.SlopeLimitDeg, Eps, $"{kind}: cc.slopeLimit 43");
-                Assert.Less(p.SlopeLimitDeg, 44f, $"{kind}: 44° 는 막혀야 한다");
+                Assert.AreEqual(48f, p.SlopeLimitDeg, Eps, $"{kind}: cc.slopeLimit 48");
+                Assert.Less(p.SlopeLimitDeg, 50f, $"{kind}: 50° 연속 경사는 막혀야 한다");
                 Assert.Greater(p.SlopeLimitDeg, 29.05f, $"{kind}: 입구 경사로 29.05° 는 오른다");
             }
         }

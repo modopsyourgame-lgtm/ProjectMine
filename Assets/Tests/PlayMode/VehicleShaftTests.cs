@@ -431,6 +431,21 @@ namespace ProjectMine.Tests
             return c;
         }
 
+        // 가속을 마칠 시간을 주고, 착지와 입구 경사로 이전에 갱도 축 방향으로 실제 전진한 거리를 잰다.
+        static float SteadyClimbSpeed(RunLog log, float pitch)
+        {
+            int start = -1;
+            for (int i = 0; i < log.Frames; i++)
+            {
+                if (start < 0 && log.Pos[i].y >= -28f) start = i;
+                if (start < 0 || i <= start || log.Pos[i].y < -15f) continue;
+                float angle = pitch * Mathf.Deg2Rad;
+                var axis = new Vector3(-Mathf.Cos(angle), Mathf.Sin(angle), 0f);
+                return Vector3.Dot(log.Pos[i] - log.Pos[start], axis) / ((i - start) * Dt);
+            }
+            return 0f;
+        }
+
         /// <summary>설치한 차가 40프레임 내내 떨어졌을 때 전역 물리 상태를 한 줄로 — 레이어 행렬 · CC 상태 · 설치 자리 아래 지면 레이 · 설치 자리 겹침 · 물리 설정.</summary>
         string DiagnoseFall(Vehicle v, Vector3 placedFoot, Vector3 aimPoint)
         {
@@ -498,7 +513,7 @@ namespace ProjectMine.Tests
         [UnityTest]
         public IEnumerator 드릴_한_줄_경사_갱도는_트럭이_지상까지_오르지_못한다(
             [Values(VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind,
-            [Values(35.5f, 37.5f, 40f)] float pitch)
+            [Values(35.5f, 37.5f, 40f, 45f)] float pitch)
         {
             K = kind;
             var shaft = new Shaft();
@@ -590,11 +605,16 @@ namespace ProjectMine.Tests
             // 올라온다: 갱도 → 착지 → 입구 경사로(29도) → 지표
             var up = Ascend(v, 270f, x => x.Foot.y > -0.3f && x.Foot.x < 1.5f, 4800);
             up.Stuck = up.Log.StuckFrames(Vector3.left, 5f);
+            float climbSpeed = SteadyClimbSpeed(up.Log, pitch);
+            float levelSpeed = VehicleSpec.MaxSpeed(kind);
+            sb.AppendLine($"[등판 실측] {who} {pitch:0.0}°: 깊이 28→15m 진행 속도 {climbSpeed:0.00}m/s / 평지 {levelSpeed:0.00}m/s = {climbSpeed / levelSpeed:P1} (구간 미완주 시 0)");
             sb.AppendLine(Describe("오르기(갱도 → 착지 → 경사로 → 지표)", up, v));
             if (!up.Reached || up.Stuck > 0) DumpStop(v, dig, sb);
             Debug.Log(sb.ToString());
             sb.Clear();
             sb.AppendLine($"[검증] 깊이 35 경사 갱도 — 공식 입구에서 시작, 내려가기 (같은 {who})");
+            Assert.GreaterOrEqual(climbSpeed / levelSpeed, VehicleSpec.UphillSpeedFraction,
+                $"{who} {pitch:0.0}° 굴의 실제 전진 속도 {climbSpeed:0.00}m/s, 평지 {levelSpeed:0.00}m/s");
             if (strict)
             {
                 Assert.IsTrue(up.Reached, $"{who} 가 지상에 못 올라왔다 — 끝 {v.Foot:0.00}, 막힘 {up.BlockedFrames}프레임");
@@ -603,16 +623,8 @@ namespace ProjectMine.Tests
             }
             else if (pitch <= VehicleSpec.MaxSlopeDegrees)
             {
-                // 설계 보증 경사(40도)까지 판 굴은 종류 불문 올라온다 (예전엔 트럭이 35.5~37도 1.5도 창에서만 올라왔다).
                 Assert.IsTrue(up.Reached, $"{who} 가 {pitch:0.0}도로 판 굴을 못 올라왔다 — 끝 {v.Foot:0.00}, 막힘 {up.BlockedFrames}프레임");
                 Assert.AreEqual(0, up.Stuck, "올라오는 동안 끼인 프레임이 있다");
-            }
-            else
-            {
-                // 설계 한계(40도 + 허용 3도)를 분명히 넘는 45도 굴은 어떤 종류도 올라오면 안 된다 — 홈 능선 하나의 상승은 0.9m 라 가파른 구간 검사는 통과하고, 발자국 규모의 평균 경사(≤43도) 검사만 막는다.
-                if (pitch >= 45f) Assert.IsFalse(up.Reached, $"{who} 가 {pitch:0.0}도 굴을 올라왔다 — 설계 한계(40도 + 허용 3도)를 새로 허용했다 (끝 {v.Foot:0.00})");
-                // 보증 초과 굴: 못 올라와도 되지만 조용히 헛돌면 안 된다 — 스톨 가드(막힘 플래그)는 서야 한다.
-                if (!up.Reached) Assert.IsTrue(v.Blocked, $"{who} 가 {pitch:0.0}도 굴에서 멈췄는데 스톨 가드(막힘 플래그)가 안 섰다 — 끝 {v.Foot:0.00}");
             }
 
             // 내려간다: 지표(입구 앞 평지)에서 +x 를 보고 출발해 입구 경사로 → 착지 → 갱도 끝. (경사로 입구는 폭 3m 라 지표에서 몸을 돌리는 것은 따로 보지 않는다 — 앞을 보게 다시 놓는다)
@@ -630,16 +642,13 @@ namespace ProjectMine.Tests
             }
         }
 
-        // ═══ 지표에서 곧장 시작한 갱도 — 몸통은 오르고 림에서 막힌다 (종류 불문) ═══
+        // ═══ 지표에서 곧장 시작한 갱도 ═══
 
         /// <summary>
-        /// 지표에서 곧장 아래로 겨눠 판 굴은 첫 구가 지표 높이에 놓여 입구 림이 거의 수직인 절벽(0.75m 수평에 1.32m 상승, 63~68도)이 된다 — 넘는 턱 한계(1.0m)와 오르막 한계(40도)를 모두 넘는다.
-        /// **ATV·소형·대형 트럭이 똑같이 림 앞에서 막힌다** (예전엔 트럭만 능선 보조 70도와 접촉 법선 3레이 착지 검사로 림을 넘어 지표까지 나와, 같은 지형에서 종류마다 한계가 달랐고 설계 한계 1.0m 를 넘었다).
-        /// 착지 판정이 발자국 규모(앞뒤 1.5m + 앞쪽 2.5m)로 가파른 구간의 연속 상승을 보므로, 림이 창에 들어오는 순간부터 보조 걸음이 되돌려진다 — 굵은 트럭은 림 2m 쯤 아래에서, ATV 는 1m 쯤 아래에서 멈춘다.
-        /// 입구를 경사로로 다듬는 수단(지표 직굴 입구 다듬기)은 별도 사용자 결정 사항이다.
+        /// 지표에서 곧장 아래로 겨눠 판 굴에는 약 1.32m 높이의 경사진 림이 생긴다.
         /// </summary>
         [UnityTest]
-        public IEnumerator 지표에서_곧장_판_깊이_35_갱도는_몸통을_거의_끝까지_오르지만_입구_림_절벽에서_ATV_와_트럭_모두_똑같이_막힌다(
+        public IEnumerator 지표에서_곧장_판_깊이_35_갱도에서_세_차종이_입구_림을_넘는다(
             [Values(VehicleKind.Atv, VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
         {
             yield return StraightFromSurface(kind);
@@ -688,11 +697,9 @@ namespace ProjectMine.Tests
             float rimY = v.Foot.y;
             sb.AppendLine(Describe("오르기(지표까지)", up, v));
             sb.AppendLine($"        => {(up.Reached ? "림도 넘어 지표에 나왔다" : $"갱도 몸통을 올라 입구 림 아래(y={rimY:0.00}, 지표까지 {-rimY:0.00}m)에서 멈췄다")}");
+            if (!up.Reached) DumpStop(v, dig, sb);
             Debug.Log(sb.ToString());
-            // 몸통은 림 앞까지 거의 다 오른다 (지표 3m 아래까지) — 갱도 몸통 전체에서 막히는 것이 아니다. 림에서는 종류 불문 멈추고 스톨 가드가 선다.
-            Assert.Greater(v.Foot.y, -3.0f, $"갱도 몸통을 지표 3m 아래까지도 못 올랐다 — 끝 {v.Foot:0.00}, 막힘 {up.BlockedFrames}프레임");
-            Assert.IsFalse(up.Reached, $"{VehicleSpec.DisplayName(kind)} 가 지표 직굴 림(1.32m 상승, 63~68도)을 넘었다 — 설계 한계(1.0m 턱 · 40도)를 넘는 것을 새로 허용했거나 종류별 한계가 갈렸다 (끝 {v.Foot:0.00})");
-            Assert.IsTrue(v.Blocked, "림 앞에서 멈췄는데 스톨 가드(막힘 플래그)가 안 섰다");
+            Assert.IsTrue(up.Reached, $"{VehicleSpec.DisplayName(kind)}가 지표 입구 림을 못 넘었다. 끝 {v.Foot:0.00}, 막힘 {up.BlockedFrames}프레임");
         }
 
         // ═══ 사람이 판 경사 굴 안에서 차에서 내릴 자리 ═══

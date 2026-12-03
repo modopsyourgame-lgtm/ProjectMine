@@ -17,7 +17,7 @@ namespace ProjectMine.Tests
 {
     // ═══════════════════════════════════════════════════════════════════════════════════════════
     // 3단계 3d / 4단계 4c — 사용자가 "직접 확인할 것" 중 수치로 증명할 수 있는 것.
-    //  - VehicleFieldVerificationTests : 실제 Vehicle + VehicleYard.Step 으로 최대 경사(40° 오름 · 45° 막힘)와 턱(1.0m 넘음 · 1.1m 막힘).
+    //  - VehicleFieldVerificationTests : 실제 Vehicle + VehicleYard.Step 으로 최대 경사(45° 오름 · 50° 막힘)와 일반 턱(1.0m 넘음 · 1.1m 막힘).
     //    스파이크(VehicleMotorTests P1/P2)는 맨 CharacterController + 모터 단독이었다 — 여기서는 Vehicle 컴포넌트·레이어·야드 틱 경로까지 거친다.
     //    3d 는 ATV 로, 4c 는 **실제 소형·대형 트럭**으로 같은 표를 되풀이한다 (트럭은 캡슐이 굵고(반지름 1.225) 최고 속도가 7 m/s 라 한계가 ATV 와 다를 수 있다 — 측정값을 그대로 기록한다).
     //  - (깊이 35 경사 갱도는 VehicleShaftTests.cs — 진짜 GameBootstrap + 진짜 PlayerMiner(드릴)로 판 굴을 차량이 올라오고 내려간다.)
@@ -106,17 +106,17 @@ namespace ProjectMine.Tests
         // ═══ 최대 경사 ═══
 
         [UnityTest]
-        public IEnumerator 실제_ATV_는_40도까지_오르고_45도부터_못_오른다_서_있으면_흘러내리지_않는다()
+        public IEnumerator 실제_ATV_는_45도까지_오르고_50도부터_못_오른다_서_있으면_흘러내리지_않는다()
         {
             yield return SlopeTable(VehicleKind.Atv);
         }
 
         /// <summary>
         /// 4c — 실제 소형·대형 트럭의 최대 오르막. 막혔을 때만 턱 보조 걸음에서 slopeLimit 을 70도까지 푸는 능선 보조(VehicleSpec.RidgeAssistSlopeDegrees)는 전 종류가 같고,
-        /// 받아들임은 발자국 규모의 평균 경사(≤43도)로 가르므로 평면 한계도 ATV 와 같다 (설계 보증: 40도 오름 · 45도부터 막힘). 41~44도 구간의 실제 경계는 표와 로그에 그대로 남긴다.
+        /// 받아들임은 발자국 규모의 평균 경사로 가르므로 평면 한계도 ATV와 같다.
         /// </summary>
         [UnityTest]
-        public IEnumerator 실제_트럭은_40도까지_오르고_45도부터_못_오른다_서_있으면_흘러내리지_않는다(
+        public IEnumerator 실제_트럭은_45도까지_오르고_50도부터_못_오른다_서_있으면_흘러내리지_않는다(
             [Values(VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
         {
             yield return SlopeTable(kind);
@@ -170,15 +170,14 @@ namespace ProjectMine.Tests
                 if (climbed) climbedMax = Mathf.Max(climbedMax, angle);
                 else blockedMin = Mathf.Min(blockedMin, angle);
                 sb.AppendLine($"  {angle:0}도(실측 {measured:0.0}) {who}: {(climbed ? "오름" : "못 오름")} — 300프레임 dx={dx:0.0} dy={dy:+0.0;-0.0} 접지 {grounded * 100f / frames:0}% 최대 접촉 법선 {worstNormalDeg:0.0}도 막힘 플래그 {blockedFrames}프레임; 손 뗀 뒤 120프레임 흘러내림 dx={slide:+0.00;-0.00}");
-                if (angle <= 40f && !climbed) failures.Add($"{angle:0}도(실측 {measured:0.0}) 를 못 올랐다 (dy {dy:0.0})");
-                // 45도 이상 평면: 예전엔 트럭이 능선 보조(70도)로 +0.9~1.1m, ATV 는 +0.1m 로 종류마다 갈려 허용을 1.5m 로 넉넉히 뒀다. 이제 착지를 발자국 규모 평균 경사로 가려 전 종류가 0.5m 도 못 오른다 (실측 0.0~0.1m).
-                if (angle >= 45f && dy > 0.5f) failures.Add($"{angle:0}도(실측 {measured:0.0}) 를 올라 버렸다 (dy {dy:0.0})");
+                if (angle <= 45f && !climbed) failures.Add($"{angle:0}도(실측 {measured:0.0}) 를 못 올랐다 (dy {dy:0.0})");
+                if (angle >= 50f && dy > 0.5f) failures.Add($"{angle:0}도(실측 {measured:0.0}) 를 올라 버렸다 (dy {dy:0.0})");
                 if (Mathf.Abs(slide) > 0.05f) failures.Add($"{angle:0}도에 서 있는데 {slide:0.00}m 흘러내렸다");
             }
             sb.AppendLine($"  => 오르는 최대 각도(이 표 안) {climbedMax:0}도 / 못 오르는 최소 각도 {blockedMin:0}도 — 설계 보증 {VehicleSpec.MaxSlopeDegrees:0}도, CC slopeLimit 은 보증 + 허용 3도");
             LogBlocks($"실제 {who} 경사 (Vehicle + VehicleYard.Step, W 유지 300프레임)", sb);
-            Assert.GreaterOrEqual(climbedMax, 40f);
-            Assert.Less(blockedMin, 46f, "45도가 막히지 않았다");
+            Assert.GreaterOrEqual(climbedMax, 45f);
+            Assert.LessOrEqual(blockedMin, 50f, "50도가 막히지 않았다");
             Assert.IsEmpty(failures, string.Join(" / ", failures));
         }
 
@@ -200,11 +199,8 @@ namespace ProjectMine.Tests
 
         /// <summary>
         /// 경사 끝에 수직 턱이 오는 조합 — 평지 턱 표(<see cref="LedgeTable"/>)가 못 보던 구멍이었다. 사람이 판 굴·림에는 경사 위 단차가 흔하다.
-        /// 예전(접촉 법선 3레이 착지 + 종류별 능선 보조)에는 같은 지형에서 종류마다 한계가 갈렸다: ATV 는 30°·35° 경사 끝의 1.2m 턱까지 넘었고(규칙 1.0m 초과), 대형 트럭은 35°+0.9m 만 넘고
-        /// 소형 트럭은 못 넘었으며(같은 캡슐인데!) 30°·40° 경사 끝의 1.0m 턱은 트럭이 못 넘었다 — 비단조였다. 이제 착지를 발자국 규모의 평균 경사(앞뒤 1.5m 최소제곱 기울기 ≤ 43°)와
-        /// 가파른 구간의 연속 상승(≤ 1.05m)으로 보므로 **경사 + 턱의 합이 같은 규칙으로 판정된다**: 경사가 가파를수록 넘는 턱이 낮아지고(단조), 종류와 무관하다.
-        /// 단언: ① 1.2m 이상 턱은 어떤 경사 뒤에서도 못 넘는다(설계 한계 1.0m 를 새로 허용하지 않는다) ② 평지 1.0m 턱·20° 경사 뒤 1.0m 턱·30° 경사 뒤 0.9m 턱은 모든 종류가 넘는다
-        /// ③ 한 칸이 막히면 같은 경사에서 더 높은 턱도, 같은 높이에서 더 가파른 경사도 막힌다(단조) ④ 35°+0.9m에서는 ATV만 통과하고, 다른 0.9·1.0·1.2m 조합은 종류별 결과가 같다. (1.1m 는 한계 1.0m 바로 위 경계라 ATV 가 20° 경사 뒤 1.1m 를 넘는 등 종류·경사에 따라 갈릴 수 있다 — 측정 로그에만 남기고 ③④ 비교에서 뺀다. 알려진 잔여 편차다.)
+        /// 세 차종은 20° 이하 경사 뒤 1.0m, 40° 이하 경사 뒤 0.9m 턱을 넘는다. 1.2m 일반 턱은 전부 막는다.
+        /// 경계인 1.1m는 로그에 남긴다. 나머지는 턱이 높아지거나 경사가 가팔라져도 결과가 역전되지 않고 종류별로 같다.
         /// </summary>
         [UnityTest]
         public IEnumerator 경사_끝의_턱은_공통_한계와_크기별_경계를_지킨다()
@@ -255,13 +251,10 @@ namespace ProjectMine.Tests
                     bool ok = passed[ki, ai, hi];
                     float ang = angles[ai], h = heights[hi];
                     if (h >= 1.2f && ok) failures.Add($"{who}: 경사 {ang:0}도 뒤 {h:0.0}m 턱을 넘었다 (설계 한계 1.0m 초과)");
-                    if (((ai == 0 && h <= 1.0f) || (ang <= 20f && h <= 1.0f) || (ang <= 30f && h <= 0.9f)) && !ok) failures.Add($"{who}: 경사 {ang:0}도 뒤 {h:0.0}m 턱을 못 넘었다");
+                    if (((ang <= 20f && h <= 1.0f) || (ang <= 40f && h <= 0.9f)) && !ok) failures.Add($"{who}: 경사 {ang:0}도 뒤 {h:0.0}m 턱을 못 넘었다");
                     if (hi > 0 && ok && !passed[ki, ai, hi - 1]) failures.Add($"{who}: 경사 {ang:0}도에서 {heights[hi - 1]:0.0}m 턱은 막히는데 더 높은 {h:0.0}m 턱은 넘었다 (비단조)");
                     if (ai > 0 && h != 1.1f && ok && !passed[ki, ai - 1, hi]) failures.Add($"{who}: {h:0.0}m 턱이 {angles[ai - 1]:0}도 경사 뒤에서는 막히는데 더 가파른 {ang:0}도 뒤에서는 넘었다 (비단조)");
-                    // 35° + 0.9m는 ATV 캡슐만 넘는 조합이다.
-                    if (ang == 35f && h == 0.9f && ok != (ki == 0))
-                        failures.Add($"{who}: 35도 뒤 0.9m 턱 경계가 예상과 다르다");
-                    if (ki > 0 && h != 1.1f && !(ang == 35f && h == 0.9f) && ok != passed[0, ai, hi]) failures.Add($"{who}: 경사 {ang:0}도 뒤 {h:0.0}m 턱의 결과({(ok ? "통과" : "막힘")})가 ATV({(passed[0, ai, hi] ? "통과" : "막힘")})와 다르다 — 종류별 한계가 갈렸다");
+                    if (ki > 0 && h != 1.1f && ok != passed[0, ai, hi]) failures.Add($"{who}: 경사 {ang:0}도 뒤 {h:0.0}m 턱의 결과({(ok ? "통과" : "막힘")})가 ATV({(passed[0, ai, hi] ? "통과" : "막힘")})와 다르다 — 종류별 한계가 갈렸다");
                 }
             }
             Assert.IsEmpty(failures, string.Join(" / ", failures));

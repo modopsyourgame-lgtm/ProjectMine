@@ -1401,7 +1401,7 @@ namespace ProjectMine.Tests
     public class VehicleMotorTests : VehicleMotorTestBase
     {
         [UnityTest]
-        public IEnumerator P1_경사_오름_40도까지_오르고_45도부터_못_오른다()
+        public IEnumerator P1_경사_오름_45도까지_오르고_50도부터_못_오른다()
         {
             var failures = new List<string>();
             var sb = new StringBuilder();
@@ -1423,10 +1423,8 @@ namespace ProjectMine.Tests
                         var stand = rig.DriveInput(120, Vector2.zero, 90f);
                         float slide = stand.End.x - log.End.x;
                         sb.AppendLine($"  {angle:0}도(실측 {measured:0.0}) {Name(kind)}: 전진 dx={dx:0.0} dy={dy:+0.0;-0.0} 접지 {log.GroundedRatio() * 100f:0}% 되돌림 {rig.Motor.ClimbRejects}회 끼임플래그 {rig.Motor.Blocked}; 멈춘 뒤 120프레임 흘러내림 dx={slide:+0.00;-0.00} dy={stand.End.y - log.End.y:+0.00;-0.00}");
-                        // 판정은 명목각 기준: 40도 이하는 올라야 하고 45도부터는 높이를 거의 못 얻어야 한다
-                        if (angle <= 40f && dy < 4.0f) failures.Add($"{Name(kind)} {angle:0}도(실측 {measured:0.0}) 에서 못 올랐다 (dy {dy:0.0})");
-                        // 45도 이상은 접지 직후 밑 모서리가 둥글어 첫 1m 남짓은 오른다(측정 1.0~1.1m) — 그 뒤로는 막혀야 한다
-                        if (angle >= 45f && dy > 1.5f) failures.Add($"{Name(kind)} {angle:0}도(실측 {measured:0.0}) 를 올라 버렸다 (dy {dy:0.0})");
+                        if (angle <= 45f && dy < 4.0f) failures.Add($"{Name(kind)} {angle:0}도(실측 {measured:0.0}) 에서 못 올랐다 (dy {dy:0.0})");
+                        if (angle >= 50f && dy > 1.5f) failures.Add($"{Name(kind)} {angle:0}도(실측 {measured:0.0}) 를 올라 버렸다 (dy {dy:0.0})");
                     }
                 }
             }
