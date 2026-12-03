@@ -34,7 +34,7 @@ namespace ProjectMine.Tests
     public class VehicleTruckInteractionTests
     {
         const float Dt = 1f / 60f;
-        const string DriveHint = "[W/A/S/D] 운전   [F] 하차   [우클릭 홀드] 자유시점";
+        const string DriveHint = "[W/A/S/D] 운전   [F] 하차   [우클릭 홀드] 자유시점   [휠] 거리";
 
         // 지하 방: x 20~55, z 22~41, 칸 y -20 ~ -16 (36 x 20 x 5). 바닥 면 y = FloorY.
         const int FloorY = -20;

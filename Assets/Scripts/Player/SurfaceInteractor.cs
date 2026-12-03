@@ -205,7 +205,7 @@ namespace ProjectMine.Player
                     if (hud != null) hud.ShowBlocker("[W/S] 운전");
                 }
 
-                HandleHotbarWheel();
+                HandleMouseWheel();
                 UpdateCrosshair();
                 return;
             }
@@ -237,7 +237,7 @@ namespace ProjectMine.Player
                 }
             }
 
-            HandleHotbarWheel();
+            HandleMouseWheel();
 
             UpdateHoldBar();
             UpdateBlockerNotice();
@@ -413,14 +413,22 @@ namespace ProjectMine.Player
         }
 
         /// <summary>마우스 휠. 손을 숫자열로 옮기지 않고 옆 칸으로 넘어갈 수 있다.</summary>
-        void HandleHotbarWheel()
+        void HandleMouseWheel()
         {
             var mouse = UnityEngine.InputSystem.Mouse.current;
-            if (mouse == null || hotbar == null) return;
+            if (mouse == null) return;
 
             float scroll = mouse.scroll.ReadValue().y;
             if (Mathf.Abs(scroll) < 0.01f) return;
-            StepHotbar(scroll > 0f ? -1 : 1);   // 위로 굴리면 왼쪽 칸
+            int direction = scroll > 0f ? -1 : 1;
+            var vehicle = RidingVehicle;
+            if (vehicle != null)
+            {
+                float distance = vehicles.CameraDistance(vehicle.Kind) + direction * VehicleSpec.CameraWheelStep;
+                controller.SetVehicleCameraDistance(vehicles.SetCameraDistance(vehicle.Kind, distance));
+                return;
+            }
+            StepHotbar(direction);   // 위로 굴리면 왼쪽 칸
         }
 
         /// <summary>
@@ -2932,7 +2940,7 @@ namespace ProjectMine.Player
         // 수레가 "레일 위의 점" 이라면 차량은 자유 주행하는 CharacterController 다 — 탑승 동안 플레이어 CC 는 꺼 두고(FirstPersonController.BeginVehicleRide),
         // WASD로 조향하고, 카메라는 차량이 움직인 직후(VehicleYard.Step → RiderFollow)에 따라간다.
 
-        const string VehicleDriveHint = "[W/A/S/D] 운전   [F] 하차   [우클릭 홀드] 자유시점";
+        const string VehicleDriveHint = "[W/A/S/D] 운전   [F] 하차   [우클릭 홀드] 자유시점   [휠] 거리";
         const string VehicleDriveBlockedHint = VehicleDriveHint + "   (막혔다)";
 
         Vector3Int lastDrivingBlockerCell;
@@ -2992,7 +3000,7 @@ namespace ProjectMine.Player
             if (DemolitionMode) SetDemolitionMode(false);
             v.Input = default;
             v.IsRidden = true;
-            controller.BeginVehicleRide(v.Foot, v.EyeHeight, v.HeadingDeg);
+            controller.BeginVehicleRide(v.Foot, v.EyeHeight, v.HeadingDeg, vehicles.CameraDistance(v.Kind));
             v.Wake();
 
             // 타기 전에 누른 사유("철거 모드 해제", 설치 거부 …)는 운전 안내 위에 남지 않게 지운다 — 탄 뒤에 나온 사유만 운전 안내를 이긴다 (Update 의 riding 분기).

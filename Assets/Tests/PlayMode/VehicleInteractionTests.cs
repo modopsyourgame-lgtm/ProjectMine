@@ -46,7 +46,7 @@ namespace ProjectMine.Tests
         static readonly Vector3 RegionMax = new Vector3(60f, -30f, 40f);
         const float F0 = -50f;
 
-        const string DriveHint = "[W/A/S/D] 운전   [F] 하차   [우클릭 홀드] 자유시점";
+        const string DriveHint = "[W/A/S/D] 운전   [F] 하차   [우클릭 홀드] 자유시점   [휠] 거리";
 
         GameObject bootstrapGo;
         GameBootstrap bootstrap;
@@ -1602,6 +1602,69 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
+        public IEnumerator 탑승_휠은_카메라_거리를_부드럽게_바꾸고_하차_휠은_핫바를_고른다()
+        {
+            var v = PlaceAtv(new Vector3(-30f, 0f, 46f), 90f);
+            PutPlayer(new Vector3(-33f, 0.02f, 46f), 90f);
+            Hotbar.Restore(4);
+            Interactor.HandleRideToggle();
+            Assert.IsTrue(Player.IsRidingVehicle);
+            var cam = bootstrap.PlayerCamera.transform;
+            var limits = VehicleSpec.CameraDistances(K);
+            float Distance() => Vector3.Distance(cam.position, v.Foot + Vector3.up * v.EyeHeight);
+            Assert.AreEqual(limits.Default, Distance(), 0.02f);
+
+            var settings = InputSystem.settings;
+            var previousBackground = settings.backgroundBehavior;
+            var previousEditorInput = settings.editorInputBehaviorInPlayMode;
+            settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+            var mouse = InputSystem.AddDevice<Mouse>();
+            mouse.MakeCurrent();
+            Interactor.enabled = true;
+            try
+            {
+                void Scroll(float y) => InputSystem.QueueStateEvent(mouse, new MouseState { scroll = new Vector2(0f, y) });
+                Scroll(120f);
+                yield return null;
+                Assert.AreEqual(limits.Default - VehicleSpec.CameraWheelStep, Garage.CameraDistance(K));
+                Garage.Step(Dt);
+                Assert.That(Distance(), Is.InRange(limits.Default - VehicleSpec.CameraWheelStep + 0.01f, limits.Default - 0.01f));
+                for (int i = 0; i < 7; i++)
+                {
+                    Scroll(120f);
+                    yield return null;
+                }
+                Steps(90);
+                Assert.AreEqual(limits.Min, Garage.CameraDistance(K));
+                Assert.AreEqual(limits.Min, Distance(), 0.02f);
+                for (int i = 0; i < 13; i++)
+                {
+                    Scroll(-120f);
+                    yield return null;
+                }
+                Steps(90);
+                Assert.AreEqual(limits.Max, Garage.CameraDistance(K));
+                Assert.AreEqual(limits.Max, Distance(), 0.02f);
+                Assert.AreEqual(4, Hotbar.SelectedIndex);
+                Interactor.HandleRideToggle();
+                Assert.IsFalse(Player.IsRidingVehicle);
+                Scroll(120f);
+                yield return null;
+                Assert.AreEqual(3, Hotbar.SelectedIndex);
+                Assert.AreEqual(limits.Max, Garage.CameraDistance(K));
+                Debug.Log($"[차량 카메라] ATV 기본 {limits.Default:0.0}m / 최소 {limits.Min:0.0}m / 최대 {limits.Max:0.0}m, 하차 후 핫바 4→3");
+            }
+            finally
+            {
+                Interactor.enabled = false;
+                InputSystem.RemoveDevice(mouse);
+                settings.backgroundBehavior = previousBackground;
+                settings.editorInputBehaviorInPlayMode = previousEditorInput;
+            }
+        }
+
+        [UnityTest]
         public IEnumerator 차량과_카메라_사이의_벽은_3인칭_카메라_거리를_줄인다()
         {
             var v = PlaceAtv(new Vector3(-30f, 0f, 46f), 90f);
@@ -1631,12 +1694,35 @@ namespace ProjectMine.Tests
             Physics.SyncTransforms();
             Garage.Step(Dt);
             Assert.AreEqual(clippedDistance, Vector3.Distance(cam.position, target), 0.02f, "벽이 다시 생기면 즉시 안으로 당긴다");
-            wall.SetActive(false);
-            Physics.SyncTransforms();
-            Steps(30);
-            Assert.AreEqual(originalDistance, Vector3.Distance(cam.position, target), 0.02f);
-            Debug.Log($"[Turn 3] wall {originalDistance:0.00}m → {clippedDistance:0.00}m, first clear frame +{firstClearDistance - clippedDistance:0.00}m, eventual clear {Vector3.Distance(cam.position, target):0.00}m");
-            yield return null;
+            var settings = InputSystem.settings;
+            var previousBackground = settings.backgroundBehavior;
+            var previousEditorInput = settings.editorInputBehaviorInPlayMode;
+            settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+            var mouse = InputSystem.AddDevice<Mouse>();
+            mouse.MakeCurrent();
+            Interactor.enabled = true;
+            try
+            {
+                InputSystem.QueueStateEvent(mouse, new MouseState { scroll = new Vector2(0f, -120f) });
+                yield return null;
+                float chosen = VehicleSpec.CameraDistances(K).Default + VehicleSpec.CameraWheelStep;
+                Assert.AreEqual(chosen, Garage.CameraDistance(K));
+                Garage.Step(Dt);
+                Assert.AreEqual(clippedDistance, Vector3.Distance(cam.position, target), 0.02f);
+                wall.SetActive(false);
+                Physics.SyncTransforms();
+                Steps(90);
+                Assert.AreEqual(chosen, Vector3.Distance(cam.position, target), 0.02f);
+                Debug.Log($"[차량 카메라] 벽 {originalDistance:0.00}m → {clippedDistance:0.00}m, 해제 첫 프레임 +{firstClearDistance - clippedDistance:0.00}m, 선택 거리 {Vector3.Distance(cam.position, target):0.00}m 복귀");
+            }
+            finally
+            {
+                Interactor.enabled = false;
+                InputSystem.RemoveDevice(mouse);
+                settings.backgroundBehavior = previousBackground;
+                settings.editorInputBehaviorInPlayMode = previousEditorInput;
+            }
         }
 
         [UnityTest]

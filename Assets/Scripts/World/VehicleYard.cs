@@ -68,6 +68,36 @@ namespace ProjectMine.World
         public const float OverlapRadiusScale = 0.98f;
 
         readonly Vehicle[] vehicles = new Vehicle[VehicleSpec.KindCount];
+        readonly float[] cameraDistances = new float[VehicleSpec.KindCount];
+
+        public float CameraDistance(VehicleKind kind)
+        {
+            float distance = cameraDistances[(int)kind];
+            return distance > 0f ? distance : VehicleSpec.CameraDistances(kind).Default;
+        }
+
+        public float SetCameraDistance(VehicleKind kind, float distance)
+        {
+            var limits = VehicleSpec.CameraDistances(kind);
+            float selected = float.IsNaN(distance) || float.IsInfinity(distance) || distance <= 0f
+                ? limits.Default : Mathf.Clamp(distance, limits.Min, limits.Max);
+            cameraDistances[(int)kind] = selected;
+            return selected;
+        }
+
+        public float[] CaptureCameraDistances()
+        {
+            var distances = new float[VehicleSpec.KindCount];
+            for (int i = 0; i < distances.Length; i++)
+                distances[i] = CameraDistance((VehicleKind)i);
+            return distances;
+        }
+
+        public void RestoreCameraDistances(float[] distances)
+        {
+            for (int i = 0; i < cameraDistances.Length; i++)
+                SetCameraDistance((VehicleKind)i, distances != null && i < distances.Length ? distances[i] : 0f);
+        }
         readonly VehicleMotor[] motors = new VehicleMotor[VehicleSpec.KindCount];
         readonly List<Vector3Int> cellBuffer = new List<Vector3Int>(64);
         Func<Vector3Int, bool> obstacleQuery;

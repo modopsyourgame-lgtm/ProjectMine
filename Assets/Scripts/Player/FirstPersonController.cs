@@ -78,7 +78,7 @@ namespace ProjectMine.Player
         bool proneBeforeRide;
         float rideSeat;   // 이번 탑승의 좌석 높이 (OnCartMoved 가 쓴다). 수레는 rideSeatHeight, 차량은 0.
         float rideEye;
-        const float VehicleCameraDistance = 4.5f;
+        const float VehicleCameraRelocateDistance = 4.5f;
         const float VehicleCameraPitch = 18f;
         const float VehicleCameraRadius = 0.18f;
         const float VehicleCameraClearance = 0.05f;
@@ -93,6 +93,8 @@ namespace ProjectMine.Player
         float trackedVehiclePitch;
         float trackedVehicleRoll;
         float trackedVehicleDistance;
+        float desiredVehicleCameraDistance;
+        float easedVehicleCameraDistance;
         bool vehicleCameraDistanceLimited;
         int vehicleCameraMask;
         bool vehicleFreeLook;
@@ -173,30 +175,37 @@ namespace ProjectMine.Player
         /// 차량에 탄다. 플레이어 발은 차량에 붙고, 카메라는 차량 방향 뒤에서 운전석 높이를 바라본다.
         /// 위치는 차량이 움직일 때마다 <see cref="OnVehicleMoved"/> 로 받는다.
         /// </summary>
-        public void BeginVehicleRide(Vector3 vehicleFoot, float eyeHeight, float heading)
+        public void BeginVehicleRide(Vector3 vehicleFoot, float eyeHeight, float heading,
+            float cameraDistance = VehicleSpec.AtvCameraDistance)
         {
             if (IsRiding) return;
             BeginRide(vehicleFoot, 0f, eyeHeight, false, true);
             vehicleCameraMask = PhysicsLayers.VehicleMask();
             vehicleFreeLook = false;
+            desiredVehicleCameraDistance = cameraDistance;
+            easedVehicleCameraDistance = cameraDistance;
             ResetVehicleCamera(vehicleFoot + Vector3.up * eyeHeight, heading);
             OnVehicleMoved(vehicleFoot, heading, 0f);
         }
+
+        internal void SetVehicleCameraDistance(float distance) => desiredVehicleCameraDistance = distance;
 
         /// <summary>차량을 움직인 프레임에 플레이어와 카메라를 함께 갱신한다.</summary>
         public void OnVehicleMoved(Vector3 vehicleFoot, float heading, float dt, float bodyRoll = 0f)
         {
             if (!IsRidingVehicle) return;
-            bool relocated = (vehicleFoot - transform.position).sqrMagnitude > VehicleCameraDistance * VehicleCameraDistance;
+            bool relocated = (vehicleFoot - transform.position).sqrMagnitude >
+                VehicleCameraRelocateDistance * VehicleCameraRelocateDistance;
             transform.position = vehicleFoot + Vector3.up * rideSeat;
             if (cam == null) return;
 
+            float blend = 1f - Mathf.Exp(-dt / VehicleCameraFollowTime);
+            easedVehicleCameraDistance = Mathf.Lerp(easedVehicleCameraDistance, desiredVehicleCameraDistance, blend);
             Vector3 focus = vehicleFoot + Vector3.up * rideEye;
             if (relocated) ResetVehicleCamera(focus, heading);
             if (vehicleFreeLook) TrackVehicleOrbit(focus);
             else if (!relocated)
             {
-                float blend = 1f - Mathf.Exp(-dt / VehicleCameraFollowTime);
                 float turnBlend = 1f - Mathf.Exp(-dt / VehicleCameraTurnTime);
                 var followFocus = Vector3.Lerp(trackedVehicleFocus, focus, blend);
                 trackedVehicleFocus = focus + Vector3.ClampMagnitude(followFocus - focus, VehicleCameraMaxPositionLag);
@@ -212,7 +221,7 @@ namespace ProjectMine.Player
         void RenderVehicleCamera(Vector3 focus, float dt)
         {
             Quaternion view = Quaternion.Euler(trackedVehiclePitch, trackedVehicleYaw, 0f);
-            Vector3 offset = trackedVehicleFocus - focus + view * Vector3.back * VehicleCameraDistance;
+            Vector3 offset = trackedVehicleFocus - focus + view * Vector3.back * easedVehicleCameraDistance;
             float desiredDistance = offset.magnitude;
             Vector3 back = offset / desiredDistance;
             bool obstructed = Physics.SphereCast(focus, VehicleCameraRadius, back, out var hit, desiredDistance,
@@ -245,7 +254,7 @@ namespace ProjectMine.Player
             trackedVehicleYaw = heading;
             trackedVehiclePitch = VehicleCameraPitch;
             trackedVehicleRoll = 0f;
-            trackedVehicleDistance = VehicleCameraDistance;
+            trackedVehicleDistance = easedVehicleCameraDistance;
             vehicleCameraDistanceLimited = false;
         }
 

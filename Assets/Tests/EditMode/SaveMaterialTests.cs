@@ -488,21 +488,22 @@ namespace ProjectMine.Tests
         // ── 버전 · 지문 ──────────────────────────────────────────────
 
         [Test]
-        public void 현재_세이브_버전은_17이고_16_이하_파일은_거부한다()
+        public void 현재_세이브_버전은_18이고_17_이하_파일은_거부한다()
         {
-            Assert.AreEqual(SaveVersion.VehicleRecovery, SaveFormat.CurrentVersion, "보관 대기 차량 물품은 v17");
-            Assert.AreEqual("save01-density.json", SaveFormat.FileName, "파일 이름은 기존과 같고 v16 이하는 거부된다");
+            Assert.AreEqual(SaveVersion.VehicleCameraDistance, SaveFormat.CurrentVersion, "차종별 카메라 거리는 v18");
+            Assert.AreEqual("save01-density.json", SaveFormat.FileName, "파일 이름은 기존과 같고 v17 이하는 거부된다");
 
             var file = SaveSystem.Capture(world, null, null, null, null, null, null, out _);
-            Assert.AreEqual(17, file.version);
+            Assert.AreEqual(18, file.version);
             string json = JsonUtility.ToJson(file, prettyPrint: true);
             StringAssert.Contains("\"materialDelta\"", json);
             StringAssert.Contains("\"veinOverrides\"", json);
             StringAssert.Contains("\"entranceStage\"", json);
             StringAssert.Contains("\"vehicleRecovery\"", json);
+            StringAssert.Contains("\"vehicleCameraDistances\"", json);
             StringAssert.Contains("\"vehicles\"", json);   // 3단계 차량 배열도 같은 16 (비어 있어도 필드는 실린다)
 
-            foreach (int old in new[] { 16, 15, 14, 13, 1 })
+            foreach (int old in new[] { 17, 16, 15, 14, 13, 1 })
             {
                 file.version = old;
                 File.WriteAllText(tempPath, JsonUtility.ToJson(file, prettyPrint: true));

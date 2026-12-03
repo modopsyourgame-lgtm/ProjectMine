@@ -74,6 +74,9 @@ namespace ProjectMine.Save
         // 상점 주변에 놓을 금고 자리가 모두 차 있을 때 보관할 차량 물품 (v17).
         public InventorySave vehicleRecovery = new InventorySave();
 
+        // VehicleKind 순서의 카메라 거리 (v18). 땅에 설치하지 않은 차종도 포함한다.
+        public float[] vehicleCameraDistances = Array.Empty<float>();
+
         /// <summary>
         /// 이 파일을 저장할 때의 "처음 상태 지형" 지문 (16진수 문자열, TerrainGenerator.Fingerprint).
         /// 델타는 그 지형 위의 변화분이라 생성 규칙(광석 덩어리 분포·밀도 규약 등)이 바뀌면 다른 지형 위에 얹힌다 —
@@ -381,6 +384,8 @@ namespace ProjectMine.Save
         /// 지형 **생성 규칙**(지층·광석 덩어리 분포·밀도 규약)이 바뀌어도 올린다 — 델타는 그 규칙으로 만든 처음 상태와의 차이라서다.
         /// (손맛 조절로 값을 바꾸는 동안에는 올리지 않아도 terrainFingerprint 가 어긋남을 잡는다.)
         ///
+        /// 18 — 차종별 카메라 거리(vehicleCameraDistances). 17 이하 파일은 읽지 않고 거부 본을 보존한다.
+        /// 17 — 차량과 내용물을 기존 금고에 넣지 못했을 때 보관하는 vehicleRecovery.
         /// 16 — 입구 확장 + 차량. SaveFile.entranceStage(광산 입구 확장 단계 1~3 — 파낸 모양은 terrainDelta 가 이미 싣는다, 단계 정수만 따로 저장한다).
         ///     SaveFile.vehicles(땅에 설치된 차량 — VehicleSave{kind, 발 위치, yaw, 인벤 평행 배열})를 같은 16 에 얹었다 (3단계). 인벤에 든 차량은 InventorySave 의 ItemType 61(ATV)~63 한 개다.
         ///     불러오기는 항상 월드의 차량을 전부 치운 뒤 파일의 차량을 놓고, 놓을 수 없으면(벽·바닥 없음·설치물·다른 차량) 차량 아이템과 내용물을 인벤으로 돌린다.
@@ -422,7 +427,7 @@ namespace ProjectMine.Save
         /// 2 — 광산수레(위치 + 인벤 20칸 + 보유 여부) 추가.
         /// 1 — 첫 형식. 플레이어 / 경제 / 인벤 / 곡괭이 / 복셀 델타.
         /// </summary>
-        public const int CurrentVersion = 17;
+        public const int CurrentVersion = 18;
 
         /// <summary>
         /// 슬롯은 하나면 충분하다 (SPEC 10장).

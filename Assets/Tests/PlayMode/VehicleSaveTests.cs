@@ -94,6 +94,25 @@ namespace ProjectMine.Tests
 
         void WriteFile(SaveFile file) => File.WriteAllText(savePath, JsonUtility.ToJson(file, prettyPrint: true));
 
+        [Test]
+        public void 카메라_거리는_차종별로_설치_여부와_무관하게_저장_복원한다()
+        {
+            PlaceAtv(new Vector3(-30f, 0f, 46f));
+            Assert.IsFalse(Garage.IsPlaced(VehicleKind.SmallTruck));
+            Assert.IsFalse(Garage.IsPlaced(VehicleKind.LargeTruck));
+            Garage.SetCameraDistance(VehicleKind.Atv, 6f);
+            Garage.SetCameraDistance(VehicleKind.SmallTruck, 3.5f);
+            Garage.SetCameraDistance(VehicleKind.LargeTruck, 8.5f);
+            Assert.IsTrue(SaveNow().Ok);
+            Garage.RestoreCameraDistances(null);
+            Assert.AreEqual(VehicleSpec.CameraDistances(VehicleKind.Atv).Default, Garage.CameraDistance(VehicleKind.Atv));
+            Assert.IsTrue(LoadNow().Ok);
+            CollectionAssert.AreEqual(new[] { 6f, 3.5f, 8.5f }, Garage.CaptureCameraDistances());
+            Assert.IsTrue(Garage.IsPlaced(VehicleKind.Atv));
+            Assert.IsFalse(Garage.IsPlaced(VehicleKind.SmallTruck));
+            Assert.IsFalse(Garage.IsPlaced(VehicleKind.LargeTruck));
+        }
+
         void Steps(int frames)
         {
             for (int i = 0; i < frames; i++) Garage.Step(Dt);

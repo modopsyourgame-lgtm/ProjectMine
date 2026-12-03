@@ -8,20 +8,26 @@
 
 | 항목 | 상태 |
 |---|---|
-| 갱신일 · 마지막 작업 도구 | 2026-12-02 · 코덱스 |
+| 갱신일 · 마지막 작업 도구 | 2026-12-03 · 코덱스 |
 | 작업 브랜치 | `terrain-density` |
-| 마지막 커밋 | 세이브 안정화 6단계. SPEC·DEVLOG·인수인계에 최종 동작과 검증을 기록했다. 이 커밋은 `git log -1 --oneline`으로 확인한다. 직전 실행 코드·빌드 기준은 5단계 `9f3cd2e`다. |
-| 마지막 전체 검증 | 2026-12-02 6단계. EditMode **442/442**, PlayMode 첫 실행 970/972와 180초 제한에 걸린 두 건의 단독 재실행 필터 **7/7**, 최종 **1,414/1,414** 확인. C# 오류·경고, 스킵 0. 로그는 `%TEMP%/ProjectMine-SaveHardening/stage-6`와 `retry-1`, Windows 개발 빌드와 실행 로그는 `stage-5`에 있다. |
+| 마지막 커밋 | 차량·입력 개선 1단계, 탑승 카메라 거리. 이 커밋은 `git log -1 --oneline`으로 확인한다. 작업 전 기준은 세이브 안정화 6단계 `3d82ce2`다. |
+| 마지막 전체 검증 | 2026-12-03 차량·입력 개선 1단계. EditMode **442/442**, PlayMode **974/974**. C# 오류·경고, 스킵 0. 로그는 `%TEMP%/ProjectMine-VehicleControls/stage-1`. |
 | 인계 문서 도입 시 검증 | 2026-11-25, 같은 게임 소스. 미러 패키지 캐시 복구 후 EditMode 436/437, PlayMode 943/944로 각 한 건이 180초 제한을 넘겼다. 암반 굴착·2단계 입구 통과를 각각 단독 재실행해 9/9·1/1 통과했다. |
 | 새 노트북 확인 | Unity 6000.3.14f1에서 원본과 분리한 플레이 사본을 컴파일해 2단계 ATV와 3단계 소형 트럭 배치를 확인했다. C# 오류·경고 0건. 게임 소스는 `738d409`와 같으며 전체 테스트 수는 위 기준을 따른다. |
-| 세이브 | **v17**. 본 파일 `save01-density.json`, 직전 본 파일 `.json.bak`, 실패 보존 `.rejected-…`, 새 게임 보존 `.new-game-…`. 버전 누락은 0으로 처리한다. 기존 master의 v13 파일명은 `save01.json`이다. 기준은 `SaveFormat.CurrentVersion`과 SPEC 10·20-15·22-8. |
+| 세이브 | **v18**. 차종별 카메라 거리를 저장한다. 본 파일 `save01-density.json`, 직전 본 파일 `.json.bak`, 실패 보존 `.rejected-…`, 새 게임 보존 `.new-game-…`. 17 이하 버전을 거부하며 버전 누락은 0으로 처리한다. 기존 master의 v13 파일명은 `save01.json`이다. 기준은 `SaveFormat.CurrentVersion`과 SPEC 10·20-15·22-8. |
 | `master` | 로컬은 `9e58463`, 마지막으로 받아 둔 `origin/master`는 `4c77ba0`(2e-2 후속 언로더, 블록 지형, 세이브 v13)이다. B-1 이후 작업은 전부 `terrain-density`에만 있다. 병합 전까지 master에 커밋하지 않는다. |
 | 저장소·위치 | GitHub 비공개 `modopsyourgame-lgtm/ProjectMine`. 로컬 `D:\Unity\ProjectMine`. Unity 6000.3.14f1, URP. 사용자는 컴퓨터를 옮겨 다닐 수 있으므로 시작 시 `git fetch` 후 원격과 같은지 먼저 확인한다. |
-| 원격 조회 | 2026-12-02 `git fetch origin terrain-density` 성공. 작업 전 `651a54d`가 `origin/terrain-density`와 일치했다. |
+| 원격 조회 | 2026-12-03 `git fetch origin` 성공. 작업 전 `3d82ce2`가 `origin/terrain-density`와 일치했고, 로컬·원격 master에 terrain-density에 없는 커밋은 없었다. 병합 직전에 재확인한다. |
 
 # 2. 진행 중인 작업
 
-**세이브 안정화 0~6단계.** 시작 자동 복원, ESC 새 게임, 원자적 저장 및 백업, 복원 값 검증과 빌드 셰이더를 기록했다. 남은 사용자 확인은 6절의 재시작과 새 게임 두 항목이다. Windows 시험판은 `%TEMP%/ProjectMine-SaveHardening/stage-5/Windows/ProjectMine.exe`이며 제품명 `ProjectMine Save Hardening 20261202` 전용 저장 폴더를 사용한다.
+**차량·입력 개선 1단계.** 차량에 타면 휠로 카메라 거리를 조절하고 내리면 핫바를 고른다. ATV의 기존 4.5m 기본값을 유지하고 소형·대형 트럭은 차체가 보이도록 5m·5.5m를 기본값으로 둔다. 휠을 위로 굴리면 가까워지고 아래로 굴리면 멀어진다. 지형 가림을 지나면 선택한 거리로 돌아가며 v18로 차종별 저장한다. 다음은 2단계 등판력 기준선 실측이다.
+
+ATV 실측 거리는 2.5~7.0m였다. 벽이 4.50m 시점을 1.91m로 당겼고, 벽 해제 첫 프레임에 0.20m 복귀했다. 벽 뒤에서 고른 5.00m까지 돌아왔다. 하차 직후 휠, 차종별 저장 왕복, v17 거부도 통과했다.
+
+**사용자 플레이 확인(2026-12-03).** 재시작 자동 복원·새 게임, 소형 트럭 외형, 차량 선회 무게감, 두 줄 굴착, 차량 운반·판매가 정상이라고 확인했다.
+
+**직전 세이브 안정화 6단계 `3d82ce2`.** 시작 자동 복원, ESC 새 게임, 원자적 저장 및 백업, 복원 값 검증과 빌드 셰이더를 기록했다. Windows 시험판은 `%TEMP%/ProjectMine-SaveHardening/stage-5/Windows/ProjectMine.exe`이며 제품명 `ProjectMine Save Hardening 20261202` 전용 저장 폴더를 사용한다.
 
 **5단계 `9f3cd2e`.** `ProjectMine/VoxelUnlit`, `ProjectMine/BlockHighlight`, `Universal Render Pipeline/Unlit`, `Unlit/Color`를 Graphics Settings에 포함했다. 네 종이 Windows 개발 빌드에서 모두 컴파일됐다. 빌드 179,157,245바이트, 117.9초, 오류·경고 0. Direct3D 11에서 새 시작 소지금 0원과 v17 재개 7,200원, 셰이더 누락·대체 진단 0건을 확인했다. EditMode 442/442, PlayMode 972/972.
 

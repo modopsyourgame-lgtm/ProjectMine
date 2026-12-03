@@ -169,6 +169,20 @@ namespace ProjectMine.World
         /// <summary>운전석 눈높이 (발 기준, m).</summary>
         public static float EyeHeight(VehicleKind kind) => kind == VehicleKind.Atv ? 1.5f : 2.2f;
 
+        public const float AtvCameraDistance = 4.5f;
+        public const float CameraWheelStep = 0.5f;
+
+        /// <summary>최소·기본·최대 카메라 거리 (m).</summary>
+        public static (float Min, float Default, float Max) CameraDistances(VehicleKind kind)
+        {
+            switch (kind)
+            {
+                case VehicleKind.SmallTruck: return (3f, 5f, 8f);
+                case VehicleKind.LargeTruck: return (3.5f, 5.5f, 9f);
+                default: return (2.5f, AtvCameraDistance, 7f);
+            }
+        }
+
         // ── 입구 ──
 
         /// <summary>
