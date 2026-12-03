@@ -102,7 +102,7 @@ namespace ProjectMine.Game
 
             Debug.Log($"[GameBootstrap] 시작 — {Finances}, 상환 기한 {GameClock.LoanTermDays}일" +
                       $"({GameClock.LoanTermYears}년), 곡괭이 {Pickaxes}. " +
-                      "E = 상점/사금(광산 입구 확장 포함), TAB = 인벤토리, 1~9 = 핫바, Q = 설치·평탄화 도구 / X = 철거 / R = 방향 회전, F1 = 진단 덤프" +
+                      "E = 상점/사금(광산 입구 확장 포함), TAB = 인벤토리, 1~9 = 핫바, Q = 설치 / 우클릭 = 평탄화 / X = 철거 / R = 방향 회전, F1 = 진단 덤프" +
                       $"\n[차량] 실체 {VehicleSpec.KindCount}개 준비(꺼 둠). ATV·소형 트럭·대형 트럭은 상점(구매·70% 재판매)에서 사거나 F8 로 받아 인벤에 든다(종류당 한 대) — Q 로 조준한 자리에 시선 방향으로 설치, F 탑승/하차(탑승 중 W/A/S/D 운전 · 우클릭 홀드 자유시점), E 인벤(탑승 중에도, 상점 8m 안에서는 판매 합산), X 철거(내용물 포함 회수), 세이브(v{ProjectMine.Save.SaveFormat.CurrentVersion})" +
                       (debugCheats ? "\n[치트 켜짐] F5 = 소지금 +10,000, F6 = 인벤 채우기, F7 = 곡괭이 전 티어 + 광산 입구 3단계, F8 = 설치물·평탄화 도구·차량 세 대(ATV·소형·대형 트럭), F9 = 테스트 광맥"
                                    : "\n[치트 꺼짐]"));
@@ -179,17 +179,14 @@ namespace ProjectMine.Game
             EquipFromHotbar();
         }
 
-        /// <summary>굴착 시작 — 고른 칸이 설치물이면 손을 비운다. 곡괭이·광석 칸은 그대로다.</summary>
-        void OnMiningStarted() => Hotbar?.DeselectPlaceable();
-
         /// <summary>
         /// 고른 핫바 칸에 곡괭이가 들어 있으면 장착한다. 다른 칸을 골라도 장착은 풀지 않는다 (SPEC 13).
         /// </summary>
-        void EquipFromHotbar()
+        bool EquipFromHotbar()
         {
-            if (Hotbar == null || Pickaxes == null) return;
-            if (!Hotbar.TryGetPickaxe(out var tier)) return;
-            Pickaxes.Equip(tier);
+            if (Hotbar == null || Pickaxes == null || !Hotbar.TryGetPickaxe(out var tier)) return false;
+            if (Pickaxes.Equipped != tier) Pickaxes.Equip(tier);
+            return Pickaxes.Equipped == tier;
         }
 
         /// <summary>고른 칸에 마지막으로 들어 있던 종류. 내용이 바뀌었는지 가리는 기준이다.</summary>
@@ -544,8 +541,12 @@ namespace ProjectMine.Game
                 Cart.IgnoreCollisionWith(PlayerController.GetComponent<CharacterController>());
 
             // 타는 동안 / 철거 모드 중엔 굴착이 없다 (Q 설치는 인터랙터가 직접 막는다). 차량도 IsRiding 이라 같이 막힌다.
-            if (Miner != null && PlayerController != null)
-                Miner.InputLocked = () => PlayerController.IsRiding || (Interactor != null && Interactor.DemolitionMode);
+            if (Miner != null)
+            {
+                Miner.InputLocked = () => PlayerController.IsRiding || Interactor.DemolitionMode || Interactor.ModalOpen;
+                Miner.PrepareInputTool = EquipFromHotbar;
+                Miner.InputToolRequired = Interactor.ShowMiningToolRequired;
+            }
 
             // 곡괭이 칸을 고르면 장착한다. 세이브 복원은 Restore(silent) 라 이걸 쏘지 않는다 —
             // 장착의 원천은 파일의 pickaxes.equipped 하나여야 한다.
@@ -553,8 +554,6 @@ namespace ProjectMine.Game
             if (Hotbar != null) Hotbar.SelectionChanged += OnHotbarSelectionChanged;
             if (Hotbar != null) Hotbar.Changed += SyncHeldType;   // 세이브 복원(silent)도 여기로 온다
             if (Inventory != null) Inventory.Changed += OnInventoryChangedForEquip;
-            // 굴착을 시작하면 설치물 선택을 푼다 — 파는 동안 고스트가 시야에 남지 않게. 곡괭이 장착은 그대로다 (SPEC 13장).
-            if (Miner != null) Miner.MiningStarted += OnMiningStarted;
 
             // 커서·조작 소유권을 한 곳으로 모은다. 열릴 수 있는 모달을 전부 등록한다.
             Gate.controller = PlayerController;
@@ -676,7 +675,6 @@ namespace ProjectMine.Game
             if (Hotbar != null) Hotbar.SelectionChanged -= OnHotbarSelectionChanged;
             if (Hotbar != null) Hotbar.Changed -= SyncHeldType;
             if (Inventory != null) Inventory.Changed -= OnInventoryChangedForEquip;
-            if (Miner != null) Miner.MiningStarted -= OnMiningStarted;
         }
     }
 }

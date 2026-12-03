@@ -1466,6 +1466,8 @@ namespace ProjectMine.Tests
         {
             var v = PlaceAtv(new Vector3(-30f, 0f, 46f), 90f);
             PutPlayer(new Vector3(-33f, 0.02f, 46f), 90f);
+            Inv.SetSlot(8, ItemType.Flattener, 1);
+            Hotbar.Select(8);
             Interactor.HandleRideToggle();
             var cam = bootstrap.PlayerCamera.transform;
             float initialHeading = v.HeadingDeg;
@@ -1474,6 +1476,11 @@ namespace ProjectMine.Tests
             Assert.AreEqual(initialHeading, cam.eulerAngles.y, 0.01f, "우클릭을 떼면 마우스 회전을 적용하지 않는다");
 
             Player.UpdateVehicleLook(true, new Vector2(900f, -100f));
+            int beforeFlatten = Interactor.flattenedCells;
+            Interactor.HandleFlatten();
+            Interactor.HandleContinuousFlatten();
+            Assert.AreEqual(beforeFlatten, Interactor.flattenedCells);
+            Assert.AreEqual(8, Hotbar.SelectedIndex);
             Interactor.UpdateVehicleInput(Vector2.up);
             for (int i = 0; i < 30; i++) Garage.Step(Dt);
             float freeYaw = cam.eulerAngles.y;

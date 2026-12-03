@@ -1163,10 +1163,10 @@ namespace ProjectMine.Tests
             Assert.IsFalse(plan.Allowed, "트럭이 웅덩이에 서 있는데 평탄화 계획이 허용됐다");
             Assert.AreEqual(TerrainFlattener.VehicleInTheWayReason, plan.Reason);
             int pressed0 = Interactor.flattenedCells;
-            Interactor.HandlePlace();
+            Interactor.HandleFlatten();
             World.FlushDirtyChunks();
             Assert.AreEqual(pressed0, Interactor.flattenedCells, "거부됐는데 칸이 다듬어졌다");
-            Assert.AreEqual(TerrainFlattener.VehicleInTheWayReason, Hud.BlockerText, "Q 안내 문구");
+            Assert.AreEqual(TerrainFlattener.VehicleInTheWayReason, Hud.BlockerText, "우클릭 안내 문구");
             Assert.IsTrue(before.SequenceEqual(World.Field.Density), "거부했는데 지형이 바뀌었다 (원자성)");
             Debug.Log($"[검증] 평탄화 vs {Name(kind)}: \"{plan.Reason}\" (Q 안내 \"{Hud.BlockerText}\", 지형 {before.Length:N0}표본 불변)");
 
@@ -1177,7 +1177,7 @@ namespace ProjectMine.Tests
             Assert.IsTrue(Interactor.TryGetAimCell(out aimed), "조준 칸이 없다 — 무대 문제");
             Interactor.TryGetPlan(out var plan2);
             Assert.IsTrue(plan2.Allowed, $"트럭이 비켰는데 거부 — {plan2.Reason}");
-            Interactor.HandlePlace();
+            Interactor.HandleFlatten();
             World.FlushDirtyChunks();
             Assert.AreEqual(pressed0 + 1, Interactor.flattenedCells, "트럭이 비켰는데 안 다듬어졌다");
             Assert.IsFalse(before.SequenceEqual(World.Field.Density), "다듬었는데 지형이 그대로다");

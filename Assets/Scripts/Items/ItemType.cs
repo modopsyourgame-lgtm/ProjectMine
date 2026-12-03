@@ -29,7 +29,7 @@ namespace ProjectMine.Items
         IronPickaxe = 11,
         SteelPickaxe = 12,
         Drill = 13,     // 2e-1. 곡괭이 다음 채굴 도구 — 더 빠르고, 바닥 암반을 뚫는 유일한 도구
-        Flattener = 14, // B-2. 평탄화 도구 — 곡괭이가 아니라 핫바에서 골라 Q 로 쓴다 (조준 칸의 바닥을 채우고 위를 비운다). 소모하지 않는다
+        Flattener = 14, // B-2. 평탄화 도구 — 핫바에서 골라 우클릭으로 쓴다. 조준 칸의 바닥을 채우고 위를 비운다.
 
         StorageBox = 20,
         Vault = 21,       // 금고 60칸 (2e-2)
@@ -177,8 +177,8 @@ namespace ProjectMine.Items
             type == ItemType.StorageBox || type == ItemType.Vault || type == ItemType.Container;
 
         /// <summary>
-        /// 평탄화 도구 (B-2). 곡괭이처럼 소모하지 않고 핫바에 들고 쓰는 도구지만 장착 개념은 없다 — 고른 칸이 곧 Q 가 쓰는 것이라
-        /// 설치물과 같은 길(<see cref="IsPlaceable"/> · <see cref="TryGetPlaceable"/>)로 다룬다. 그래서 굴착을 시작하면 선택이 풀리는 규칙(SPEC 13장)도 그대로 받는다.
+        /// 평탄화 도구 (B-2). 소모하지 않고 핫바에서 골라 우클릭으로 쓴다.
+        /// 조준 계획과 미리보기는 설치물과 같은 <see cref="TryGetPlaceable"/> 분류를 쓴다.
         /// </summary>
         public static bool IsFlattener(ItemType type) => type == ItemType.Flattener;
 

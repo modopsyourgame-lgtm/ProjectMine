@@ -9,6 +9,8 @@ using ProjectMine.Items;
 using ProjectMine.Voxel;
 using ProjectMine.World;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.TestTools;
 using Debug = UnityEngine.Debug;
 
@@ -706,7 +708,26 @@ namespace ProjectMine.Tests
             Interactor.HandleDemolitionSweep();
             int before = Interactor.DemolitionSelection.Count;
 
-            Interactor.HandleDemolitionCancel();
+            var settings = InputSystem.settings;
+            var previousBackground = settings.backgroundBehavior;
+            var previousEditorInput = settings.editorInputBehaviorInPlayMode;
+            settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+            var mouse = InputSystem.AddDevice<Mouse>();
+            mouse.MakeCurrent();
+            Interactor.enabled = true;
+            try
+            {
+                InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Right));
+                yield return null;
+            }
+            finally
+            {
+                Interactor.enabled = false;
+                InputSystem.RemoveDevice(mouse);
+                settings.backgroundBehavior = previousBackground;
+                settings.editorInputBehaviorInPlayMode = previousEditorInput;
+            }
             int afterCancel = Interactor.DemolitionSelection.Count;
             bool stillInMode = Interactor.DemolitionMode;
             bool railsUntouched = Rails.Count == 3;

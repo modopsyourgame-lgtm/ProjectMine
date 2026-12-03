@@ -13,6 +13,8 @@ using ProjectMine.UI;
 using ProjectMine.Voxel;
 using ProjectMine.World;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.TestTools;
 using Debug = UnityEngine.Debug;
 using Object = UnityEngine.Object;
@@ -24,12 +26,12 @@ using SurfaceInteractor = ProjectMine.Player.SurfaceInteractor;
 namespace ProjectMine.Tests
 {
     /// <summary>
-    /// B-2 평탄화 **도구 UX** — 핫바에서 고르고 Q 로 쓴다. 코어(<see cref="TerrainFlattener"/>)는 EditMode FlattenerTests 가 증명했고, 여기서는 입력 층을 본다:
+    /// B-2 평탄화 도구 — 핫바에서 고르고 우클릭으로 쓴다. 코어는 EditMode FlattenerTests가 검증한다.
     ///  - 조준 칸을 설치 가능 상태로 만든다 → 같은 곳을 다시 겨누면 **같은 칸**이고 설치가 허용된다 (왕복)
     ///  - 광석을 깎으면 굴착과 같은 누적기로 얻고, 인벤이 가득이면 광석 칸을 거부한다. 암반·광맥·바닥·설치물·서 있는 자리는 사유와 함께 거부한다
-    ///  - 고스트가 초록이면 Q 가 거부하지 않고 빨강이면 거부한다 (같은 계획 하나)
-    ///  - Q 홀드: 경사를 계단으로 / 사이 칸 높이 보간 / 프레임당 상한 / 정지 카메라 폭주 방지 / 45° 비탈 흔들림 거르기
-    ///  - 도구는 소모하지 않고, 굴착을 시작하면 선택이 풀리고, 세이브를 왕복해도 바닥·재질·선택이 남는다
+    ///  - 고스트가 초록이면 우클릭으로 다듬고 빨강이면 거부한다
+    ///  - 우클릭 홀드: 경사를 계단으로 / 사이 칸 높이 보간 / 프레임당 상한 / 정지 카메라 폭주 방지 / 45° 비탈 흔들림 거르기
+    ///  - 도구는 소모하지 않고, 세이브를 왕복해도 바닥·재질·선택이 남는다
     /// 무대는 깊이 20 의 약한 돌 방이다 — 방 둘레 재질을 약한 돌로 통일해 광석·암반이 측정에 안 섞인다. 설치는 입력 메서드를 직접 부른다(Update 를 안 돌린다).
     /// </summary>
     public class FlattenToolTests
@@ -124,11 +126,11 @@ namespace ProjectMine.Tests
             return cell;
         }
 
-        /// <summary>Q 한 번. 지형이 실제로 바뀐 칸 수의 변화를 돌려준다.</summary>
+        /// <summary>우클릭 한 번. 지형이 실제로 바뀐 칸 수의 변화를 돌려준다.</summary>
         int Press()
         {
             int before = Interactor.flattenedCells;
-            Interactor.HandlePlace();
+            Interactor.HandleFlatten();
             World.FlushDirtyChunks();
             return Interactor.flattenedCells - before;
         }
@@ -228,7 +230,7 @@ namespace ProjectMine.Tests
             Assert.IsFalse(plan.Flatten.AlreadyFlat, $"{shape}: 모양이 이미 평평해서 시험이 못 된다");
 
             int changedCells = Press();
-            Assert.AreEqual(1, changedCells, $"{shape}: Q 한 번이 한 칸을 안 바꿨다 ({Hud})");
+            Assert.AreEqual(1, changedCells, $"{shape}: 우클릭 한 번이 한 칸을 안 바꿨다 ({Hud})");
 
             // 바닥 평면 ±0.02 (독립 오라클), 칸 + 위 칸 표본 전부 공기, 지지 판정 통과
             var heights = CellStage.FloorHeights(World, aimed);
@@ -324,7 +326,7 @@ namespace ProjectMine.Tests
             float volume1 = plan1.Flatten.RemovedByMaterial[(int)BlockType.CopperOre];
             Assert.AreEqual(0.6f, volume1, 0.01f, "무대: 깎일 구리 부피");
             Assert.IsTrue(plan1.Allowed, plan1.Reason);
-            Assert.AreEqual("[Q] 평탄화 도구", Interactor.PlacementHint(), "0.6m³ 는 아이템이 안 나오니 안내에 광석 수가 없다");
+            Assert.AreEqual("[우클릭] 평탄화 도구", Interactor.PlacementHint(), "0.6m³ 는 아이템이 안 나오니 안내에 광석 수가 없다");
             int copperBefore = Inv.TotalCount(ItemType.CopperOre);
             float remBefore = Miner.Ore.Remainder(BlockType.CopperOre);
             Assert.AreEqual(1, Press());
@@ -436,7 +438,7 @@ namespace ProjectMine.Tests
             StringAssert.Contains(c.Expected, Interactor.PlacementHint(), $"{c.Name}: 상시 안내에 사유가 없다");
 
             Assert.AreEqual(0, Press());
-            Assert.AreEqual(c.Expected, Hud, $"{c.Name}: Q 사유");
+            Assert.AreEqual(c.Expected, Hud, $"{c.Name}: 우클릭 사유");
             Assert.IsTrue(SameSnapshot(snapshot, Snapshot(box.min, box.size)), $"{c.Name}: 거부했는데 지형이 바뀌었다");
 
             // 대조군: 충분한 도구(드릴)이고 광맥·바닥이 아니면(암반) 다듬어진다
@@ -447,7 +449,7 @@ namespace ProjectMine.Tests
                 Assert.IsTrue(control.Allowed, $"{c.Name}: 드릴로도 거부 — {control.Reason}");
                 Assert.AreEqual(1, Press());
             }
-            Debug.Log($"[검증] 못 다듬는 재질 — {c.Name}: \"{c.Expected}\" (고스트 빨강, 안내·Q 사유 같음, 지형 {snapshot.density.Length}표본 불변)");
+            Debug.Log($"[검증] 못 다듬는 재질 — {c.Name}: \"{c.Expected}\" (고스트 빨강, 안내·우클릭 사유 같음, 지형 {snapshot.density.Length}표본 불변)");
             yield return null;
         }
 
@@ -542,7 +544,7 @@ namespace ProjectMine.Tests
                 Assert.IsTrue(Yard.Ghost.Visible && Yard.Ghost.Allowed, $"{CellText(c)}: 고스트가 초록이 아니다");
                 Assert.AreEqual(c, Yard.Ghost.Cell);
                 Assert.AreEqual(TerrainFlattener.FlattenClearHeight, Yard.Ghost.FlattenClearCells);
-                Assert.AreEqual("[Q] 평탄화 도구", Interactor.PlacementHint());
+                Assert.AreEqual("[우클릭] 평탄화 도구", Interactor.PlacementHint());
                 used += Press();
             }
             Assert.AreEqual(3, used);
@@ -550,7 +552,7 @@ namespace ProjectMine.Tests
             Assert.AreEqual(1, Inv.GetSlot(0).Count, "고른 칸의 개수가 줄었다");
             Assert.AreEqual(0, Bar.SelectedIndex, "쓰는 동안 선택이 풀렸다");
 
-            // 이미 평평한 칸: 고스트 초록 + 안내 "(이미 평평)", Q 는 편집·재메쉬 없이 "이미 평평하다"
+            // 이미 평평한 칸은 편집과 재메쉬 없이 "이미 평평하다"를 안내한다.
             int revision = World.Revision;
             LookAtFloor(cells[0]);
             Interactor.UpdateGhost();
@@ -598,41 +600,82 @@ namespace ProjectMine.Tests
             yield return null;
         }
 
-        // ── 5. 굴착을 시작하면 선택이 풀린다 ─────────────────────────────────
+        // ── 5. 실제 평탄화 입력 ─────────────────────────────────
 
         [UnityTest]
-        public IEnumerator 굴착을_시작하면_도구_선택이_풀리고_도구는_인벤에_남으며_다시_고르면_쓴다()
+        public IEnumerator 평탄화는_Q를_무시하고_우클릭_홀드로_이어지며_철거_중에는_작동하지_않는다()
         {
             BuildRoom();
             HoldTool();
-            var target = new Vector3Int(18, Floor, 15);
-            CellStage.HalfFill(World, target, 0.3f);
+            var first = new Vector3Int(15, Floor, 15);
+            var second = first + Vector3Int.right;
+            var third = second + Vector3Int.right;
+            foreach (var cell in new[] { first, second, third }) CellStage.HalfFill(World, cell, 0.3f);
             World.FlushDirtyChunks();
-            StandAt(target + Vector3Int.left * 4);
+            StandAt(first + Vector3Int.left * 2);
+            LookAtFloor(first);
+            Assert.AreEqual(first, Aimed());
+            int before = Interactor.flattenedCells;
+            int revision = World.Revision;
+            var settings = InputSystem.settings;
+            var previousBackground = settings.backgroundBehavior;
+            var previousEditorInput = settings.editorInputBehaviorInPlayMode;
+            settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            var mouse = InputSystem.AddDevice<Mouse>();
+            keyboard.MakeCurrent();
+            mouse.MakeCurrent();
+            Interactor.enabled = true;
+            try
+            {
+                void Right(bool down) => InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Right, down));
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Q));
+                yield return null;
+                LookAtFloor(second);
+                yield return null;
+                Assert.AreEqual(before, Interactor.flattenedCells);
+                Assert.AreEqual(revision, World.Revision);
+                Assert.AreEqual(0, Bar.SelectedIndex);
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
 
-            // 단단한 벽을 본다 → 곡괭이로 깎이기 시작하는 프레임에 도구 선택이 풀린다
-            Vector3Int wall = new Vector3Int(RoomMin.x + RoomSize.x, Floor, 15);
-            bootstrap.PlayerController.transform.position = new Vector3(wall.x - 2.5f, Floor + 0.02f, wall.z + 0.5f);
-            bootstrap.PlayerController.RestoreLook(90f, 0f);
-            Miner.Tick(false, 0f);
-            Assert.IsTrue(Miner.HasTarget && Miner.TargetBreakable, "무대: 깎을 수 있는 벽");
-            Assert.AreEqual(0, Bar.SelectedIndex);
-            Miner.Tick(true, 0.05f);
-            Assert.AreEqual(Hotbar.None, Bar.SelectedIndex, "굴착을 시작했는데 도구 선택이 안 풀렸다");
-            Assert.AreEqual(1, Inv.TotalCount(ItemType.Flattener), "도구가 사라졌다");
-            Interactor.UpdateGhost();
-            Assert.IsFalse(Yard.Ghost.Visible, "굴착 중인데 평탄화 고스트가 남았다");
+                LookAtFloor(first);
+                Right(true);
+                yield return null;
+                Assert.AreEqual(before + 1, Interactor.flattenedCells);
+                LookAtFloor(second);
+                yield return null;
+                Assert.AreEqual(before + 2, Interactor.flattenedCells);
+                Right(false);
+                yield return null;
 
-            // 다시 숫자키 → 쓴다
-            Assert.IsTrue(Interactor.SelectHotbar(0));
-            StandAt(target + Vector3Int.left * 4);
-            LookAtFloor(target);
-            Assert.AreEqual(1, Press());
-            Debug.Log("[검증] 굴착 시작 → 도구 선택 해제(도구는 인벤에 남음) → 다시 고르면 평탄화");
-            yield return null;
+                LookAtFloor(third);
+                Interactor.ToggleDemolitionMode();
+                Right(true);
+                yield return null;
+                Assert.IsTrue(Interactor.DemolitionMode);
+                Assert.AreEqual(before + 2, Interactor.flattenedCells);
+                Interactor.ToggleDemolitionMode();
+                yield return null;
+                Assert.AreEqual(before + 2, Interactor.flattenedCells, "철거에서 시작한 우클릭은 평탄화 홀드로 이어지지 않는다");
+                Right(false);
+                yield return null;
+                Right(true);
+                yield return null;
+                Assert.AreEqual(before + 3, Interactor.flattenedCells);
+                Assert.AreEqual(1, Inv.GetSlot(0).Count);
+            }
+            finally
+            {
+                Interactor.enabled = false;
+                InputSystem.RemoveDevice(mouse);
+                InputSystem.RemoveDevice(keyboard);
+                settings.backgroundBehavior = previousBackground;
+                settings.editorInputBehaviorInPlayMode = previousEditorInput;
+            }
         }
 
-        // ── 6. 비탈 무대와 Q 홀드 ────────────────────────────────────────────
+        // ── 6. 비탈 무대와 우클릭 홀드 ────────────────────────────────────────────
 
         const float SlopeStartX = 14.5f;
         const float Rise45 = 1f;
@@ -673,7 +716,7 @@ namespace ProjectMine.Tests
             AimRig.LookAt(bootstrap, new Vector3(x + 0.5f, SurfaceY(rise, x + 0.5f), 15.5f));
         }
 
-        /// <summary>첫 칸은 Q 를 누른 프레임(HandlePlace), 나머지는 Q 를 쥔 프레임(HandleContinuousPlace). 매번 겨눈 칸을 모아 돌려준다.</summary>
+        /// <summary>첫 칸은 우클릭을 누른 프레임, 나머지는 우클릭을 쥔 프레임이다.</summary>
         List<Vector3Int> SweepSlope(float rise, int fromX, int toX, int stepX)
         {
             var aimed = new List<Vector3Int>();
@@ -682,7 +725,7 @@ namespace ProjectMine.Tests
                 LookAtSlope(rise, x);
                 Interactor.TryGetPlan(out var plan);   // 고스트가 매 프레임 하는 계획 — 45° 히스테리시스 기억이 이걸로 이어진다
                 aimed.Add(plan.Cell);
-                if (x == fromX) Press(); else Interactor.HandleContinuousPlace();
+                if (x == fromX) Press(); else Interactor.HandleContinuousFlatten();
                 World.FlushDirtyChunks();
             }
             return aimed;
@@ -703,7 +746,7 @@ namespace ProjectMine.Tests
             HoldTool();
             var aimed = SweepSlope(Rise45, 15, 21, 1);
 
-            var sb = new StringBuilder("[검증] 45° 비탈 Q 홀드 (프레임마다 한 칸 쓸기): 겨눈 칸 ");
+            var sb = new StringBuilder("[검증] 45° 비탈 우클릭 홀드 (프레임마다 한 칸 쓸기): 겨눈 칸 ");
             foreach (var a in aimed) sb.Append(CellText(a)).Append(' ');
             sb.AppendLine().Append($"        계단 y(x=15..21): ");
             for (int x = 15; x <= 21; x++) sb.Append(StairY(x) - Floor).Append(' ');
@@ -747,7 +790,7 @@ namespace ProjectMine.Tests
             HoldTool();
             var aimed = SweepSlope(Rise29, 15, 22, 1);
 
-            var sb = new StringBuilder("[검증] 29° 비탈 Q 홀드: 겨눈 칸 ");
+            var sb = new StringBuilder("[검증] 29° 비탈 우클릭 홀드: 겨눈 칸 ");
             foreach (var a in aimed) sb.Append(CellText(a)).Append(' ');
             Debug.Log(sb.ToString());
 
@@ -785,7 +828,7 @@ namespace ProjectMine.Tests
             {
                 LookAtSlope(Rise45, x);
                 int before = Interactor.flattenedCells;
-                if (x == 15) Press(); else Interactor.HandleContinuousPlace();
+                if (x == 15) Press(); else Interactor.HandleContinuousFlatten();
                 World.FlushDirtyChunks();
                 perCall.Add(Interactor.flattenedCells - before);
             }
@@ -816,7 +859,7 @@ namespace ProjectMine.Tests
             for (int frame = 0; frame < 5; frame++)   // 카메라는 더 안 움직인다 (같은 자세로 호출만)
             {
                 int before = Interactor.flattenedCells;
-                Interactor.HandleContinuousPlace();
+                Interactor.HandleContinuousFlatten();
                 World.FlushDirtyChunks();
                 perFrame.Add(Interactor.flattenedCells - before);
             }
@@ -858,7 +901,7 @@ namespace ProjectMine.Tests
             for (int frame = 0; frame < 60; frame++)
             {
                 Miner.Tick(false, 0f);
-                Interactor.HandleContinuousPlace();
+                Interactor.HandleContinuousFlatten();
             }
             World.FlushDirtyChunks();
             int stillCells = Interactor.flattenedCells;
@@ -869,7 +912,7 @@ namespace ProjectMine.Tests
                 camera.SetPositionAndRotation(basePosition + Vector3.up * (frame % 2 == 0 ? 0.015f : -0.015f),
                                               baseRotation * Quaternion.Euler(0.2f * (frame % 2 == 0 ? 1 : -1), 0f, 0f));
                 Miner.Tick(false, 0f);
-                Interactor.HandleContinuousPlace();
+                Interactor.HandleContinuousFlatten();
             }
             World.FlushDirtyChunks();
             int jitterCells = Interactor.flattenedCells;
@@ -882,13 +925,13 @@ namespace ProjectMine.Tests
                 camera.SetPositionAndRotation(basePosition + Vector3.up * (frame % 2 == 0 ? 0.015f : -0.015f),
                                               baseRotation * Quaternion.Euler(0.2f * (frame % 2 == 0 ? 1 : -1), 0f, 0f));
                 Miner.Tick(false, 0f);
-                Interactor.HandleContinuousPlace();
+                Interactor.HandleContinuousFlatten();
             }
             World.FlushDirtyChunks();
             int marchCells = Interactor.flattenedCells;
 
-            Debug.Log($"[검증] 정지 카메라 폭주 방지 ({scene}, Q 쥐고 60프레임씩): 첫 칸 뒤 고정 {stillCells - 1}칸 추가 / 5cm·0.5° 아래 흔들림 {jitterCells - stillCells}칸 추가 / 대조군(문턱 0) {marchCells - jitterCells}칸 추가");
-            Assert.AreEqual(1, stillCells, $"{scene}: 고정 카메라로 Q 를 쥐었더니 칸이 더 다듬어졌다 (행진)");
+            Debug.Log($"[검증] 정지 카메라 폭주 방지 ({scene}, 우클릭 60프레임씩 홀드): 첫 칸 뒤 고정 {stillCells - 1}칸 추가 / 5cm·0.5° 아래 흔들림 {jitterCells - stillCells}칸 추가 / 대조군(문턱 0) {marchCells - jitterCells}칸 추가");
+            Assert.AreEqual(1, stillCells, $"{scene}: 고정 카메라로 우클릭을 쥐었더니 칸이 더 다듬어졌다");
             Assert.AreEqual(stillCells, jitterCells, $"{scene}: 문턱 아래 흔들림이 새 칸을 잡았다");
             Assert.GreaterOrEqual(marchCells - jitterCells, 1, $"{scene}: 대조군이 행진하지 않는다 — 무대가 폭주를 재현하지 못해 위 단언이 헐렁하다");
             yield return null;
@@ -929,7 +972,7 @@ namespace ProjectMine.Tests
             yield return null;
         }
 
-        // ── 7. 고스트 ↔ Q 일치, 머리 위 일부, 세이브, 비용 ───────────────────
+        // ── 7. 고스트와 우클릭 일치, 머리 위 일부, 세이브, 비용 ───────────────────
 
         [UnityTest]
         public IEnumerator 고스트가_초록이면_Q가_거부하지_않고_빨강이면_같은_사유로_거부한다()
@@ -959,7 +1002,7 @@ namespace ProjectMine.Tests
             World.FlushDirtyChunks();
 
             int green = 0, red = 0;
-            var sb = new StringBuilder("[검증] 고스트 ↔ Q 일치 (9칸, 8가지 모양)" + System.Environment.NewLine);
+            var sb = new StringBuilder("[검증] 고스트와 우클릭 일치 (9칸, 8가지 모양)" + System.Environment.NewLine);
             for (int i = 0; i < cells.Count; i++)
             {
                 var cell = cells[i];
@@ -978,14 +1021,14 @@ namespace ProjectMine.Tests
                 if (ghostGreen)
                 {
                     green++;
-                    Assert.IsTrue(changed == 1 || alreadyFlat, $"{CellText(ghostCell)} (모양 {i % kinds.Length}): 고스트는 초록인데 Q 가 아무것도 안 했다 — {Hud}");
+                    Assert.IsTrue(changed == 1 || alreadyFlat, $"{CellText(ghostCell)} (모양 {i % kinds.Length}): 고스트가 초록인데 우클릭으로 다듬지 못했다 — {Hud}");
                     Assert.IsFalse(Hud.Contains("다듬을 수 없다"), $"{CellText(ghostCell)}: 초록인데 거부 사유가 떴다 — {Hud}");
                 }
                 else
                 {
                     red++;
-                    Assert.AreEqual(0, changed, $"{CellText(ghostCell)} (모양 {i % kinds.Length}): 고스트는 빨강인데 Q 가 다듬었다");
-                    Assert.AreEqual(ghostReason, Hud, $"{CellText(ghostCell)}: 고스트 사유와 Q 사유가 다르다");
+                    Assert.AreEqual(0, changed, $"{CellText(ghostCell)} (모양 {i % kinds.Length}): 고스트가 빨강인데 우클릭으로 다듬었다");
+                    Assert.AreEqual(ghostReason, Hud, $"{CellText(ghostCell)}: 고스트 사유와 우클릭 사유가 다르다");
                 }
                 sb.AppendLine($"        {CellText(ghostCell)} 모양 {i % kinds.Length}: 고스트 {(ghostGreen ? "초록" : "빨강")} → {(ghostGreen ? (changed == 1 ? "다듬음" : "이미 평평") : $"거부 \"{ghostReason}\"")}");
             }
@@ -1056,7 +1099,7 @@ namespace ProjectMine.Tests
         public IEnumerator 광산_윗면_y0_칸의_긁힌_바닥도_도구로_다듬어_설치_판정을_넘는다_거짓_안내가_아니다()
         {
             // conveyor-machine 이 넘긴 열린 문제: 광산 윗면 칸의 Uneven 사유가 "평탄화 도구로 다듬을 수 있다" 인데 도구가 맵 밖이라며 거부했다.
-            // e4df62f 가 코어를 고쳤고(윗면 칸은 B0 를 0.75 로 맞춘다) 여기서는 입력 층 끝까지 — 겨누기 → 고스트 → Q → 설치 — 본다.
+            // 윗면 조준에서 우클릭 평탄화와 Q 설치까지 확인한다.
             HoldTool();
             var top = new Vector3Int(30, 0, 22);
             for (int column = 0; column < 4; column++) CellStage.Bump(World, top + Vector3Int.down, column, 1.15f);   // 윗면이 15cm 솟은 칸 (곡괭이가 긁은 윗면의 한 모양)
@@ -1083,7 +1126,7 @@ namespace ProjectMine.Tests
             Hold(ItemType.ConveyorStraight);
             Interactor.HandlePlace();
             Assert.IsTrue(Net.Has(top), $"다듬은 윗면 칸에 컨베이어가 안 놓였다 — {Hud}");
-            Debug.Log($"[검증] 광산 윗면(y=0) 칸: 15cm 솟음 {deviation:0.000}m(Uneven) → 도구 허용·고스트 초록 → Q 1칸 → 설치 판정 Ok → 컨베이어 설치 (거짓 안내 아님)");
+            Debug.Log($"[검증] 광산 윗면(y=0) 칸: 15cm 솟음 {deviation:0.000}m(Uneven) → 도구 허용·고스트 초록 → 우클릭 1칸 → 설치 판정 Ok → 컨베이어 설치");
             yield return null;
         }
 

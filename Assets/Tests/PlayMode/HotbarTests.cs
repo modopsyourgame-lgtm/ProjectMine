@@ -1002,7 +1002,7 @@ namespace ProjectMine.Tests
             Assert.IsTrue(Inv.GetSlot(4).IsReserved, "회색 0 칸이 빈 칸으로 돌아왔다");
         }
 
-        // ── 11. 맨손 — 같은 숫자키 두 번 / 굴착 시작이 설치물 선택을 푼다 ────────────────
+        // ── 11. 맨손과 굴착 도구 선택 ────────────────
 
         [UnityTest]
         public IEnumerator 같은_숫자키를_다시_누르면_맨손이_되고_고스트와_안내가_사라진다()
@@ -1070,66 +1070,55 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 굴착을_시작하면_설치물_선택이_풀리고_곡괭이는_그대로다()
+        public IEnumerator 핫바의_곡괭이와_드릴만_좌클릭으로_캐고_다른_칸은_안내와_선택을_남긴다()
         {
-            bootstrap.Pickaxes.Restore(new[] { PickaxeTier.Steel }, PickaxeTier.Steel);   // 1번 칸에 강철
-            Hold(1, ItemType.ConveyorStraight, 5);
-            var cell = Cell(30, TestDepth, 30);
-            StandAt(cell, Facing.North);   // 바닥 블록(돌)을 조준 — 강철로 캘 수 있다
-            Assert.IsTrue(bootstrap.Miner.HasTarget && bootstrap.Miner.TargetBreakable, "무대: 캘 수 있는 블록을 조준하지 못했다");
-            Interactor.UpdateGhost();
-            bool ghostBefore = Yard.Ghost.Visible;
+            var miner = bootstrap.Miner;
+            var stage = new MiningRig.Stage(bootstrap, BlockType.WeakStone, -7f);
+            stage.Aim(stage.EyeAt(3f));
+            Inv.SetSlot(0, ItemType.WoodPickaxe, 1);
+            Inv.SetSlot(1, ItemType.ConveyorStraight, 5);
+            Inv.SetSlot(2, ItemType.Flattener, 1);
+            Inv.SetSlot(3, ItemType.CopperOre, 3);
+            Inv.SetSlot(4, ItemType.Drill, 1);
+            bootstrap.Pickaxes.Equip(PickaxeTier.Drill);
+            miner.TickInput(false, false, 0f);
+            Assert.IsTrue(miner.HasTarget && miner.TargetBreakable);
 
-            // 못 캐는 상태(맨손)로 클릭 → 굴착이 시작되지 않으니 선택도 그대로
-            bootstrap.Miner.Unequip();
-            bootstrap.Miner.Tick(true, 0.05f);
-            int afterBareClick = Bar.SelectedIndex;
-            bootstrap.Miner.pickaxe = PickaxeTier.Steel;
-            bootstrap.Miner.Tick(false, 0f);
+            int startTicks = miner.CarveTickCount;
+            int startRevision = World.Revision;
+            foreach (int slot in new[] { Hotbar.None, 1, 2, 3, 5 })
+            {
+                if (slot == Hotbar.None) Bar.Deselect();
+                else Bar.Select(slot);
+                miner.TickInput(true, true, 0.1f);
+                Assert.AreEqual(slot, Bar.SelectedIndex);
+                Assert.AreEqual(startTicks, miner.CarveTickCount);
+                Assert.AreEqual(startRevision, World.Revision);
+                StringAssert.Contains("곡괭이 또는 드릴", bootstrap.Hud.BlockerText);
+                miner.TickInput(false, false, 0f);
+            }
 
-            // 좌클릭으로 굴착 시작 → 설치물 선택 해제, 곡괭이 장착은 유지, 진행도는 계속 오른다
-            bootstrap.Miner.Tick(true, 0.05f);
-            int afterDig = Bar.SelectedIndex; var equipped = bootstrap.Pickaxes.Equipped; bool minerHas = bootstrap.Miner.HasPickaxe;
-            float p1 = bootstrap.Miner.Progress01;
-            bootstrap.Miner.Tick(true, 0.05f);
-            float p2 = bootstrap.Miner.Progress01;
-            Interactor.UpdateGhost();
-            bool ghostAfter = Yard.Ghost.Visible;
-
-            // 곡괭이 칸을 고른 채 굴착 → 설치물이 아니므로 선택이 남는다
-            bootstrap.Miner.Tick(false, 0f);
             Bar.Select(0);
-            bootstrap.Miner.Tick(true, 0.05f);
-            int pickaxeSlotAfterDig = Bar.SelectedIndex;
+            bootstrap.Pickaxes.Equip(PickaxeTier.Drill);
+            miner.TickInput(true, true, 0.1f);
+            Assert.AreEqual(PickaxeTier.Wood, miner.pickaxe, "장착 기록보다 고른 칸의 도구로 캔다");
+            Assert.Greater(miner.CarveTickCount, startTicks);
+            Assert.AreEqual(0, Bar.SelectedIndex);
+            miner.TickInput(false, false, 0f);
 
-            // 광석 칸을 고른 채 굴착 → 그대로
-            bootstrap.Miner.Tick(false, 0f);
-            Inv.SetSlot(2, ItemType.CopperOre, 3); Bar.Select(2);
-            bootstrap.Miner.Tick(true, 0.05f);
-            int oreSlotAfterDig = Bar.SelectedIndex;
-
-            Debug.Log($"[검증] 굴착 시작 = 설치물 선택 해제\n" +
-                      $"        2번(직진) 고르고 바닥 조준: 고스트={ghostBefore}\n" +
-                      $"        맨손으로 클릭(굴착 안 됨): 고른 칸 {afterBareClick + 1}번 (그대로)\n" +
-                      $"        강철로 클릭(굴착 시작): SelectedIndex={afterDig}, 장착 {equipped}, 미너 곡괭이={minerHas}, 진행 {p1:0.00}→{p2:0.00}, 고스트={ghostAfter}\n" +
-                      $"        곡괭이 칸(1번) 고르고 굴착: {pickaxeSlotAfterDig + 1}번 유지 / 광석 칸(3번) 고르고 굴착: {oreSlotAfterDig + 1}번 유지");
-
-            Assert.IsTrue(ghostBefore);
-            Assert.AreEqual(1, afterBareClick, "굴착이 시작되지 않았는데 선택이 풀렸다");
-            Assert.AreEqual(Hotbar.None, afterDig, "굴착을 시작했는데 설치물 선택이 안 풀렸다");
-            Assert.AreEqual(PickaxeTier.Steel, equipped, "굴착 시작에 곡괭이 장착이 풀렸다");
-            Assert.IsTrue(minerHas);
-            Assert.Greater(p2, p1, "선택이 풀리면서 굴착이 멈췄다");
-            Assert.IsFalse(ghostAfter, "굴착 중인데 고스트가 남아 있다");
-            Assert.AreEqual(0, pickaxeSlotAfterDig, "곡괭이 칸은 굴착해도 선택이 남아야 한다");
-            Assert.AreEqual(2, oreSlotAfterDig, "광석 칸은 설치 상태가 아니므로 그대로여야 한다");
+            Bar.Select(4);
+            int pickaxeTicks = miner.CarveTickCount;
+            miner.TickInput(true, true, 0.1f);
+            Assert.AreEqual(PickaxeTier.Drill, miner.pickaxe);
+            Assert.Greater(miner.CarveTickCount, pickaxeTicks);
+            Assert.AreEqual(4, Bar.SelectedIndex);
             yield return null;
         }
 
         [UnityTest]
-        public IEnumerator 못_깎는_클릭은_굴착_시작이_아니라서_설치물_선택이_안_풀리고_깎을_수_있는_곳에서만_풀린다()
+        public IEnumerator 굴착_코어는_깎을_수_있는_곳에서만_시작_이벤트를_보낸다()
         {
-            // B-1: MiningStarted 는 "깎이기 시작할 때" 만 난다 — 맨손·티어 부족·광맥·인벤 가득 광석을 눌러도 안 난다. 핫바가 이걸 듣고 설치물 선택을 푼다.
+            // 재질과 인벤 제약은 물리 입력에서 분리한 굴착 틱으로 확인한다.
             var miner = bootstrap.Miner;
             var stage = new MiningRig.Stage(bootstrap, BlockType.WeakStone, -7f);
             Hold(1, ItemType.ConveyorStraight, 5);   // 2번 칸을 고른다 (설치물)
@@ -1188,7 +1177,7 @@ namespace ProjectMine.Tests
             Assert.AreEqual(0, full, "인벤 가득 광석 클릭에 MiningStarted 가 났다");
             Assert.AreEqual(1, fullSel);
             Assert.AreEqual(1, started, "깎을 수 있는 곳을 누르면 시작이 한 번 나야 한다");
-            Assert.AreEqual(Hotbar.None, Bar.SelectedIndex, "깎이기 시작했는데 설치물 선택이 안 풀렸다");
+            Assert.AreEqual(1, Bar.SelectedIndex, "굴착 틱이 핫바 선택을 바꿨다");
             Assert.Greater(progress1, 0f);
             Assert.Greater(progress2, progress1, "깎는 동안 진행률이 늘어야 한다");
             yield return null;

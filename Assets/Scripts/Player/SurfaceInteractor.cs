@@ -160,7 +160,7 @@ namespace ProjectMine.Player
                 // 화면 아래쪽(핫바 위)에 붙어 둘 다 패널 뒤로 비쳐 보이므로 모달이 열린 동안은 감춘다.
                 HideWorldPrompts();
                 // 쥔 채로 패널을 열었다 닫으면 그 사이 시선이 어디로 갔는지 모른다 — 홀드 사슬을 끊는다.
-                ReleasePlaceHold();
+                EndFlattenInput();
                 return;
             }
 
@@ -175,7 +175,7 @@ namespace ProjectMine.Player
             if (riding)
             {
                 // 고스트·"설치 (Q)" 안내가 그대로 따라다니면 Q 가 죽은 것과 어긋난다 — 모달이 열린 때와 같이 감춘다.
-                ReleasePlaceHold();
+                EndFlattenInput();
                 SetDemolitionMode(false);
                 if (ghost != null) ghost.Hide();
                 if (hud != null) hud.HideHold();
@@ -210,31 +210,37 @@ namespace ProjectMine.Player
                 return;
             }
 
+            if (keyboard != null && keyboard.xKey.wasPressedThisFrame) ToggleDemolitionMode();
+            var placementMouse = Mouse.current;
+            if (FlattenSelected)
+            {
+                if (DemolitionMode || placementMouse == null || !placementMouse.rightButton.isPressed) EndFlattenInput();
+                else if (placementMouse.rightButton.wasPressedThisFrame)
+                {
+                    flattenInputHeld = true;
+                    HandleFlatten();
+                }
+                else if (flattenInputHeld) HandleContinuousFlatten();
+            }
+            else
+            {
+                if (flattenInputHeld) EndFlattenInput();
+                if (keyboard != null && keyboard.qKey.wasPressedThisFrame) HandlePlace();
+                else if (keyboard != null && !DemolitionMode && keyboard.qKey.isPressed) HandleContinuousPlace();
+                else ReleasePlaceHold();
+            }
             if (keyboard != null)
             {
-                if (keyboard.xKey.wasPressedThisFrame) ToggleDemolitionMode();
-
-                // Q 는 철거 모드 중에도 누른 순간엔 살아 있다 — HandlePlace 가 모드를 끄고 이어서 놓는다(주의 항목).
-                // 모드 중엔 홀드(누르고 있기)로는 안 놓인다 — 누른 "순간" 만 넘어간다.
-                if (keyboard.qKey.wasPressedThisFrame) HandlePlace();
-                else if (!DemolitionMode && keyboard.qKey.isPressed) HandleContinuousPlace();
-                else if (!keyboard.qKey.isPressed) ReleasePlaceHold();
-
                 if (!DemolitionMode && keyboard.rKey.wasPressedThisFrame) HandleRotate();
-
                 HandleHotbarKeys(keyboard);
             }
 
-            if (DemolitionMode)
+            if (DemolitionMode && placementMouse != null)
             {
-                var mouse = Mouse.current;
-                if (mouse != null)
-                {
-                    bool shiftHeld = keyboard != null && (keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed);
-                    if (shiftHeld) HandleDemolitionSweep();
-                    if (mouse.leftButton.wasPressedThisFrame) HandleDemolitionClick();   // 대상이 없으면 아무 일도 없다 — 모드도 굴착도 그대로다
-                    if (mouse.rightButton.wasPressedThisFrame) HandleDemolitionCancel();
-                }
+                bool shiftHeld = keyboard != null && (keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed);
+                if (shiftHeld) HandleDemolitionSweep();
+                if (placementMouse.leftButton.wasPressedThisFrame) HandleDemolitionClick();
+                if (placementMouse.rightButton.wasPressedThisFrame) HandleDemolitionCancel();
             }
 
             HandleMouseWheel();
@@ -439,7 +445,8 @@ namespace ProjectMine.Player
         {
             if (hotbar == null) return;
             SetDemolitionMode(false);
-            hotbar.Step(direction);
+            bool wasFlatten = FlattenSelected;
+            if (hotbar.Step(direction) && (wasFlatten || FlattenSelected)) EndFlattenInput();
         }
 
         /// <summary>
@@ -451,7 +458,10 @@ namespace ProjectMine.Player
         {
             if (hotbar == null) return false;
             SetDemolitionMode(false);
-            return hotbar.Toggle(index);
+            bool wasFlatten = FlattenSelected;
+            bool changed = hotbar.Toggle(index);
+            if (changed && (wasFlatten || FlattenSelected)) EndFlattenInput();
+            return changed;
         }
 
         /// <summary>
@@ -466,6 +476,8 @@ namespace ProjectMine.Player
             explicitNoticeUntil = Time.unscaledTime + noticeHoldSeconds;
             noticeOverHintsUntil = overHints ? explicitNoticeUntil : -1f;
         }
+
+        internal void ShowMiningToolRequired() => Notice("핫바에서 곡괭이 또는 드릴을 고르면 캘 수 있다", overHints: true);
 
         [Tooltip("Q/X 를 눌렀을 때의 거부 사유를 상시 안내가 지우지 않고 남겨 두는 시간(초). 다른 안내가 생기면 그것이 대신한다.")]
         public float noticeHoldSeconds = 1.5f;
@@ -1302,7 +1314,7 @@ namespace ProjectMine.Player
         /// </summary>
         public void HandlePlace()
         {
-            if (yard == null) return;
+            if (yard == null || FlattenSelected) return;
             if (controller != null && controller.IsRiding) return;
             if (DemolitionMode) SetDemolitionMode(false);   // Q 를 누르면 설치로 넘어간 것 — 모드를 풀고 이어서 놓는다 (주의 항목)
 
@@ -1323,8 +1335,7 @@ namespace ProjectMine.Player
 
             // 누른 프레임의 칸을 홀드 사슬의 씨앗으로 심는다 — 거부된 칸(이미 벨트가 있는 라인 끝)이라도.
             // 다음 프레임에 시선이 몇 칸 뛰어 있으면 그 사이를 채워야 하기 때문이다.
-            // 평탄화 도구도 홀드로 칸을 쓸어 가므로(계단) 누른 칸이 씨앗이다. 거부된 칸(광맥 위 등)이라도 — 다음 프레임에 시선이 뛰어 있으면 사이를 채운다.
-            if ((plan.Pick.Kind == PlaceableKind.Conveyor || plan.Pick.Kind == PlaceableKind.Rail || plan.Pick.Kind == PlaceableKind.Flattener) && plan.HasCell) SeedPlaceHold(plan.Cell);
+            if ((plan.Pick.Kind == PlaceableKind.Conveyor || plan.Pick.Kind == PlaceableKind.Rail) && plan.HasCell) SeedPlaceHold(plan.Cell);
             else ReleasePlaceHold();
 
             if (plan.Stock <= 0)
@@ -1387,9 +1398,6 @@ namespace ProjectMine.Player
                     yard.InstallCombiner(plan.Cell, heldSlot);
                     break;
 
-                case PlaceableKind.Flattener:
-                    UseFlattener(plan);   // 소모하지 않는다 — heldSlot 을 안 쓴다
-                    break;
 
                 case PlaceableKind.Vehicle:
                     // 핫바 칸에서 아이템 한 개를 소비하고 조준한 점에 시선 방향으로 놓는다. 판정은 plan 이 이미 끝냈다(같은 CanInstall).
@@ -1431,9 +1439,7 @@ namespace ProjectMine.Player
         /// </summary>
         public void HandleContinuousPlace()
         {
-            if (yard == null) return;
-            // 평탄화 도구는 컨베이어망이 없어도 쓴다 — 컨베이어 쪽 검사보다 먼저 가른다.
-            if (hotbar != null && hotbar.TryGetPlaceable(out var held) && held.Kind == PlaceableKind.Flattener) { HandleContinuousFlatten(); return; }
+            if (yard == null || FlattenSelected) return;
             if (yard.Conveyors == null) return;
             if (!TryGetPlan(out var plan)) { ReleasePlaceHold(); return; }
             if (plan.Pick.Kind == PlaceableKind.Rail) { HandleContinuousRail(plan); return; }
@@ -1701,7 +1707,7 @@ namespace ProjectMine.Player
             pendingRemovals.Clear();   // 모드를 나가면 흔들리던 것도 취소된다 — 없던 일이 된다(주의 항목과 같은 원칙)
             if (on)
             {
-                ReleasePlaceHold();
+                EndFlattenInput();
                 noticeOverHintsUntil = -1f;   // 철거 상태 안내가 하차·낙하 사유에 가려지지 않게
             }
             else
@@ -2097,14 +2103,21 @@ namespace ProjectMine.Player
 
         Vector3Int placeSeed;
         bool hasPlaceSeed;
+        bool flattenInputHeld;
         readonly System.Collections.Generic.List<Vector3Int> betweenCells = new System.Collections.Generic.List<Vector3Int>();
 
         void SeedPlaceHold(Vector3Int cell) { placeSeed = cell; hasPlaceSeed = true; }
 
+        void EndFlattenInput()
+        {
+            flattenInputHeld = false;
+            ReleasePlaceHold();
+        }
+
         /// <summary>
-        /// Q 를 놓았다(또는 사슬이 끊겼다). 다음 홀드는 새로 시작한다. 테스트가 홀드 사이에 부른다.
+        /// Q나 평탄화 우클릭을 놓았거나 사슬이 끊겼다. 다음 칸은 새 사슬에서 시작한다.
         /// 평탄화 홀드의 대기열과 "마지막으로 칸을 끝낸 카메라 자세" 도 같이 잊는다 — 새 홀드는 첫 칸부터 다시 센다.
-        /// (45° 비탈 히스테리시스의 직전 칸은 안 잊는다: 이 함수는 Q 를 안 쥔 매 프레임 불리는데, 고스트도 그 기억으로 흔들림을 거른다.)
+        /// 45° 비탈 히스테리시스의 직전 칸은 고스트도 쓰므로 유지한다.
         /// </summary>
         public void ReleasePlaceHold()
         {
@@ -2141,8 +2154,9 @@ namespace ProjectMine.Player
         // ── 평탄화 도구 (B-2) ─────────────────────────────────────────────────
         //
         // 핫바에서 고르고 Q 로 쓴다 (소모하지 않는다). **고른 칸이 곧 쓰는 것**이라(SPEC 13장) 설치물과 같은 계통(TryGetPlan → 안내 · 고스트 · Q · Q 홀드)을 탄다.
-        // 판정은 TerrainFlattener.Plan 하나라 "고스트가 초록인데 Q 가 거부한다" 가 생기지 않는다. 좌클릭은 굴착 그대로다 —
-        // 파기 시작하면 설치물처럼 선택이 풀린다(Hotbar.DeselectPlaceable). 평탄화는 즉시 적용이다 (TerrainFlattener.SecondsPerWork == 0 — 이 입력 층은 그 스위치를 읽지 않는다).
+        // 고스트와 우클릭은 TerrainFlattener.Plan을 공유한다. 평탄화는 즉시 적용이다.
+        bool FlattenSelected => hotbar != null && hotbar.Current.Type == ItemType.Flattener;
+        bool CanUseFlattenInput => FlattenSelected && !DemolitionMode && !ModalOpen && (controller == null || !controller.IsRiding);
 
         /// <summary>지상 평면(x&lt;0 프리미티브 박스)을 겨눴다 — 밀도 지형이 아니라 다듬을 게 없다.</summary>
         public const string FlattenGroundReason = "지상은 다듬을 수 없다";
@@ -2155,12 +2169,12 @@ namespace ProjectMine.Player
 
         public const string FlattenAlreadyFlatNotice = "이미 평평하다";
 
-        [Tooltip("Q 홀드 평탄화가 한 프레임에 실제로 지형을 바꾸는 칸 수 상한 — 넘치는 칸은 다음 프레임으로 미룬다. 기본 4 = 계단 보간이 한 프레임에 낼 수 있는 최대 칸 수(사이 3 + 지금 1, sweepFillMaxCells=4)라 " +
+        [Tooltip("우클릭 홀드 평탄화가 한 프레임에 실제로 지형을 바꾸는 칸 수 상한 — 넘치는 칸은 다음 프레임으로 미룬다. 기본 4 = 계단 보간이 한 프레임에 낼 수 있는 최대 칸 수(사이 3 + 지금 1, sweepFillMaxCells=4)라 " +
                  "기본 설정에서는 걸리지 않고, sweepFillMaxCells 를 키워도 프레임 비용이 늘지 않게 막는다. 실측(깊이 20 단단한 돌 속 가로 한 줄, 청크 경계 걸침, 재메쉬 포함): " +
                  "비용은 칸 수가 아니라 건드린 청크 수에 비례한다 — 1~3칸 청크 4개 0.6ms / 4~8칸 청크 8개 1.1~1.3ms. 칸 하나 최악 3.3ms(S1, 병렬 CPU 경합 중 측정)를 청크 수 비율로 늘려도 4칸 < 7ms.")]
         public int flattenMaxCellsPerFrame = 4;
 
-        [Tooltip("Q 홀드 평탄화: 칸을 하나 끝낸 뒤 카메라가 이 거리(m) 안에서 그대로면 새 칸을 안 잡는다 (고정 카메라로 Q 를 쥐면 레이가 더 먼 면을 맞혀 사거리 끝까지 행진하는 폭주 방지).")]
+        [Tooltip("우클릭 홀드 평탄화: 칸을 하나 끝낸 뒤 카메라가 이 거리(m) 안에서 그대로면 새 칸을 안 잡는다.")]
         public float flattenHoldMoveMeters = 0.05f;
 
         [Tooltip("위와 같다 — 카메라 회전 한계(도).")]
@@ -2297,7 +2311,26 @@ namespace ProjectMine.Player
             return (j0 - lowest) * WorldSettings.SampleSize;
         }
 
-        /// <summary>Q 한 번 — 조준 칸을 다듬는다. 판정은 <see cref="TryGetPlan"/> 이 이미 끝냈다 (<see cref="HandlePlace"/> 가 재고·허용을 걸렀다).</summary>
+        /// <summary>평탄화 우클릭 시작. 거부된 칸도 홀드 보간의 시작점으로 기억한다.</summary>
+        public void HandleFlatten()
+        {
+            if (!CanUseFlattenInput || !TryGetPlan(out var plan)) return;
+            if (plan.HasCell) SeedPlaceHold(plan.Cell);
+            else ReleasePlaceHold();
+
+            if (plan.Stock <= 0)
+            {
+                Notice($"{plan.Pick.DisplayName} {OutOfStockHint(plan.Pick)}");
+                return;
+            }
+            if (!plan.Allowed)
+            {
+                Notice(plan.Reason ?? "여기는 다듬을 수 없다");
+                return;
+            }
+            UseFlattener(plan);
+        }
+
         void UseFlattener(in PlacePlan plan)
         {
             var flatten = plan.Flatten;
@@ -2320,16 +2353,16 @@ namespace ProjectMine.Player
         }
 
         /// <summary>
-        /// Q 홀드 (평탄화). 컨베이어 홀드와 같은 감각 — 조준이 지나가는 칸마다 다듬는다. 다른 점:
+        /// 우클릭 홀드. 조준이 지나가는 칸마다 다듬는다.
         ///  1) **계단 보간** — 직전 칸과 지금 칸이 2~<see cref="sweepFillMaxCells"/> 칸 떨어져 있으면 사이 칸의 높이를 칸마다 선형 보간해 채운다 (<see cref="CollectBetweenFlatten"/>).
         ///  2) **프레임당 상한** — 실제로 지형을 바꾸는 칸이 <see cref="flattenMaxCellsPerFrame"/> 를 넘으면 나머지는 다음 프레임으로 미룬다.
         ///  3) **정지 카메라 폭주 방지** — 칸을 끝낸 뒤 카메라가 안 움직였으면 새 칸을 안 잡는다. 안 그러면 평탄화가 비운 자리 너머의 더 먼 면을 레이가 맞혀
         ///     사거리 끝까지 한 칸씩 행진한다.
         /// 막힌 칸(광맥 · 설치물 · 서 있는 자리 …)과 이미 평평한 칸은 조용히 건너뛴다 — 컨베이어 보간과 같은 정책이다. 조준을 잃거나 지상·경사로를 보면 사슬이 끊긴다.
         /// </summary>
-        void HandleContinuousFlatten()
+        public void HandleContinuousFlatten()
         {
-            if (world == null) return;
+            if (world == null || !CanUseFlattenInput) return;
             if (!TryGetPlan(out var plan) || !plan.HasCell || plan.Flatten == null) { ReleasePlaceHold(); return; }
 
             // 대기열은 카메라가 정지해 있어도 비운다 (이미 잡은 칸이다). 새 칸을 잡는 것만 카메라가 움직였을 때다.
@@ -2444,7 +2477,7 @@ namespace ProjectMine.Player
         }
 
         /// <summary>
-        /// 평탄화 도구를 들고 쓸 수 있는 칸을 겨눴을 때의 상시 안내. 방금 쓴 결과가 남아 있으면 그것, 아니면 "[Q] 평탄화 도구" 에 무엇이 일어날지를 괄호로
+        /// 평탄화 도구를 들고 쓸 수 있는 칸을 겨눴을 때의 상시 안내. 방금 쓴 결과가 남아 있으면 그것, 아니면 "[우클릭] 평탄화 도구" 에 무엇이 일어날지를 괄호로
         /// (이미 평평 · 광석 +n · 머리 위 일부를 못 비움). 문구는 값이 바뀔 때만 만든다 — 프레임마다 도는 경로라 할당이 없어야 한다.
         /// </summary>
         string FlattenAllowedHint(FlattenPlan flatten)
@@ -2461,11 +2494,11 @@ namespace ProjectMine.Player
             {
                 flattenHintKey = key;
                 string name = ItemDatabase.DisplayName(ItemType.Flattener);
-                if (already) flattenHintText = $"[Q] {name} (이미 평평)";
-                else if (ore > 0 && limited) flattenHintText = $"[Q] {name} (광석 +{ore} · {FlattenHeadroomReason})";
-                else if (ore > 0) flattenHintText = $"[Q] {name} (광석 +{ore})";
-                else if (limited) flattenHintText = $"[Q] {name} ({FlattenHeadroomReason})";
-                else flattenHintText = $"[Q] {name}";
+                if (already) flattenHintText = $"[우클릭] {name} (이미 평평)";
+                else if (ore > 0 && limited) flattenHintText = $"[우클릭] {name} (광석 +{ore} · {FlattenHeadroomReason})";
+                else if (ore > 0) flattenHintText = $"[우클릭] {name} (광석 +{ore})";
+                else if (limited) flattenHintText = $"[우클릭] {name} ({FlattenHeadroomReason})";
+                else flattenHintText = $"[우클릭] {name}";
             }
             return flattenHintText;
         }

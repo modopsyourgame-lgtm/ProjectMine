@@ -26,7 +26,7 @@ namespace ProjectMine.World
         Combiner,  // 조합기 (2d-2)
         Minecart,  // 레일 칸에만, 한 대 (SPEC 4-1)
         Unloader,  // 언로더 (2e-2 후속, SPEC 19장) — 붙은 저장고 → 앞쪽 컨베이어. 방향이 있다(R 로 돌린다)
-        Flattener, // 평탄화 도구 (B-2) — 놓는 게 아니라 Q 로 쓴다: 조준 칸의 바닥을 채우고 위를 비운다. 소모하지 않는다. 지형 판정은 TerrainFlattener 가 한다
+        Flattener, // 평탄화 도구 (B-2). 우클릭으로 조준 칸의 바닥을 채우고 위를 비운다. 소모하지 않는다.
         Vehicle,   // 차량 (3단계, SPEC 22장) — Variant = VehicleKind (ATV / 소형 트럭 / 대형 트럭). 칸이 아니라 조준한 점에 놓는다(VehicleYard), 종류당 한 대. 판정은 VehicleYard.CanInstall
     }
 

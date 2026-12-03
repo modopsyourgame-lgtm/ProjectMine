@@ -134,7 +134,7 @@ namespace ProjectMine.Player
 
         /// <summary>
         /// 깎기가 **시작되는** 프레임에 한 번 — 좌클릭을 쥔 채 깎을 수 있는 곳을 조준해 깎이기 시작할 때.
-        /// 못 깎는 곳(맨손·등급 부족·암반·광맥·인벤 가득)을 눌러도 나지 않는다. 핫바가 이걸 듣고 설치물 선택을 푼다(SPEC 13장).
+        /// 못 깎는 곳(맨손·등급 부족·암반·광맥·인벤 가득)을 눌러도 나지 않는다.
         /// </summary>
         public event System.Action MiningStarted;
 
@@ -150,8 +150,12 @@ namespace ProjectMine.Player
 
         bool groundBlockerResolved;
 
-        /// <summary>참이면 좌클릭을 무시한다 (레일 위 수레를 타는 동안). GameBootstrap 이 넣어준다.</summary>
+        /// <summary>참이면 모드에서 굴착 입력을 받지 않는다.</summary>
         public System.Func<bool> InputLocked { get; set; }
+        /// <summary>선택한 도구를 준비하고 굴착 입력을 받을 수 있는지 돌려준다.</summary>
+        public System.Func<bool> PrepareInputTool { get; set; }
+        /// <summary>도구가 없는 상태에서 새로 좌클릭한 경우의 안내.</summary>
+        public System.Action InputToolRequired { get; set; }
 
         /// <summary>캔 광석이 들어갈 인벤토리. GameBootstrap 이 넣어준다. null 이면 자리 제한 없이 깎는다.</summary>
         public Inventory Inventory { get; set; }
@@ -245,12 +249,20 @@ namespace ProjectMine.Player
             if (debugTierHotkeys) HandleTierHotkeys();
 
             var mouse = Mouse.current;
-            bool mineHeld = mouse != null
-                            && mouse.leftButton.isPressed
-                            && Cursor.lockState == CursorLockMode.Locked
-                            && !(InputLocked != null && InputLocked());
+            bool hasPointer = mouse != null && Cursor.lockState == CursorLockMode.Locked;
+            TickInput(hasPointer && mouse.leftButton.isPressed, hasPointer && mouse.leftButton.wasPressedThisFrame, Time.deltaTime);
+        }
 
-            Tick(mineHeld, Time.deltaTime);
+        /// <summary>좌클릭 입력을 현재 모드와 도구 선택으로 거른 뒤 굴착 틱에 전달한다.</summary>
+        public void TickInput(bool held, bool pressed, float deltaTime)
+        {
+            bool mineHeld = held && !(InputLocked?.Invoke() ?? false);
+            if (mineHeld && PrepareInputTool != null && !PrepareInputTool())
+            {
+                if (pressed) InputToolRequired?.Invoke();
+                mineHeld = false;
+            }
+            Tick(mineHeld, deltaTime);
         }
 
         /// <summary>입력에서 분리해 뒀기 때문에 테스트에서 마우스 없이 직접 호출할 수 있다.</summary>
