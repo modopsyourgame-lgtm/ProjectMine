@@ -59,8 +59,7 @@ namespace ProjectMine.Tests
         }
 
         Vector3Int Cell(int x, int depth, int z) => new Vector3Int(x, WorldSettings.YOfDepth(depth), z);
-        void Carve(Vector3Int c) => World.SetBlock(c.x, c.y, c.z, BlockType.Air);
-        void Carve2(Vector3Int c) { Carve(c); Carve(c + Vector3Int.up); }
+        void Carve2(Vector3Int c) => CellStage.ClearColumn(World, c);
 
         /// <summary>수레를 레일 칸에 설치한다 (인벤 → 레일, 게임과 같은 경로). 놓여 있으면 먼저 걷는다.</summary>
         void PlaceCartOn(Vector3Int railCell)
@@ -160,22 +159,21 @@ namespace ProjectMine.Tests
         public IEnumerator 경사_레일_넷을_오르고_내려온다_높이가_단조롭다()
         {
             // 계단: 깊이 6 → 2 로 4칸 오른다. 경사 i 는 (30, y+i, 21+i) — 한 칸 앞으로 갈 때마다 한 블록 오른다.
-            // 경사 i 의 앞 칸(30, y+i, 22+i)은 고체(디딤)이고 그 위가 경사 i+1 이다.
+            // 경사 i 의 앞 칸(30, y+i, 22+i)은 고체(디딤)이고 그 위가 경사 i+1 이다. 정적 스테이징(CellStage.StairUp): 걷는 칸을 비우고 각 칸 바로 아래를 정수 평면 바닥으로 채운다.
             var start = Cell(30, TestDepth, 20);
             Carve2(start);
             Assert.IsTrue(Rails.Place(start, RailKind.Flat, Facing.North));
             var cells = new List<Vector3Int> { start };
+            var walk = CellStage.StairUp(World, start + Facing.North.Delta(), Facing.North, 4);   // 경사 4 + 꼭대기 1
             for (int i = 0; i < 4; i++)
             {
-                var ramp = new Vector3Int(30, start.y + i, 21 + i);
-                Carve2(ramp);
-                var stepBlock = ramp + Facing.North.Delta();      // 디딤 (고체 유지) = 다음 칸의 지지
-                World.SetBlock(stepBlock.x, stepBlock.y, stepBlock.z, BlockType.WeakStone);
-                Carve2(stepBlock + Vector3Int.up);                // 다음 칸(경사 또는 꼭대기 평 레일)
+                var ramp = walk[i];
+                Assert.AreEqual(new Vector3Int(30, start.y + i, 21 + i), ramp);
                 Assert.IsTrue(Rails.Place(ramp, RailKind.Ramp, Facing.North), $"경사 {i}: {Reason(ramp, RailKind.Ramp, Facing.North)}");
                 cells.Add(ramp);
             }
-            var top = new Vector3Int(30, start.y + 4, 25);
+            var top = walk[4];
+            Assert.AreEqual(new Vector3Int(30, start.y + 4, 25), top);
             Assert.IsTrue(Rails.Place(top, RailKind.Flat, Facing.North), Reason(top, RailKind.Flat, Facing.North));
             cells.Add(top);
             World.FlushDirtyChunks();
@@ -228,6 +226,7 @@ namespace ProjectMine.Tests
         public IEnumerator 입구_경사로_레일을_내려갔다_올라온다()
         {
             int z = (int)SurfaceWorld.LaneZ;
+            // 맨 트렌치 그대로 — 표면 추종 레일은 경사로 박스가 받쳐 지형 판정에서 면제다 (스테이징 없음)
             var top = new Vector3Int(SurfaceWorld.TrenchStartX - 1, 0, z);
             Assert.IsTrue(Rails.Place(top, RailKind.Flat, Facing.East), Reason(top, RailKind.Flat, Facing.East));
             for (int x = SurfaceWorld.TrenchStartX; x < SurfaceWorld.TrenchEndX; x++)
@@ -267,6 +266,176 @@ namespace ProjectMine.Tests
             Assert.IsTrue(onLanding && bottomCell == landing2);
             Assert.AreEqual(top.y + RailSettings.DeckHeight, back.y, 0.1f, "경사로를 다시 올라오지 못했다");
             Assert.IsFalse(Cart.Stalled);
+            yield return null;
+        }
+
+        // ── 2-b. 평탄화로 짠 계단 위의 경사 레일 (B-2) ───────────────────────────────
+
+        /// <summary>평탄화 도구와 같은 컨텍스트 — 드릴을 쥐었고 인벤 제한은 없으며 설치물 보호는 Yard 가 본다.</summary>
+        FlattenContext FlattenCtx() => new FlattenContext { Tier = PickaxeTier.Drill, HasPickaxe = true, Protection = Yard };
+
+        FlattenPlan Flatten(Vector3Int cell)
+        {
+            var plan = TerrainFlattener.TryFlatten(World, cell, FlattenCtx());
+            World.FlushDirtyChunks();
+            return plan;
+        }
+
+        /// <summary>
+        /// 45° 자연 비탈을 판다: z 가 1m 늘 때마다 표면이 1m 오른다 (표면 높이 = origin.y + (z - (origin.z + 0.5))) — origin 칸의 한가운데에서 정확히 칸 바닥 높이를 지난다.
+        /// x 칸 [xMin, xMax], z 칸 [zMin, zMax], y 는 origin.y-4 … origin.y+9 의 표본을 표면과의 세로 거리(SDF)로 쓴다 — 평면 아래 고체, 위 공기, 재질 약한 돌.
+        /// 지형 생성이 만드는 자연 표면과 같은 종류의 값(0.75/0.25 식으로 표면 둘레에서 선형 보간)이라 이진 스테이징(1.0/0)과 다른 모양이다.
+        /// </summary>
+        void BuildIncline(Vector3Int origin, int xMin, int xMax, int zMin, int zMax)
+        {
+            const int N = WorldSettings.SamplesPerMeter;
+            int i0 = xMin * N, i1 = (xMax + 1) * N - 1;
+            int k0 = zMin * N, k1 = (zMax + 1) * N - 1;
+            int j0 = Mathf.Max(0, (origin.y - 4 - WorldSettings.MinY) * N), j1 = Mathf.Min(DensityField.SY - 1, (origin.y + 9 - WorldSettings.MinY) * N - 1);
+            var density = World.Field.Density; var material = World.Field.Material;
+            for (int k = k0; k <= k1; k++)
+            {
+                float surface = origin.y + (WorldSettings.SampleCenter(k) - (origin.z + 0.5f));
+                for (int j = j0; j <= j1; j++)
+                {
+                    ushort d = DensityScale.FromSignedDistance(WorldSettings.SampleCenterY(j) - surface);
+                    for (int i = i0; i <= i1; i++)
+                    {
+                        int n = DensityField.Index(i, j, k);
+                        density[n] = d;
+                        material[n] = (byte)BlockType.WeakStone;
+                    }
+                }
+            }
+            World.MarkDirtyRange(i0, j0, k0, i1, j1, k1);
+            World.FlushDirtyChunks();
+        }
+
+        struct StairRun
+        {
+            public bool MonotonicUp, MonotonicDown, AtTop, Stalled;
+            public int UpFrames, DownFrames;
+            public float TopY, BottomY;
+            public Vector3Int TopCell;
+        }
+
+        /// <summary>시작 칸의 레버로 꼭대기까지 보냈다가 호출해 내려오게 한다 (경사_레일_넷을_오르고_내려온다 와 같은 측정).</summary>
+        StairRun RunUpAndDown(Lever lever, Vector3Int start)
+        {
+            var run = new StairRun { MonotonicUp = true, MonotonicDown = true };
+            PlaceCartOn(start);
+            Assert.IsTrue(Yard.PullLever(lever, null, out string why), why);
+            float prevY = Cart.transform.position.y;
+            run.UpFrames = RunUntilStopped(3000, _ =>
+            {
+                float y = Cart.transform.position.y;
+                if (y < prevY - 1e-3f) run.MonotonicUp = false;
+                prevY = y;
+            });
+            run.TopY = Cart.transform.position.y;
+            run.AtTop = Yard.CartRailCell(out run.TopCell);
+
+            Assert.IsTrue(Yard.PullLever(lever, null, out why), why);
+            prevY = Cart.transform.position.y;
+            run.DownFrames = RunUntilStopped(3000, _ =>
+            {
+                float y = Cart.transform.position.y;
+                if (y > prevY + 1e-3f) run.MonotonicDown = false;
+                prevY = y;
+            });
+            run.BottomY = Cart.transform.position.y;
+            run.Stalled = Cart.Stalled;
+            return run;
+        }
+
+        [UnityTest]
+        public IEnumerator 자연_비탈은_거부되고_평탄화로_짠_계단_위에_경사_레일을_놓으면_사슬이_이어지고_수레가_오르내린다_정적_스테이징과_같은_판정이_선다()
+        {
+            var sb = new StringBuilder("[검증] 평탄화로 짠 계단 위 경사 레일 4개 (+ 정적 스테이징 쌍둥이)" + System.Environment.NewLine);
+            var origin = Cell(30, TestDepth, 24);                                   // 첫 경사 칸 c0 (바닥 y)
+            var start = origin + Facing.South.Delta();                              // 평 레일 시작 (c0 와 같은 높이)
+            var leverCell = start + Facing.East.Delta();
+            var walk = new Vector3Int[5];                                           // c0 … c3 = 경사, c4 = 꼭대기
+            for (int i = 0; i < walk.Length; i++) walk[i] = origin + (Facing.North.Delta() + Vector3Int.up) * i;
+            BuildIncline(origin, 27, 34, 20, 32);
+
+            // 1) 자연 비탈 위: 전부 거부 — 사유가 칸마다 있다
+            var before = new List<string>();
+            var cellsToFlatten = new List<Vector3Int> { start, leverCell };
+            cellsToFlatten.AddRange(walk);
+            Assert.IsFalse(Rails.CanPlace(start, RailKind.Flat, Facing.North, out string startWhy), "무대: 자연 비탈에 평 레일이 놓였다");
+            before.Add($"시작 평 {start}: \"{startWhy}\"");
+            for (int i = 0; i < 4; i++)
+            {
+                Assert.IsFalse(Rails.CanPlace(walk[i], RailKind.Ramp, Facing.North, out string why), $"무대: 자연 비탈에 경사 {i} 가 놓였다");
+                before.Add($"경사 {i} {walk[i]}: \"{why}\"");
+            }
+            sb.AppendLine("        자연 비탈(45°, 칸 가운데에서 바닥 높이를 지남) 위 설치 판정:");
+            foreach (var line in before) sb.AppendLine("          " + line);
+
+            // 2) 칸마다 평탄화 (바닥 y, y+1, …) — 설치물을 놓기 **전에** 다 다듬는다 (경사 레일이 서면 그 출구 칸은 보호돼 다듬을 수 없다)
+            var plans = new StringBuilder();
+            foreach (var c in cellsToFlatten)
+            {
+                var plan = Flatten(c);
+                plans.Append($"{c}:{(plan.Ok ? $"ok(변경 {plan.ChangeCount})" : plan.Reason)} ");
+                Assert.IsTrue(plan.Ok, $"{c} 평탄화가 거부됐다: {plan.Reason}");
+            }
+            sb.AppendLine("        평탄화: " + plans);
+
+            // 3) 이제 놓인다: 평(시작) - 경사 x4 - 평(꼭대기), 사슬 한 줄
+            Assert.IsTrue(Rails.Place(start, RailKind.Flat, Facing.North), Reason(start, RailKind.Flat, Facing.North));
+            for (int i = 0; i < 4; i++) Assert.IsTrue(Rails.Place(walk[i], RailKind.Ramp, Facing.North), $"경사 {i}: {Reason(walk[i], RailKind.Ramp, Facing.North)}");
+            Assert.IsTrue(Rails.Place(walk[4], RailKind.Flat, Facing.North), Reason(walk[4], RailKind.Flat, Facing.North));
+            World.FlushDirtyChunks();
+            var chain = new List<Vector3Int>();
+            Assert.IsTrue(Rails.TryGetChain(start, chain), "고리");
+            sb.AppendLine($"        사슬 {chain.Count}칸: {chain[0]} … {chain[chain.Count - 1]}");
+            Assert.AreEqual(6, chain.Count, "평탄화한 계단 위 사슬이 안 이어졌다");
+
+            // 4) 정적 스테이징 쌍둥이(CellStage.StairUp) — 같은 판정이 서야 한다
+            var origin2 = Cell(44, TestDepth, 24);
+            var start2 = origin2 + Facing.South.Delta();
+            Carve2(start2);
+            var walk2 = CellStage.StairUp(World, origin2, Facing.North, 4);
+            World.FlushDirtyChunks();
+            var verdicts = new StringBuilder();
+            for (int i = 0; i < 5; i++)
+            {
+                var v1 = PlacementGround.Evaluate(World.Field, walk[i], out float dev1);
+                var v2 = PlacementGround.Evaluate(World.Field, walk2[i], out float dev2);
+                verdicts.Append($"[{i}] 평탄화 {v1}({dev1:0.000}) / 정적 {v2}({dev2:0.000})  ");
+                Assert.AreEqual(PlacementGround.Verdict.Ok, v1, $"평탄화한 계단 {i}");
+                Assert.AreEqual(PlacementGround.Verdict.Ok, v2, $"정적 계단 {i}");
+            }
+            sb.AppendLine("        지지 판정 Ok 쌍: " + verdicts);
+            Assert.IsTrue(Rails.Place(start2, RailKind.Flat, Facing.North), Reason(start2, RailKind.Flat, Facing.North));
+            for (int i = 0; i < 4; i++) Assert.IsTrue(Rails.Place(walk2[i], RailKind.Ramp, Facing.North), $"정적 경사 {i}: {Reason(walk2[i], RailKind.Ramp, Facing.North)}");
+            Assert.IsTrue(Rails.Place(walk2[4], RailKind.Flat, Facing.North));
+            var chain2 = new List<Vector3Int>();
+            Assert.IsTrue(Rails.TryGetChain(start2, chain2));
+            Assert.AreEqual(chain.Count, chain2.Count, "두 계단의 사슬 길이가 다르다");
+
+            // 5) 수레: 둘 다 오르고 내려온다 (레버 칸도 같은 방식으로: 평탄화 계단은 다듬은 칸에, 정적은 비운 칸에)
+            Inv.Add(ItemType.Lever, 2);
+            var lever1 = Yard.InstallLever(leverCell, Facing.West);
+            Assert.IsNotNull(lever1, $"평탄화 쪽 레버: {LeverReason(leverCell, Facing.West)}");
+            var lever2 = PutLever(start2, Facing.East);
+            var run1 = RunUpAndDown(lever1, start);
+            var run2 = RunUpAndDown(lever2, start2);
+            sb.AppendLine($"        평탄화 계단 수레: 올라감 {run1.UpFrames}프레임 y → {run1.TopY:0.00} (단조 상승={run1.MonotonicUp}, 도착 {run1.TopCell} 레일 위={run1.AtTop}), 내려옴 {run1.DownFrames}프레임 y → {run1.BottomY:0.00} (단조 하강={run1.MonotonicDown}), 막힘={run1.Stalled}");
+            sb.AppendLine($"        정적 스테이징 수레: 올라감 {run2.UpFrames}프레임 y → {run2.TopY:0.00} (단조 상승={run2.MonotonicUp}, 도착 {run2.TopCell} 레일 위={run2.AtTop}), 내려옴 {run2.DownFrames}프레임 y → {run2.BottomY:0.00} (단조 하강={run2.MonotonicDown}), 막힘={run2.Stalled}");
+            Debug.Log(sb.ToString());
+
+            foreach (var (label, run, top, bottom) in new[] { ("평탄화", run1, walk[4], start), ("정적", run2, walk2[4], start2) })
+            {
+                Assert.IsFalse(run.Stalled, $"{label} 계단에서 수레가 막혔다");
+                Assert.IsTrue(run.MonotonicUp, $"{label}: 오르는 중에 높이가 되돌아갔다");
+                Assert.IsTrue(run.MonotonicDown, $"{label}: 내려오는 중에 튀어 올랐다");
+                Assert.IsTrue(run.AtTop && run.TopCell == top, $"{label}: 꼭대기 레일 칸에 도착하지 않았다 ({run.TopCell})");
+                Assert.AreEqual(top.y + RailSettings.DeckHeight, run.TopY, 0.05f, $"{label}: 꼭대기 높이가 안 맞는다");
+                Assert.AreEqual(bottom.y + RailSettings.DeckHeight, run.BottomY, 0.05f, $"{label}: 시작 높이로 못 내려왔다");
+            }
             yield return null;
         }
 
@@ -370,8 +539,8 @@ namespace ProjectMine.Tests
             PlaceCartOn(line[0]);
             // 레일을 놓은 뒤 4번째 칸을 돌로 메운다 (치트·굴착 복원이 그럴 수 있다)
             var wall = line[4];
-            World.SetBlock(wall.x, wall.y, wall.z, BlockType.WeakStone);
-            World.SetBlock(wall.x, wall.y + 1, wall.z, BlockType.WeakStone);
+            CellStage.FillCell(World, wall, BlockType.WeakStone);
+            CellStage.FillCell(World, wall + Vector3Int.up, BlockType.WeakStone);
             World.FlushDirtyChunks();
             Physics.SyncTransforms();
 
@@ -725,11 +894,7 @@ namespace ProjectMine.Tests
             Carve2(start);
             Assert.IsTrue(Rails.Place(start, RailKind.Flat, Facing.North));
             var ramp = start + Facing.North.Delta();
-            Carve2(ramp);
-            var stepBlock = ramp + Facing.North.Delta();
-            World.SetBlock(stepBlock.x, stepBlock.y, stepBlock.z, BlockType.WeakStone);
-            var top = stepBlock + Vector3Int.up;
-            Carve2(top);
+            var top = CellStage.StairUp(World, ramp, Facing.North, 1)[1];   // 경사 칸 + 꼭대기 칸 (디딤 = 경사 칸 앞의 바닥)
             Assert.IsTrue(Rails.Place(ramp, RailKind.Ramp, Facing.North), Reason(ramp, RailKind.Ramp, Facing.North));
             Assert.IsTrue(Rails.Place(top, RailKind.Flat, Facing.North), Reason(top, RailKind.Flat, Facing.North));
             World.FlushDirtyChunks();

@@ -298,8 +298,8 @@ namespace ProjectMine.Tests
             var cells = new[] { new Vector3Int(20, y, 20), new Vector3Int(20, y, 21), new Vector3Int(20, y, 22) };
             var leverCell = new Vector3Int(21, y, 20);
             var dockCell = new Vector3Int(21, y, 22);
-            foreach (var c in cells) { world.SetBlock(c, ProjectMine.Voxel.BlockType.Air); world.SetBlock(c + Vector3Int.up, ProjectMine.Voxel.BlockType.Air); }
-            foreach (var c in new[] { leverCell, dockCell }) { world.SetBlock(c, ProjectMine.Voxel.BlockType.Air); world.SetBlock(c + Vector3Int.up, ProjectMine.Voxel.BlockType.Air); }
+            foreach (var c in cells) CellStage.ClearColumn(world, c);
+            foreach (var c in new[] { leverCell, dockCell }) CellStage.ClearColumn(world, c);
             world.FlushDirtyChunks();
             foreach (var c in cells) Assert.IsTrue(yard.Rails.Place(c, RailKind.Flat, Facing.North), $"무대: 레일 {c}");
             Inv.Add(ItemType.Lever, 1); Inv.Add(ItemType.Dock, 1);

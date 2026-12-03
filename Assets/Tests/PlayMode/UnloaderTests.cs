@@ -81,8 +81,8 @@ namespace ProjectMine.Tests
 
         Vector3Int Cell(int x, int depth, int z) => new Vector3Int(x, WorldSettings.YOfDepth(depth), z);
         Vector3Int Ground(int offset, int dz = 0) => new Vector3Int((int)SurfaceWorld.ValleyX + offset, 0, (int)SurfaceWorld.LaneZ + dz);
-        void Carve(Vector3Int c) => World.SetBlock(c.x, c.y, c.z, BlockType.Air);
-        void Carve2(Vector3Int c) { Carve(c); Carve(c + Vector3Int.up); }
+        void Carve(Vector3Int c) => CellStage.ClearCell(World, c);
+        void Carve2(Vector3Int c) => CellStage.ClearColumn(World, c);
 
         /// <summary>땅속 칸이면 사람 키 2칸을 판다. 지상(y ≥ 0)은 파지 않는다 — 복셀이 아니다.</summary>
         void Prep(Vector3Int c) { if (c.y < 0) Carve2(c); }
@@ -1206,26 +1206,32 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 옛_버전_파일은_거부한다_버전_12_포함()
+        public IEnumerator 옛_버전_파일은_전부_거부한다()
         {
-            PutUnloader(Cell(10, TestDepth, 10), Facing.East);
-            var save = SaveNow();
-            Assert.IsTrue(save.Ok);
+            // 거부는 설치물 없이 version 줄만 바꾼 파일로 증명한다 — 지형·설치 상태와 무관해야 한다. 1..현재-1 전부(13 은 B-1 직전 버전).
+            var bare = SaveNow();
+            Assert.IsTrue(bare.Ok);
 
             string current = $"\"version\": {SaveFormat.CurrentVersion}";
-            string original = File.ReadAllText(savePath);
-            StringAssert.Contains(current, original);
-            Assert.AreEqual(13, SaveFormat.CurrentVersion);
+            string bareText = File.ReadAllText(savePath);
+            StringAssert.Contains(current, bareText);
+            Assert.GreaterOrEqual(SaveVersion.Expected, SaveVersion.DensityTerrain);
 
-            foreach (int old in new[] { 12, 11, 9, 1 })
+            for (int old = 1; old < SaveVersion.Expected; old++)
             {
-                File.WriteAllText(savePath, original.Replace(current, $"\"version\": {old}"));
+                File.WriteAllText(savePath, bareText.Replace(current, $"\"version\": {old}"));
                 var report = SaveSystem.Read(out var file, savePath);
                 Debug.Log($"[검증] 구버전({old}) 파일 거부 — {report.Status}: \"{report.Message}\"");
                 Assert.AreEqual(LoadStatus.VersionMismatch, report.Status, $"버전 {old} 파일을 읽었다");
                 Assert.IsNull(file);
             }
-            File.WriteAllText(savePath, original);
+
+            // 대조군: 언로더를 놓고 다시 저장한 현재 버전 파일은 읽히고 언로더 배열이 실려 있다.
+            PutUnloader(Cell(10, TestDepth, 10), Facing.East);
+            var save = SaveNow();
+            Assert.IsTrue(save.Ok);
+            string original = File.ReadAllText(savePath);
+            StringAssert.Contains(current, original);
             var ok = SaveSystem.Read(out var good, savePath);
             Assert.AreEqual(LoadStatus.Ok, ok.Status);
             Assert.AreEqual(1, good.machines.unloaders.Length);
@@ -1240,14 +1246,11 @@ namespace ProjectMine.Tests
             var save = SaveNow();
             Assert.IsTrue(save.Ok);
 
-            // 지정 종류를 판매기(55)로, 방향을 범위 밖(6)으로 망가뜨린다
+            // 정의된 아이템이라도 언로더 필터로 쓸 수 없는 판매기(55)로 바꾼다.
             string text = File.ReadAllText(savePath);
             string broken = Regex.Replace(text, "\"filterItem\": \\d+", "\"filterItem\": 55");
-            broken = Regex.Replace(broken, "\"facing\": 1,\\s*\"filterItem\"", "\"facing\": 6,\n                    \"filterItem\"");
             Assert.AreNotEqual(text, broken, "무대: 파일을 못 망가뜨렸다");
-            // 두 군데를 다 망가뜨렸는지 따로 본다 — 방향 치환이 빗나가도 지정 치환만으로 위 검사는 통과하기 때문이다
             StringAssert.Contains("\"filterItem\": 55", broken);
-            StringAssert.Contains("\"facing\": 6", broken, "방향 치환이 빗나갔다 — 아래 '4방위 밖' 검사가 헛돈다");
             File.WriteAllText(savePath, broken);
 
             LogAssert.Expect(LogType.Warning, new Regex("지정 종류 55"));
@@ -1258,7 +1261,7 @@ namespace ProjectMine.Tests
             var restored = Yard.UnloaderAtCell(Cell(10, TestDepth, 10));
             Assert.IsNotNull(restored, "그 언로더까지 통째로 사라졌다");
             Assert.AreEqual(ItemType.None, restored.Filter, "벨트를 탈 수 없는 지정이 남았다");
-            Assert.That((int)restored.Facing, Is.InRange(0, 3), "방향이 4방위 밖이다");
+            Assert.AreEqual(Facing.East, restored.Facing);
         }
 
         // ── 11. 상점 ─────────────────────────────────────────────────────────

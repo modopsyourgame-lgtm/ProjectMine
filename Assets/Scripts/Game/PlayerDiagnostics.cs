@@ -10,8 +10,10 @@ namespace ProjectMine.Game
     /// <summary>
     /// F1 진단 덤프. "파냈는데 못 지나간다" 증상의 원인을 좁히기 위한 개발 도구다.
     ///
-    /// 블록 데이터(VoxelWorld)와 실제 물리(Physics)를 나란히 찍어서 둘이 어긋나는 칸을 찾는다.
-    /// 어긋나는 칸이 없다면 콜라이더 문제가 아니라 "어느 블록을 팠는가" 문제라는 뜻이다.
+    /// 밀도 장(VoxelWorld.Field)과 실제 물리(Physics)를 나란히 찍어서 둘이 어긋나는 점을 찾는다.
+    /// 어긋나는 점이 없다면 콜라이더 문제가 아니라 "어디를 얼마나 팠는가" 문제라는 뜻이다.
+    /// (B-1 이전에는 1m 칸 단위로 대조했다. 지금 지형은 0.5m 표본의 밀도이고 표면이 칸과 상관없이 놓이므로
+    /// 칸이 아니라 점으로 대조한다 — 밀도가 표면에서 0.5m 이상 떨어진 점에 콜라이더가 있으면 유령이다.)
     ///
     /// 출력은 Debug.Log 한 번으로 나가므로 콘솔에서 통째로 복사할 수 있다.
     /// </summary>
@@ -25,13 +27,16 @@ namespace ProjectMine.Game
         [Tooltip("이 키를 누르면 콘솔에 진단 덤프를 출력한다.")]
         public Key dumpKey = Key.F1;
 
-        [Header("검사 범위 (플레이어 기준)")]
-        public int rangeX = 5;   // 좌우 5칸
-        public int rangeY = 4;   // 발밑 1칸 ~ 머리 위 2칸
-        public int rangeZ = 5;   // 앞뒤 5칸
+        [Header("검사 범위 (플레이어 기준, 표본 간격 0.5m 단위)")]
+        public int rangeX = 5;   // 좌우 5점 (±1m)
+        public int rangeY = 6;   // 발밑 0.5m ~ 머리 위 1.5m 쯤 6층
+        public int rangeZ = 5;   // 앞뒤 5점 (±1m)
 
-        [Tooltip("정면으로 몇 칸까지 캡슐 통과 검사를 할지")]
+        [Tooltip("정면으로 몇 m 까지 캡슐 통과 검사를 할지")]
         public int forwardProbeCells = 3;
+
+        /// <summary>점 주위 이 반지름 안에 콜라이더가 있으면 '근처에 콜라이더' 로 본다 (m).</summary>
+        const float ColliderProbeRadius = 0.2f;
 
         static readonly Collider[] OverlapBuffer = new Collider[16];
 
@@ -71,12 +76,12 @@ namespace ProjectMine.Game
             Vector3 camPos = cam.transform.position;
             Vector3 forward = cam.transform.forward;
             Vector3 flat = new Vector3(forward.x, 0f, forward.z).normalized;
-            Vector3Int feetBlock = ToBlock(feet);
+            var chunk = VoxelWorld.ChunkCoordOfPoint(feet);
 
             sb.AppendLine();
             sb.AppendLine("[플레이어]");
             sb.AppendLine($"  발 위치      ({feet.x:0.000}, {feet.y:0.000}, {feet.z:0.000})   " +
-                          $"블록 {feetBlock}  깊이 {WorldSettings.DepthOf(feetBlock.y)}");
+                          $"깊이 {WorldSettings.DepthOf(Mathf.FloorToInt(feet.y))}  청크 {chunk}  밀도 {world.Field.Sample(feet + Vector3.up * 0.1f):0.00}");
             sb.AppendLine($"  카메라 위치  ({camPos.x:0.000}, {camPos.y:0.000}, {camPos.z:0.000})   " +
                           $"발에서 {camPos.y - feet.y:0.000}m 위");
             sb.AppendLine($"  캡슐         키 {capsuleHeight:0.00}m ({(controller.IsProne ? "엎드림" : "서 있음")}), " +
@@ -84,19 +89,25 @@ namespace ProjectMine.Game
             sb.AppendLine($"  시선 방향    ({forward.x:0.00}, {forward.y:0.00}, {forward.z:0.00})   " +
                           $"수평 성분 ({flat.x:0.00}, {flat.z:0.00}) → {AxisName(DominantStep(flat))}");
 
+            Vector3 gn = controller.GroundNormal;
+            float slope = Mathf.Acos(Mathf.Clamp(gn.y, -1f, 1f)) * Mathf.Rad2Deg;
+            sb.AppendLine($"  접지         {(controller.Grounded ? "서 있음(isGrounded)" : "공중")}, 밟은 면 법선 ({gn.x:0.00}, {gn.y:0.00}, {gn.z:0.00}) = 기울기 {slope:0}도 (slopeLimit {controller.slopeLimit:0}도)");
+
             if (miner != null)
             {
-                sb.AppendLine($"  곡괭이       {miner.pickaxe}");
+                sb.AppendLine($"  곡괭이       {miner.pickaxe} (구 반지름 {miner.CarveRadius:0.0}m)");
                 sb.AppendLine(miner.HasTarget
-                    ? $"  조준 블록    {miner.TargetBlock} ({miner.TargetType}), 파괴가능={miner.TargetBreakable}, 진행률={miner.Progress01:0.00}"
-                    : "  조준 블록    없음");
+                    ? $"  조준점       ({miner.TargetPoint.x:0.00}, {miner.TargetPoint.y:0.00}, {miner.TargetPoint.z:0.00}) ({miner.TargetType}), 거리 {miner.TargetDistance:0.00}m, 파괴가능={miner.TargetBreakable}, 진행률={miner.Progress01:0.00}"
+                    : "  조준점       없음");
             }
 
-            // 캡슐이 실제로 점유하는 블록 층
-            int legBlockY = Mathf.FloorToInt(feet.y + 0.1f);
-            int headBlockY = Mathf.FloorToInt(feet.y + capsuleHeight - 0.05f);
-            sb.AppendLine($"  점유 층      y {legBlockY} (다리) ~ y {headBlockY} (머리) = {headBlockY - legBlockY + 1}칸");
-            sb.AppendLine($"               → 앞으로 가려면 정면의 이 {headBlockY - legBlockY + 1}칸이 전부 비어야 한다");
+            // 캡슐이 점유하는 높이 구간과 머리 위 여유
+            Vector3 headTop = feet + Vector3.up * (capsuleHeight - capsuleRadius);
+            bool roof = Physics.SphereCast(headTop, capsuleRadius * 0.9f, Vector3.up, out var roofHit, 1.5f, controller.GroundQueryMask, QueryTriggerInteraction.Ignore);
+            sb.AppendLine($"  점유 높이    y {feet.y:0.00} ~ {feet.y + capsuleHeight:0.00} ({capsuleHeight:0.00}m)");
+            sb.AppendLine(roof
+                ? $"  머리 위 여유 {roofHit.distance:0.00}m (캡슐 위쪽에서 위로 구 스윕, 천장 {roofHit.collider.gameObject.name})"
+                : "  머리 위 여유 1.5m 이상 (천장 없음)");
         }
 
         // --- 1b. CharacterController 실측값 ---
@@ -135,7 +146,7 @@ namespace ProjectMine.Game
 
         struct HitRecord
         {
-            public string Collider;
+            public Collider Collider;
             public Vector3 Point;
             public Vector3 Normal;
             public int Frame;
@@ -149,7 +160,7 @@ namespace ProjectMine.Game
         {
             recentHits.Add(new HitRecord
             {
-                Collider = hit.collider != null ? hit.collider.gameObject.name : "(null)",
+                Collider = hit.collider,   // 이름 문자열은 보고서를 만들 때 푼다 — 충돌마다(매 프레임 몇 번) 문자열을 만들지 않는다
                 Point = hit.point,
                 Normal = hit.normal,
                 Frame = Time.frameCount,
@@ -178,64 +189,64 @@ namespace ProjectMine.Game
                     ? (h.Normal.y > 0f ? "바닥" : "천장")
                     : "옆면";
                 sb.AppendLine($"    f{h.Frame,-8} {dir}  법선 ({h.Normal.x,5:0.00},{h.Normal.y,5:0.00},{h.Normal.z,5:0.00})  " +
-                              $"지점 ({h.Point.x:0.00}, {h.Point.y:0.00}, {h.Point.z:0.00})  → {h.Collider}");
+                              $"지점 ({h.Point.x:0.00}, {h.Point.y:0.00}, {h.Point.z:0.00})  → {(h.Collider != null ? h.Collider.gameObject.name : "(이미 사라진 콜라이더)")}");
             }
         }
 
-        // --- 2. 블록 vs 콜라이더 대조 격자 ---
+        // --- 2. 밀도 vs 콜라이더 대조 격자 ---
 
         void AppendGridSection(StringBuilder sb, Vector3 feet)
         {
-            Vector3Int c = ToBlock(feet);
+            var field = world.Field;
             int halfX = rangeX / 2;
             int halfZ = rangeZ / 2;
-            int minX = c.x - halfX, maxX = c.x + halfX;
-            int minZ = c.z - halfZ, maxZ = c.z + halfZ;
-            int minY = c.y - 1, maxY = c.y - 1 + rangeY - 1;
+            int ci = WorldSettings.SampleIndexOf(feet.x), ck = WorldSettings.SampleIndexOf(feet.z);
+            int cj = WorldSettings.SampleIndexOfY(feet.y);
+            int i0 = ci - halfX, i1 = ci + halfX;
+            int k0 = ck - halfZ, k1 = ck + halfZ;
+            int j0 = cj - 1, j1 = cj - 1 + rangeY - 1;
 
             sb.AppendLine();
-            sb.AppendLine($"[블록 / 콜라이더 대조]  범위 x {minX}~{maxX}, y {minY}~{maxY}, z {minZ}~{maxZ}");
-            sb.AppendLine("  표기: <종류2자><상태1자>");
-            sb.AppendLine("    상태  # = 고체 블록        . = 공기, 칸 안에 콜라이더 없음 (정상)");
-            sb.AppendLine("          ! = 공기인데 칸 안에 콜라이더가 있음 (이상)");
-            sb.AppendLine("    종류  Ai=Air Di=Dirt We=WeakStone bA=BedrockA Ha=HardStone bB=BedrockB De=DeepStone bC=BedrockC Qz=Quartzite Ab=AbyssalStone bZ=BedrockBottom");
+            sb.AppendLine($"[밀도 / 콜라이더 대조]  표본 간격 {WorldSettings.SampleSize}m, x {WorldSettings.SampleCenter(i0):0.00}~{WorldSettings.SampleCenter(i1):0.00}, " +
+                          $"y {WorldSettings.SampleCenterY(j0):0.00}~{WorldSettings.SampleCenterY(j1):0.00}, z {WorldSettings.SampleCenter(k0):0.00}~{WorldSettings.SampleCenter(k1):0.00}");
+            sb.AppendLine("  표기: <밀도 0~9><상태 1자>   밀도 9 = 꽉 참(1.0), 0 = 빔. 표본 중심에서의 밀도다. 밀도 4.5 쯤을 지나는 곳에 표면(콜라이더)이 있다.");
+            sb.AppendLine("    상태  # = 고체 표본       . = 공기 표본, 근처에 콜라이더 없음 (정상)");
+            sb.AppendLine("          ~ = 공기 표본인데 표면이 가까워 콜라이더가 닿음 (벽·바닥 근처라서 정상)");
+            sb.AppendLine("          ! = 이웃 표본 27개가 전부 같은 쪽(표면이 0.5m 안에 없다)인데 콜라이더가 닿음 (이상 — 유령 콜라이더)");
             sb.AppendLine("  격자는 위에서 내려다본 모양. 위쪽이 +Z, 오른쪽이 +X.");
-            sb.AppendLine("  주의: 콜라이더는 '표면'만 있다. 꽉 찬 바위 내부에는 삼각형이 없는 게 정상이므로");
-            sb.AppendLine("        고체 칸에 콜라이더가 안 잡히는 것은 이상이 아니다. 그래서 고체는 검사하지 않는다.");
+            sb.AppendLine("  주의: 콜라이더는 '표면'만 있다. 꽉 찬 바위 내부에는 삼각형이 없는 게 정상이므로 고체 표본에 콜라이더가 안 잡히는 것은 이상이 아니다.");
 
             var mismatches = new List<string>();
 
-            for (int y = maxY; y >= minY; y--)
+            for (int j = j1; j >= j0; j--)
             {
+                float y = WorldSettings.SampleCenterY(j);
                 sb.AppendLine();
-                sb.Append($"  y = {y,-4} (깊이 {WorldSettings.DepthOf(y),2})   x→ ");
-                for (int x = minX; x <= maxX; x++) sb.Append($"{x,5}");
+                sb.Append($"  y = {y,6:0.00} (깊이 {WorldSettings.DepthOf(Mathf.FloorToInt(y)),2})   x→ ");
+                for (int i = i0; i <= i1; i++) sb.Append($"{WorldSettings.SampleCenter(i),6:0.00}");
                 sb.AppendLine();
 
-                for (int z = maxZ; z >= minZ; z--)
+                for (int k = k1; k >= k0; k--)
                 {
-                    sb.Append($"    z = {z,-4}          ");
-                    for (int x = minX; x <= maxX; x++)
+                    sb.Append($"    z = {WorldSettings.SampleCenter(k),6:0.00}             ");
+                    for (int i = i0; i <= i1; i++)
                     {
-                        var block = new Vector3Int(x, y, z);
-                        BlockType type = world.GetBlock(block);
-                        bool solid = BlockDatabase.IsSolid(type);
-                        // 고체 칸은 아예 질의하지 않는다. && 단축 평가로 out 이 미할당이 되지 않게 분리해서 쓴다.
-                        string colliderNames = string.Empty;
-                        bool hasCollider = false;
-                        if (!solid) hasCollider = HasForeignCollider(block, out colliderNames);
+                        ushort raw = field.DensityAt(i, j, k);
+                        bool solid = raw >= DensityScale.Iso;
+                        var p = new Vector3(WorldSettings.SampleCenter(i), y, WorldSettings.SampleCenter(k));
+                        bool near = HasForeignCollider(p, out string colliderNames);
 
-                        // 고체 칸은 검사하지 않는다. 면 컬링 메쉬라 내부에는 콜라이더 삼각형이 없는 게 정상이다.
                         char status;
-                        if (solid) status = '#';
-                        else if (!hasCollider) status = '.';
-                        else
+                        if (!near) status = solid ? '#' : '.';
+                        else if (NeighborhoodUniform(field, i, j, k, solid))
                         {
                             status = '!';
-                            mismatches.Add($"    [이상] {block} 깊이 {WorldSettings.DepthOf(y)}: 블록은 Air 인데 칸 안에 콜라이더 있음 → {colliderNames}");
+                            mismatches.Add($"    [이상] ({p.x:0.00}, {p.y:0.00}, {p.z:0.00}) 깊이 {WorldSettings.DepthOf(Mathf.FloorToInt(y))}: " +
+                                           $"{(solid ? "고체 속" : "빈 곳")}인데 표면이 0.5m 안에 없다 — 콜라이더 {colliderNames}");
                         }
+                        else status = solid ? '#' : '~';
 
-                        sb.Append($"{TypeCode(type)}{status,-3}");
+                        sb.Append($" {Mathf.Clamp(Mathf.RoundToInt(raw * DensityScale.Inverse * 9f), 0, 9)}{status}   ");
                     }
                     sb.AppendLine();
                 }
@@ -244,13 +255,23 @@ namespace ProjectMine.Game
             sb.AppendLine();
             if (mismatches.Count == 0)
             {
-                sb.AppendLine("  ==> 공기 칸에 남은 콜라이더 0건. 이 범위에서는 블록 데이터와 물리가 일치한다.");
+                sb.AppendLine("  ==> 표면에서 먼 곳에 남은 콜라이더 0건. 이 범위에서는 밀도 데이터와 물리가 일치한다.");
             }
             else
             {
-                sb.AppendLine($"  ==> 공기 칸에 남은 콜라이더 {mismatches.Count}건:");
+                sb.AppendLine($"  ==> 표면에서 먼 곳에 남은 콜라이더 {mismatches.Count}건:");
                 foreach (var m in mismatches) sb.AppendLine(m);
             }
+        }
+
+        /// <summary>표본 (i,j,k) 와 그 이웃 26개가 전부 같은 쪽(고체/공기)인가 — 참이면 표면이 이 표본에서 0.5m 안에 없다.</summary>
+        static bool NeighborhoodUniform(DensityField field, int i, int j, int k, bool solid)
+        {
+            for (int dk = -1; dk <= 1; dk++)
+            for (int dj = -1; dj <= 1; dj++)
+            for (int di = -1; di <= 1; di++)
+                if ((field.DensityAt(i + di, j + dj, k + dk) >= DensityScale.Iso) != solid) return false;
+            return true;
         }
 
         // --- 3. 정면 통과 검사 ---
@@ -258,28 +279,27 @@ namespace ProjectMine.Game
         void AppendForwardSection(StringBuilder sb, Vector3 feet, float capsuleHeight, float capsuleRadius)
         {
             Vector3 forward = cam.transform.forward;
-            Vector3Int step = DominantStep(new Vector3(forward.x, 0f, forward.z));
-            Vector3Int start = ToBlock(feet);
+            Vector3 flat = new Vector3(forward.x, 0f, forward.z);
 
             sb.AppendLine();
-            sb.AppendLine($"[정면 캡슐 통과 검사]  방향 {AxisName(step)}, 캡슐 키 {capsuleHeight:0.00}m 반지름 {capsuleRadius:0.00}m");
-            sb.AppendLine("  각 칸 중앙에 현재 발 높이로 캡슐을 놓고 겹치는 콜라이더가 있는지 본다.");
+            sb.AppendLine($"[정면 캡슐 통과 검사]  방향 {AxisName(DominantStep(flat))}, 캡슐 키 {capsuleHeight:0.00}m 반지름 {capsuleRadius:0.00}m");
+            sb.AppendLine("  시선 방향으로 1m 간격(지형은 칸이 아니라 매끈한 면이다)에 현재 발 높이로 캡슐을 놓고 겹치는 콜라이더가 있는지 본다.");
 
-            if (step == Vector3Int.zero)
+            if (flat.sqrMagnitude < 1e-6f)
             {
                 sb.AppendLine("  수평 시선 성분이 0이라 검사 불가 (똑바로 위/아래를 보고 있다).");
                 return;
             }
+            flat.Normalize();
 
             for (int i = 1; i <= forwardProbeCells; i++)
             {
-                Vector3Int cell = start + step * i;
-                Vector3 cellFeet = new Vector3(cell.x + 0.5f, feet.y, cell.z + 0.5f);
-                Vector3 bottom = cellFeet + Vector3.up * capsuleRadius;
-                Vector3 top = cellFeet + Vector3.up * (capsuleHeight - capsuleRadius);
+                Vector3 probeFeet = feet + flat * i;
+                Vector3 bottom = probeFeet + Vector3.up * capsuleRadius;
+                Vector3 top = probeFeet + Vector3.up * (capsuleHeight - capsuleRadius);
 
                 int hits = Physics.OverlapCapsuleNonAlloc(bottom, top, capsuleRadius * 0.98f,
-                                                          OverlapBuffer, ~0, QueryTriggerInteraction.Ignore);
+                                                          OverlapBuffer, controller.GroundQueryMask, QueryTriggerInteraction.Ignore);
                 var names = new List<string>();
                 for (int h = 0; h < hits; h++)
                 {
@@ -288,57 +308,48 @@ namespace ProjectMine.Game
                     names.Add($"{col.gameObject.name}({col.GetType().Name})");
                 }
 
-                // 그 칸에서 캡슐이 점유하는 블록 층의 데이터 상태도 같이 찍는다
-                int legY = Mathf.FloorToInt(feet.y + 0.1f);
-                int headY = Mathf.FloorToInt(feet.y + capsuleHeight - 0.05f);
-                var layers = new StringBuilder();
-                for (int y = legY; y <= headY; y++)
-                {
-                    BlockType t = world.GetBlock(cell.x, y, cell.z);
-                    layers.Append($" y{y}={t}");
-                }
+                // 그 자리의 밀도를 발 / 허리 / 머리 높이에서 같이 찍는다 (캡슐이 겹치는 곳이 고체인지 표면 근처인지)
+                var densities = new StringBuilder();
+                foreach (float h in new[] { 0.1f, capsuleHeight * 0.5f, capsuleHeight - 0.1f })
+                    densities.Append($" y+{h:0.00}={world.Field.Sample(probeFeet + Vector3.up * h):0.00}");
 
                 sb.AppendLine(names.Count == 0
-                    ? $"  {i}칸 앞 {cell}  통과 가능      블록층:{layers}"
-                    : $"  {i}칸 앞 {cell}  막힘 → {string.Join(", ", names)}   블록층:{layers}");
+                    ? $"  {i}m 앞 ({probeFeet.x:0.00}, {probeFeet.z:0.00})  통과 가능      밀도:{densities}"
+                    : $"  {i}m 앞 ({probeFeet.x:0.00}, {probeFeet.z:0.00})  막힘 → {string.Join(", ", names)}   밀도:{densities}");
             }
         }
 
         // --- 4. 스윕 검사 ---
 
         /// <summary>
-        /// 칸 중앙에 캡슐을 놓는 검사(Overlap)는 칸 경계에 딱 붙은 벽을 놓칠 수 있다.
-        /// 콜라이더 삼각형이 정확히 경계 평면 위에 있기 때문이다.
+        /// 정지한 자리에 캡슐을 놓는 검사(Overlap)는 표면에 딱 붙은 벽을 놓칠 수 있다.
         /// 실제로 걸어갈 때 막히는지는 "쓸어가며(sweep)" 봐야 정확하다.
         /// </summary>
         void AppendSweepSection(StringBuilder sb, Vector3 feet, float capsuleHeight, float capsuleRadius)
         {
             Vector3 forward = cam.transform.forward;
-            Vector3Int step = DominantStep(new Vector3(forward.x, 0f, forward.z));
+            Vector3 dir = new Vector3(forward.x, 0f, forward.z);
 
             sb.AppendLine();
             sb.AppendLine("[전진 스윕 검사]  현재 위치에서 캡슐을 앞으로 쓸어보며 먼저 부딪히는 것을 찾는다");
-            if (step == Vector3Int.zero)
+            if (dir.sqrMagnitude < 1e-6f)
             {
                 sb.AppendLine("  수평 시선 성분이 0이라 검사 불가.");
                 return;
             }
+            dir.Normalize();
 
-            Vector3 dir = new Vector3(step.x, 0f, step.z);
             float maxDistance = forwardProbeCells;
             Vector3 bottom = feet + Vector3.up * (capsuleRadius + 0.02f);
             Vector3 top = feet + Vector3.up * (capsuleHeight - capsuleRadius - 0.02f);
 
             if (Physics.CapsuleCast(bottom, top, capsuleRadius * 0.98f, dir, out var hit,
-                                    maxDistance, ~0, QueryTriggerInteraction.Ignore))
+                                    maxDistance, controller.GroundQueryMask, QueryTriggerInteraction.Ignore))
             {
-                Vector3 hitCell = feet + dir * hit.distance;
                 sb.AppendLine($"  {hit.distance:0.00}m 앞에서 막힘 → {hit.collider.gameObject.name}");
                 sb.AppendLine($"    부딪힌 지점 ({hit.point.x:0.00}, {hit.point.y:0.00}, {hit.point.z:0.00}), " +
-                              $"법선 ({hit.normal.x:0.0}, {hit.normal.y:0.0}, {hit.normal.z:0.0})");
-                sb.AppendLine($"    그 지점의 블록 {ToBlock(hit.point - hit.normal * 0.1f)} = " +
-                              $"{world.GetBlock(ToBlock(hit.point - hit.normal * 0.1f))}");
-                sb.AppendLine($"    (참고 위치 {ToBlock(hitCell)})");
+                              $"법선 ({hit.normal.x:0.0}, {hit.normal.y:0.0}, {hit.normal.z:0.0}) = 기울기 {Mathf.Acos(Mathf.Clamp(hit.normal.y, -1f, 1f)) * Mathf.Rad2Deg:0}도");
+                sb.AppendLine($"    그 지점 안쪽 재질 {world.Field.MaterialNear(hit.point - hit.normal * 0.1f)}, 밀도 {world.Field.Sample(hit.point - hit.normal * 0.1f):0.00}");
             }
             else
             {
@@ -348,14 +359,10 @@ namespace ProjectMine.Game
 
         // --- 유틸 ---
 
-        static Vector3Int ToBlock(Vector3 p) => new Vector3Int(
-            Mathf.FloorToInt(p.x), Mathf.FloorToInt(p.y), Mathf.FloorToInt(p.z));
-
-        bool HasForeignCollider(Vector3Int block, out string names)
+        bool HasForeignCollider(Vector3 point, out string names)
         {
-            Vector3 center = new Vector3(block.x + 0.5f, block.y + 0.5f, block.z + 0.5f);
-            int hits = Physics.OverlapBoxNonAlloc(center, new Vector3(0.4f, 0.4f, 0.4f),
-                                                  OverlapBuffer, Quaternion.identity, ~0, QueryTriggerInteraction.Ignore);
+            int hits = Physics.OverlapSphereNonAlloc(point, ColliderProbeRadius,
+                                                     OverlapBuffer, controller.GroundQueryMask, QueryTriggerInteraction.Ignore);
             var found = new List<string>();
             for (int i = 0; i < hits; i++)
             {
@@ -388,25 +395,6 @@ namespace ProjectMine.Game
             if (step.x > 0) return "+X";
             if (step.x < 0) return "-X";
             return step.z > 0 ? "+Z" : "-Z";
-        }
-
-        static string TypeCode(BlockType type)
-        {
-            switch (type)
-            {
-                case BlockType.Air: return "Ai";
-                case BlockType.Dirt: return "Di";
-                case BlockType.WeakStone: return "We";
-                case BlockType.BedrockA: return "bA";
-                case BlockType.HardStone: return "Ha";
-                case BlockType.BedrockB: return "bB";
-                case BlockType.DeepStone: return "De";
-                case BlockType.BedrockC: return "bC";
-                case BlockType.Quartzite: return "Qz";
-                case BlockType.AbyssalStone: return "Ab";
-                case BlockType.BedrockBottom: return "bZ";
-                default: return "??";
-            }
         }
     }
 }

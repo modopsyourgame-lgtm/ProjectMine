@@ -60,8 +60,8 @@ namespace ProjectMine.Tests
         }
 
         Vector3Int Cell(int x, int depth, int z) => new Vector3Int(x, WorldSettings.YOfDepth(depth), z);
-        void Carve(Vector3Int c) => World.SetBlock(c.x, c.y, c.z, BlockType.Air);
-        void Carve2(Vector3Int c) { Carve(c); Carve(c + Vector3Int.up); }
+        void Carve(Vector3Int c) => CellStage.ClearCell(World, c);
+        void Carve2(Vector3Int c) => CellStage.ClearColumn(World, c);
 
         /// <summary>철거 모드에 들어가 지금 조준을 철거한다(한 번 들어가면 그대로 둔다 — 여러 번 불러도 된다).</summary>
         void RemoveAimed()
@@ -367,7 +367,7 @@ namespace ProjectMine.Tests
             var lever = PutLever(line[0], Facing.North);
             PlaceCartOn(line[0]);
             var wall = line[6];
-            World.SetBlock(wall.x, wall.y, wall.z, BlockType.WeakStone); World.SetBlock(wall.x, wall.y + 1, wall.z, BlockType.WeakStone);
+            CellStage.FillCell(World, wall, BlockType.WeakStone); CellStage.FillCell(World, wall + Vector3Int.up, BlockType.WeakStone);
             World.FlushDirtyChunks(); Physics.SyncTransforms();
             Assert.IsTrue(Yard.PullLever(lever, null, out string why), why);
             LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("레일이 막혀"));
@@ -383,8 +383,8 @@ namespace ProjectMine.Tests
         {
             var a = Cell(30, TestDepth, 30); Carve2(a);
             Assert.IsTrue(Rails.Place(a, RailKind.Flat, Facing.North));
-            var ramp = a + Facing.North.Delta(); Carve2(ramp);
-            var step = ramp + Facing.North.Delta(); World.SetBlock(step.x, step.y, step.z, BlockType.WeakStone); Carve2(step + Vector3Int.up);
+            var ramp = a + Facing.North.Delta();
+            CellStage.StairUp(World, ramp, Facing.North, 1);   // 경사 칸 + 출구 칸 (출구에 레일은 안 놓는다 — 사슬이 경사 레일로 끝난다). 디딤 = 경사 칸 앞의 바닥
             Assert.IsTrue(Rails.Place(ramp, RailKind.Ramp, Facing.North), Reason(ramp, RailKind.Ramp, Facing.North));
             World.FlushDirtyChunks();
             var lever = PutLever(a, Facing.East);

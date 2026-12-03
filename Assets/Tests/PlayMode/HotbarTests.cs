@@ -136,7 +136,7 @@ namespace ProjectMine.Tests
             var here = Cell(30, TestDepth, 30);
             var front = here + Facing.North.Delta();
             StandAt(here, Facing.North);
-            World.SetBlock(front.x, front.y, front.z, BlockType.Air);   // 상자를 놓을 다음 칸
+            CellStage.ClearCell(World, front);   // 상자를 놓을 다음 칸
 
             var sb = new StringBuilder("[검증] 핫바에 든 것 == 설치되는 것" + System.Environment.NewLine);
             sb.AppendLine("        고른 것          Q 를 누른 결과");
@@ -179,21 +179,10 @@ namespace ProjectMine.Tests
             Inv.SetSlot(0, ItemType.ConveyorStraight, 1);
             Inv.SetSlot(1, ItemType.ExtractorLarge, 1);
 
-            // 광맥을 조준한 상태를 흉내낸다
-            for (int dz = 1; dz <= 3; dz++) World.SetBlock(origin.x, origin.y, origin.z - dz, BlockType.Air);
-            World.FlushDirtyChunks();
+            // 광맥을 조준한 상태를 흉내낸다 — 광맥 앞 세 칸을 비우고 2.2m 뒤에서 남쪽 면을 본다 (VeinStage)
+            VeinStage.AimAtVein(bootstrap, origin);
             bootstrap.Miner.enabled = true;
             bootstrap.Pickaxes.Restore(new[] { PickaxeTier.Steel }, PickaxeTier.Steel);
-
-            var player = bootstrap.PlayerController.transform;
-            var cc = player.GetComponent<CharacterController>();
-            bool was = cc.enabled;
-            if (was) cc.enabled = false;
-            Vector3 center = origin + new Vector3(0.5f, 0.5f, 0.5f);
-            player.position = center + new Vector3(0f, -bootstrap.PlayerController.EyeHeight, -2.2f);
-            player.rotation = Quaternion.identity;
-            bootstrap.PlayerController.RestoreLook(0f, 0f);
-            if (was) cc.enabled = true;
             yield return null;
             yield return null;
 
@@ -816,7 +805,7 @@ namespace ProjectMine.Tests
 
             // (2) 아래가 공기 — 바닥이 없으니 바닥을 볼 수 없다. 앞 벽의 옆면을 봐서 그 칸을 조준한다
             var floating = Cell(41, TestDepth, 41);
-            World.SetBlock(floating.x, floating.y - 1, floating.z, BlockType.Air);
+            CellStage.ClearCell(World, floating + Vector3Int.down);
             AimRig.AimAtWall(bootstrap, floating, Facing.North);
             Interactor.UpdateGhost();
             Assert.AreEqual(floating, ghost.Cell, "벽 앞 칸이 조준되지 않았다");
@@ -865,7 +854,7 @@ namespace ProjectMine.Tests
                 // 절반은 아래를 파서 못 놓게 만든다. 바닥이 없는 칸은 벽 옆면을 봐서 조준한다
                 if (x % 2 == 0)
                 {
-                    World.SetBlock(cell.x, cell.y - 1, cell.z, BlockType.Air);
+                    CellStage.ClearCell(World, cell + Vector3Int.down);
                     AimRig.AimAtWall(bootstrap, cell, Facing.North);
                 }
                 else StandAt(cell, Facing.North);
@@ -888,6 +877,46 @@ namespace ProjectMine.Tests
 
             Assert.AreEqual(checkedCount, agree, "고스트가 초록인데 Q 가 거부하거나 그 반대다");
             yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 평탄화_도구_칸은_약자_평탄과_보유로_그려지고_고르면_평탄화_고스트와_안내가_뜬다()
+        {
+            var view = bootstrap.HotbarView;
+            bootstrap.Miner.pickaxe = PickaxeTier.Steel;
+            Hold(0, ItemType.Flattener, 1);
+            Inv.SetSlot(1, ItemType.ConveyorStraight, 5);
+            yield return null;
+
+            Assert.AreEqual("평탄", view.NameText(0));
+            Assert.AreEqual("보유", view.CountText(0), "소모하지 않는 도구는 개수 대신 '보유'");
+            Assert.AreEqual("5", view.CountText(1), "설치물은 개수");
+            Assert.IsTrue(view.IsHighlighted(0));
+
+            // 깊이 6 평평한 칸을 내려다본다 → 평탄화 고스트(초록)와 안내
+            var here = Cell(30, TestDepth, 30);
+            StandAt(here, Facing.North);
+            Interactor.UpdateGhost(); Interactor.UpdateBlockerNotice();
+            var ghost = Yard.Ghost;
+            Assert.IsTrue(ghost.Visible && ghost.Allowed, $"평탄화 고스트: {ghost}");
+            Assert.AreEqual(here, ghost.Cell);
+            Assert.AreEqual(TerrainFlattener.FlattenClearHeight, ghost.FlattenClearCells);
+            string hint = bootstrap.Hud.BlockerText;
+            StringAssert.Contains("평탄화 도구", hint);
+
+            // 컨베이어로 바꿔 들면 고스트는 컨베이어 고스트다 (평탄화 표시가 남지 않는다)
+            Bar.Select(1);
+            Interactor.UpdateGhost();
+            Assert.IsTrue(ghost.Visible && ghost.Allowed);
+            Assert.AreEqual(ConveyorKind.Straight, ghost.Kind);
+
+            // 도구를 팔아 0개가 되면 회색 0 이 남고 안내는 "재고 없음", 고스트는 빨강
+            Bar.Select(0);
+            Inv.SetSlot(0, ItemType.Flattener, 0);
+            Interactor.UpdateGhost();
+            Assert.IsTrue(ghost.Visible && !ghost.Allowed, "재고 0 인데 평탄화 고스트가 초록이다");
+            StringAssert.Contains("재고 없음", Interactor.PlacementHint());
+            Debug.Log($"[검증] 평탄화 도구 핫바: 약자 `평탄` / 개수 대신 `보유` / 고르면 고스트(칸 {ghost.Cell}, 비움 {ghost.FlattenClearCells}칸) + 안내 \"{hint}\" / 컨베이어로 바꾸면 컨베이어 고스트 / 0개면 재고 없음");
         }
 
         [UnityTest]
@@ -973,7 +1002,7 @@ namespace ProjectMine.Tests
             Assert.IsTrue(Inv.GetSlot(4).IsReserved, "회색 0 칸이 빈 칸으로 돌아왔다");
         }
 
-        // ── 11. 맨손 — 같은 숫자키 두 번 / 굴착 시작이 설치물 선택을 푼다 ────────────────
+        // ── 11. 맨손과 굴착 도구 선택 ────────────────
 
         [UnityTest]
         public IEnumerator 같은_숫자키를_다시_누르면_맨손이_되고_고스트와_안내가_사라진다()
@@ -1041,59 +1070,116 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 굴착을_시작하면_설치물_선택이_풀리고_곡괭이는_그대로다()
+        public IEnumerator 핫바의_곡괭이와_드릴만_좌클릭으로_캐고_다른_칸은_안내와_선택을_남긴다()
         {
-            bootstrap.Pickaxes.Restore(new[] { PickaxeTier.Steel }, PickaxeTier.Steel);   // 1번 칸에 강철
-            Hold(1, ItemType.ConveyorStraight, 5);
-            var cell = Cell(30, TestDepth, 30);
-            StandAt(cell, Facing.North);   // 바닥 블록(돌)을 조준 — 강철로 캘 수 있다
-            Assert.IsTrue(bootstrap.Miner.HasTarget && bootstrap.Miner.TargetBreakable, "무대: 캘 수 있는 블록을 조준하지 못했다");
-            Interactor.UpdateGhost();
-            bool ghostBefore = Yard.Ghost.Visible;
+            var miner = bootstrap.Miner;
+            var stage = new MiningRig.Stage(bootstrap, BlockType.WeakStone, -7f);
+            stage.Aim(stage.EyeAt(3f));
+            Inv.SetSlot(0, ItemType.WoodPickaxe, 1);
+            Inv.SetSlot(1, ItemType.ConveyorStraight, 5);
+            Inv.SetSlot(2, ItemType.Flattener, 1);
+            Inv.SetSlot(3, ItemType.CopperOre, 3);
+            Inv.SetSlot(4, ItemType.Drill, 1);
+            bootstrap.Pickaxes.Equip(PickaxeTier.Drill);
+            miner.TickInput(false, false, 0f);
+            Assert.IsTrue(miner.HasTarget && miner.TargetBreakable);
 
-            // 못 캐는 상태(맨손)로 클릭 → 굴착이 시작되지 않으니 선택도 그대로
-            bootstrap.Miner.Unequip();
-            bootstrap.Miner.Tick(true, 0.05f);
-            int afterBareClick = Bar.SelectedIndex;
-            bootstrap.Miner.pickaxe = PickaxeTier.Steel;
-            bootstrap.Miner.Tick(false, 0f);
+            int startTicks = miner.CarveTickCount;
+            int startRevision = World.Revision;
+            foreach (int slot in new[] { Hotbar.None, 1, 2, 3, 5 })
+            {
+                if (slot == Hotbar.None) Bar.Deselect();
+                else Bar.Select(slot);
+                miner.TickInput(true, true, 0.1f);
+                Assert.AreEqual(slot, Bar.SelectedIndex);
+                Assert.AreEqual(startTicks, miner.CarveTickCount);
+                Assert.AreEqual(startRevision, World.Revision);
+                StringAssert.Contains("곡괭이 또는 드릴", bootstrap.Hud.BlockerText);
+                miner.TickInput(false, false, 0f);
+            }
 
-            // 좌클릭으로 굴착 시작 → 설치물 선택 해제, 곡괭이 장착은 유지, 진행도는 계속 오른다
-            bootstrap.Miner.Tick(true, 0.05f);
-            int afterDig = Bar.SelectedIndex; var equipped = bootstrap.Pickaxes.Equipped; bool minerHas = bootstrap.Miner.HasPickaxe;
-            float p1 = bootstrap.Miner.Progress01;
-            bootstrap.Miner.Tick(true, 0.05f);
-            float p2 = bootstrap.Miner.Progress01;
-            Interactor.UpdateGhost();
-            bool ghostAfter = Yard.Ghost.Visible;
-
-            // 곡괭이 칸을 고른 채 굴착 → 설치물이 아니므로 선택이 남는다
-            bootstrap.Miner.Tick(false, 0f);
             Bar.Select(0);
-            bootstrap.Miner.Tick(true, 0.05f);
-            int pickaxeSlotAfterDig = Bar.SelectedIndex;
+            bootstrap.Pickaxes.Equip(PickaxeTier.Drill);
+            miner.TickInput(true, true, 0.1f);
+            Assert.AreEqual(PickaxeTier.Wood, miner.pickaxe, "장착 기록보다 고른 칸의 도구로 캔다");
+            Assert.Greater(miner.CarveTickCount, startTicks);
+            Assert.AreEqual(0, Bar.SelectedIndex);
+            miner.TickInput(false, false, 0f);
 
-            // 광석 칸을 고른 채 굴착 → 그대로
-            bootstrap.Miner.Tick(false, 0f);
-            Inv.SetSlot(2, ItemType.CopperOre, 3); Bar.Select(2);
-            bootstrap.Miner.Tick(true, 0.05f);
-            int oreSlotAfterDig = Bar.SelectedIndex;
+            Bar.Select(4);
+            int pickaxeTicks = miner.CarveTickCount;
+            miner.TickInput(true, true, 0.1f);
+            Assert.AreEqual(PickaxeTier.Drill, miner.pickaxe);
+            Assert.Greater(miner.CarveTickCount, pickaxeTicks);
+            Assert.AreEqual(4, Bar.SelectedIndex);
+            yield return null;
+        }
 
-            Debug.Log($"[검증] 굴착 시작 = 설치물 선택 해제\n" +
-                      $"        2번(직진) 고르고 바닥 조준: 고스트={ghostBefore}\n" +
-                      $"        맨손으로 클릭(굴착 안 됨): 고른 칸 {afterBareClick + 1}번 (그대로)\n" +
-                      $"        강철로 클릭(굴착 시작): SelectedIndex={afterDig}, 장착 {equipped}, 미너 곡괭이={minerHas}, 진행 {p1:0.00}→{p2:0.00}, 고스트={ghostAfter}\n" +
-                      $"        곡괭이 칸(1번) 고르고 굴착: {pickaxeSlotAfterDig + 1}번 유지 / 광석 칸(3번) 고르고 굴착: {oreSlotAfterDig + 1}번 유지");
+        [UnityTest]
+        public IEnumerator 굴착_코어는_깎을_수_있는_곳에서만_시작_이벤트를_보낸다()
+        {
+            // 재질과 인벤 제약은 물리 입력에서 분리한 굴착 틱으로 확인한다.
+            var miner = bootstrap.Miner;
+            var stage = new MiningRig.Stage(bootstrap, BlockType.WeakStone, -7f);
+            Hold(1, ItemType.ConveyorStraight, 5);   // 2번 칸을 고른다 (설치물)
+            int started = 0;
+            miner.MiningStarted += () => started++;
+            var sb = new StringBuilder("[검증] 못 깎는 클릭 = 굴착 시작 아님 (2번 칸 직진 벨트를 고른 채 좌클릭)" + System.Environment.NewLine);
 
-            Assert.IsTrue(ghostBefore);
-            Assert.AreEqual(1, afterBareClick, "굴착이 시작되지 않았는데 선택이 풀렸다");
-            Assert.AreEqual(Hotbar.None, afterDig, "굴착을 시작했는데 설치물 선택이 안 풀렸다");
-            Assert.AreEqual(PickaxeTier.Steel, equipped, "굴착 시작에 곡괭이 장착이 풀렸다");
-            Assert.IsTrue(minerHas);
-            Assert.Greater(p2, p1, "선택이 풀리면서 굴착이 멈췄다");
-            Assert.IsFalse(ghostAfter, "굴착 중인데 고스트가 남아 있다");
-            Assert.AreEqual(0, pickaxeSlotAfterDig, "곡괭이 칸은 굴착해도 선택이 남아야 한다");
-            Assert.AreEqual(2, oreSlotAfterDig, "광석 칸은 설치 상태가 아니므로 그대로여야 한다");
+            void Click(string label, int ticks = 4)
+            {
+                stage.Aim(stage.EyeAt(3f));
+                for (int i = 0; i < ticks; i++) miner.Tick(true, 0.05f);
+                sb.AppendLine($"        {label}: 사유 {miner.Blocker}, 깎임 가능 {miner.TargetBreakable}, MiningStarted {started}회, 고른 칸 {(Bar.SelectedIndex == Hotbar.None ? "없음" : (Bar.SelectedIndex + 1).ToString())}번, 진행률 {miner.Progress01:0.00}");
+            }
+
+            // 맨손 + 돌
+            miner.Unequip();
+            Click("맨손 + 약한 돌");
+            int bare = started, bareSel = Bar.SelectedIndex;
+
+            // 나무 곡괭이 + 암반 A (티어 부족)
+            miner.pickaxe = PickaxeTier.Wood;
+            MiningRig.FillMaterial(World, stage.TunnelMin(), stage.TunnelMax, BlockType.BedrockA);
+            Click("나무 + 암반 A");
+            int tier = started, tierSel = Bar.SelectedIndex;
+
+            // 드릴 + 광맥
+            miner.pickaxe = PickaxeTier.Drill;
+            MiningRig.FillMaterial(World, stage.TunnelMin(), stage.TunnelMax, BlockType.CopperVein);
+            Click("드릴 + 구리 광맥");
+            int vein = started, veinSel = Bar.SelectedIndex;
+
+            // 나무 곡괭이 + 인벤 가득 광석
+            miner.pickaxe = PickaxeTier.Wood;
+            MiningRig.FillMaterial(World, stage.TunnelMin(), stage.TunnelMax, BlockType.CopperOre);
+            Inv.Add(ItemType.CopperOre, Inv.Capacity);
+            Assert.AreEqual(0, Inv.RoomFor(ItemType.CopperOre), "무대: 구리 자리가 없어야 한다");
+            Click("나무 + 구리 광석, 인벤 가득");
+            int full = started, fullSel = Bar.SelectedIndex;
+            Inv.Remove(ItemType.CopperOre, Inv.Capacity);   // 설치물 칸(2번)은 그대로 둔다
+
+            // 깎을 수 있는 곳 — 강철 + 약한 돌
+            miner.pickaxe = PickaxeTier.Steel;
+            MiningRig.FillMaterial(World, stage.TunnelMin(), stage.TunnelMax, BlockType.WeakStone);
+            Click("강철 + 약한 돌");
+            float progress1 = miner.Progress01;
+            miner.Tick(true, 0.05f);
+            float progress2 = miner.Progress01;
+            Debug.Log(sb.ToString() + $"        진행률 {progress1:0.00} → {progress2:0.00}");
+
+            Assert.AreEqual(0, bare, "맨손 클릭에 MiningStarted 가 났다");
+            Assert.AreEqual(1, bareSel, "맨손 클릭에 설치물 선택이 풀렸다");
+            Assert.AreEqual(0, tier, "티어 부족 클릭에 MiningStarted 가 났다");
+            Assert.AreEqual(1, tierSel);
+            Assert.AreEqual(0, vein, "광맥 클릭에 MiningStarted 가 났다");
+            Assert.AreEqual(1, veinSel);
+            Assert.AreEqual(0, full, "인벤 가득 광석 클릭에 MiningStarted 가 났다");
+            Assert.AreEqual(1, fullSel);
+            Assert.AreEqual(1, started, "깎을 수 있는 곳을 누르면 시작이 한 번 나야 한다");
+            Assert.AreEqual(1, Bar.SelectedIndex, "굴착 틱이 핫바 선택을 바꿨다");
+            Assert.Greater(progress1, 0f);
+            Assert.Greater(progress2, progress1, "깎는 동안 진행률이 늘어야 한다");
             yield return null;
         }
 
@@ -1180,32 +1266,7 @@ namespace ProjectMine.Tests
             yield return null;
         }
 
-        bool FindVein(out Vector3Int origin, out BlockType type)
-        {
-            for (int y = WorldSettings.MinY; y < WorldSettings.MaxYExclusive; y++)
-            for (int z = 0; z < WorldSettings.SizeZ; z++)
-            for (int x = 0; x < WorldSettings.SizeX; x++)
-            {
-                if (!VeinDistribution.IsVein(World.GetBlock(x, y, z))) continue;
-                if (!World.TryGetVeinOriginAt(x, y, z, out origin, out type)) continue;
-                if (!DigExtractorCell(origin)) continue;
-                return true;
-            }
-            origin = default; type = BlockType.Air;
-            return false;
-        }
-
-        /// <summary>
-        /// 추출기가 서는 칸(광맥 윗면 정중앙 위)을 파낸다. 자연 광맥은 파기 전엔 이 칸이 흙·돌이라
-        /// 설치가 거부된다 — 플레이어가 파낸 뒤 놓는 것과 같은 무대다.
-        /// </summary>
-        bool DigExtractorCell(Vector3Int origin)
-        {
-            var c = Extractor.CellOf(origin);
-            if (c.y >= 0 || !WorldSettings.InBounds(c.x, c.y, c.z)) return true;
-            if (VeinDistribution.IsVein(World.GetBlock(c.x, c.y, c.z))) return false;   // 위 광맥이 막은 광맥은 게임에서도 설치 불가
-            World.SetBlock(c.x, c.y, c.z, BlockType.Air);
-            return true;
-        }
+        /// <summary>광맥 하나를 고르고 추출기 칸을 파낸다 — 플레이어가 파낸 뒤 놓는 것과 같은 무대 (VeinStage, 깊은 쪽부터).</summary>
+        bool FindVein(out Vector3Int origin, out BlockType type) => VeinStage.Find(World, out origin, out type);
     }
 }

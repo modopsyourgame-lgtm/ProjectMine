@@ -62,15 +62,14 @@ namespace ProjectMine.Tests
             Physics.SyncTransforms();
         }
 
-        /// <summary>실제 Move 로 direction 방향으로 걷는다.</summary>
+        /// <summary>진짜 FirstPersonController.Tick 으로 direction(수평) 방향으로 걷는다 — 그쪽을 바라보고 앞으로 간다.</summary>
         IEnumerator Walk(Vector3 direction, int frames)
         {
-            float vertical = -2f;
+            float yaw = Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;   // yaw 0 = +z, 90 = +x
+            player.rotation = Quaternion.Euler(0f, yaw, 0f);
             for (int i = 0; i < frames; i++)
             {
-                if (cc.isGrounded && vertical < 0f) vertical = -2f;
-                vertical += Gravity * Dt;
-                cc.Move((direction.normalized * Speed + Vector3.up * vertical) * Dt);
+                bootstrap.PlayerController.Tick(Vector2.up, false, false, false, Dt);
                 yield return null;
             }
         }
@@ -142,7 +141,7 @@ namespace ProjectMine.Tests
 
             var target = new Vector3Int(40, WorldSettings.YOfDepth(3), 40);
             for (int i = 1; i <= 3; i++)
-                bootstrap.World.SetBlock(target.x, target.y + i, target.z, BlockType.Air);
+                CellStage.ClearCell(bootstrap.World, new Vector3Int(target.x, target.y + i, target.z));
             bootstrap.World.FlushDirtyChunks();
 
             camT.position = new Vector3(target.x + 0.5f, target.y + 2.5f, target.z + 0.5f);
@@ -154,7 +153,7 @@ namespace ProjectMine.Tests
             {
                 miner.Tick(true, Dt);
                 yield return null;
-                broken = !BlockDatabase.IsSolid(bootstrap.World.GetBlock(target));
+                broken = !CellStage.IsSolid(bootstrap.World, target);
             }
 
             Debug.Log($"[검증] 광산 안(깊이 3) 굴착: 파괴={broken}");
@@ -169,7 +168,7 @@ namespace ProjectMine.Tests
 
             var target = new Vector3Int(44, WorldSettings.YOfDepth(3), 44);
             for (int i = 1; i <= 3; i++)
-                bootstrap.World.SetBlock(target.x, target.y + i, target.z, BlockType.Air);
+                CellStage.ClearCell(bootstrap.World, new Vector3Int(target.x, target.y + i, target.z));
             bootstrap.World.FlushDirtyChunks();
 
             camT.position = new Vector3(target.x + 0.5f, target.y + 2.5f, target.z + 0.5f);
@@ -184,7 +183,7 @@ namespace ProjectMine.Tests
             Assert.IsTrue(miner.HasTarget);
             Assert.IsFalse(miner.TargetBreakable);
             Assert.AreEqual(MiningBlocker.NoPickaxe, miner.Blocker);
-            Assert.IsTrue(BlockDatabase.IsSolid(bootstrap.World.GetBlock(target)), "맨손인데 블록이 파였다");
+            Assert.IsTrue(CellStage.IsSolid(bootstrap.World, target), "맨손인데 블록이 파였다");
 
             // 못 캐는 상태이므로 하이라이트도 "캘 수 있음(흰색)" 이면 안 된다.
             var color = bootstrap.Highlight.CurrentColor;

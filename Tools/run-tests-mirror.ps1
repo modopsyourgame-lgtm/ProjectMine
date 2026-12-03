@@ -26,6 +26,9 @@
 .PARAMETER Shots
     테스트 대신 Assets/Scripts/Editor/MineValidation.cs 의 검증 스크린샷을 찍는다(-nographics 를 뺀다 — 그래픽이 필요하다).
 
+.PARAMETER ShotMethod
+    -Shots 가 부를 MineValidation 의 정적 메서드 이름. 기본 RunValidation(옛 캡처 체인), B-1 밀도 지형 장면은 RunTerrainValidation.
+
 .PARAMETER ShotDir
     스크린샷 출력 폴더. 기본은 -LogDir 아래 shots\.
 
@@ -55,6 +58,7 @@ param(
     [string]$Platform = "PlayMode",
     [switch]$Clean,
     [switch]$Shots,
+    [string]$ShotMethod = "RunValidation",
     [string]$ShotDir = "",
     [switch]$BaselineScripts,
     [string]$Filter = "",
@@ -90,8 +94,10 @@ if ($Clean -and (Test-Path "$mirror\Library")) {
 # "asset can't be found" 수백 건 + 패키지 컴파일 에러). 고아 .meta 가 하나라도 있으면 Library 를 지우고 재임포트한다(≈8분).
 $pcache = "$mirror\Library\PackageCache"
 if (Test-Path $pcache) {
+    # 이름이 ~ 로 끝나는 폴더(Samples~ 등)는 Unity 가 임포트하지 않는다 — 그 안의 .meta 는 패키지 원본에 늘 고아로 들어 있어서
+    # (com.unity.test-framework 의 Samples~\15_TestCases_15.meta) 검사에 걸리면 **매 실행마다** Library 를 지워 5~10분씩 재임포트했다.
     $orphan = Get-ChildItem $pcache -Recurse -Filter *.meta -File |
-        Where-Object { -not (Test-Path -LiteralPath $_.FullName.Substring(0, $_.FullName.Length - 5)) } |
+        Where-Object { $_.FullName -notmatch '~[\\/]' -and -not (Test-Path -LiteralPath $_.FullName.Substring(0, $_.FullName.Length - 5)) } |
         Select-Object -First 1
     if ($orphan) {
         "PackageCache 손상 (고아 .meta: $($orphan.FullName)) -> Library 삭제 후 재임포트"
@@ -171,7 +177,7 @@ if ($Shots) {
     $p = Start-Process -FilePath $unity -ArgumentList @(
         "-batchmode",
         "-projectPath", $mirror,
-        "-executeMethod", "ProjectMine.EditorTools.MineValidation.RunValidation",
+        "-executeMethod", "ProjectMine.EditorTools.MineValidation.$ShotMethod",
         "-outputDir", $ShotDir,
         "-logFile", $log
     ) -PassThru -NoNewWindow

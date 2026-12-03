@@ -34,6 +34,9 @@ namespace ProjectMine.World
         public const int TrenchMaxZ = 32;
         public const int LandingRun = 3;   // 경사로 끝에서 평평하게 이어지는 착지 구간 (블록)
 
+        /// <summary>경사로 박스가 트렌치 벽 속으로 파고드는 깊이(양쪽 각각, m). 박스 옆면이 벽면과 같은 평면이면 벽 아래쪽이 겹쳐 깜박이고, 지형 둥근 모서리가 윗면을 뚫어 톱니로 보인다.</summary>
+        public const float RampWallEmbed = 0.3f;
+
         [Header("색 (건물 모델링은 범위 밖 — 색만 다른 박스다)")]
         public Color groundColor = new Color(0.36f, 0.42f, 0.24f);
         public Color pondColor = new Color(0.18f, 0.40f, 0.62f);
@@ -63,7 +66,7 @@ namespace ProjectMine.World
             BuildEntranceRamp();
 
             // 상점 앞에서 시작한다. 대출을 막 받은 상태라는 설정과 맞는다.
-            PlayerSpawn = new Vector3(ShopX + 8f, 0.2f, LaneZ);
+            PlayerSpawn = PlayerStartPoint;
 
             Debug.Log($"[지상] 상점 x={ShopX} / 계곡 x={ValleyX} / 광산 입구 x={EntranceX}~{TrenchEndX} (모두 z={LaneZ})\n" +
                       $"        상점→계곡 {ValleyX - ShopX:0}m, 계곡→입구 {EntranceX - ValleyX:0}m, " +
@@ -105,7 +108,7 @@ namespace ProjectMine.World
                               new Vector3(8f, 5f, 8f),
                               shopColor);
             ShopBuilding = shop.transform;
-            ShopDoor = new Vector3(ShopX + 4f, 0f, LaneZ);   // 광산 쪽 벽면
+            ShopDoor = ShopDoorPoint;   // 광산 쪽 벽면
         }
 
         // --- 광산 입구 ---
@@ -125,26 +128,20 @@ namespace ProjectMine.World
         {
             if (world == null) return;
 
-            int carved = 0;
-            int deepest = 0;
-            for (int x = TrenchStartX; x <= TrenchEndX + LandingRun; x++)
-            {
-                // 이 컬럼에서 경사면이 가장 낮은 지점(컬럼의 먼 쪽 모서리)이 속한 층까지 판다.
-                float yLow = -TrenchDepth * (x + 1 - TrenchStartX) / (float)(TrenchEndX - TrenchStartX);
-                int carveTo = Mathf.Min(DeepestCarveDepth, -1 - Mathf.FloorToInt(yLow));
-                deepest = Mathf.Max(deepest, carveTo);
+            // B-1: 트렌치는 이제 지형 생성(TerrainGenerator.CarveEntrance)이 밀도 장에 구워 넣는다 — 부호 있는 거리로 파서
+            // 벽(z=30, 33, x=15)과 착지면(y=-5)이 정확한 평면에 놓이고, 세이브 델타에 실리지 않는다(처음 상태의 일부).
+            // 여기서는 구워진 결과가 규약(착지면 y=-5)을 지키는지만 한 줄로 확인해 로그로 남긴다. 경사로 박스 아래 트렌치 바닥은
+            // 박스 윗면보다 0.9m 아래에 깔린다(TerrainGenerator.RampClearance).
+            float landing = LandingSurfaceHeight(world);
+            Debug.Log($"[지상] 광산 입구 트렌치(지형에 구워짐): x {TrenchStartX}~{TrenchEndX + LandingRun + 1}, z {TrenchMinZ}~{TrenchMaxZ + 1}, " +
+                      $"착지면 y={landing:0.00} (기대 -{TrenchDepth}.00)");
+        }
 
-                for (int z = TrenchMinZ; z <= TrenchMaxZ; z++)
-                for (int depth = 0; depth <= carveTo; depth++)
-                {
-                    if (world.SetBlock(x, WorldSettings.YOfDepth(depth), z, BlockType.Air)) carved++;
-                }
-            }
-            world.FlushDirtyChunks();
-
-            Debug.Log($"[지상] 광산 입구 트렌치 굴착 {carved:N0}블록 " +
-                      $"(x {TrenchStartX}~{TrenchEndX + LandingRun}, z {TrenchMinZ}~{TrenchMaxZ}, " +
-                      $"최대 깊이 {deepest}) — 착지면은 깊이 {LandingFloorDepth} 블록 윗면(y = -{TrenchDepth})");
+        /// <summary>착지 구간 중앙(x=13, z=31.5) 위에서 아래로 밀도 장을 마칭해 바닥 높이를 잰다.</summary>
+        static float LandingSurfaceHeight(VoxelWorld world)
+        {
+            var origin = new Vector3(TrenchEndX + 2f, 2f, (TrenchMinZ + TrenchMaxZ + 1) * 0.5f);
+            return VoxelRaycast.Raycast(world, origin, Vector3.down, 20f, out var hit) ? hit.Point.y : float.NaN;
         }
 
         /// <summary>
@@ -163,12 +160,13 @@ namespace ProjectMine.World
             float angle = Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;   // 약 -29도
             var rotation = Quaternion.Euler(0f, 0f, angle);
 
-            const float thickness = 0.6f;
+            // 두께 1.2: 아래 지형 바닥이 윗면보다 0.9m 아래(TerrainGenerator.RampClearance)에 묻혀야 벽 밑 둥근 모서리 색 번짐이 박스 윗면 위로 안 올라온다.
+            const float thickness = 1.2f;
             // 경사면(윗면)이 start~end 선을 지나도록 두께의 절반만큼 아래로 내린다.
             Vector3 center = (start + end) * 0.5f - rotation * Vector3.up * (thickness * 0.5f);
 
             var ramp = AddBox("MineEntranceRamp", center,
-                              new Vector3(length, thickness, TrenchMaxZ - TrenchMinZ + 1),
+                              new Vector3(length, thickness, TrenchMaxZ - TrenchMinZ + 1 + 2f * RampWallEmbed),
                               rampColor);
             ramp.transform.rotation = rotation;
             EntranceRamp = ramp.GetComponent<Collider>();
@@ -201,8 +199,8 @@ namespace ProjectMine.World
         /// <summary>
         /// 지상 평지가 이 칸을 받쳐 주는가.
         ///
-        /// 지상(x &lt; 0)은 복셀이 아니라 프리미티브 박스라 VoxelWorld.GetBlock 이 항상 Air 를 준다.
-        /// 그래서 "아래 칸이 고체 복셀인가" 만 보면 상점·계곡 구역 전체에 컨베이어를 못 놓는다.
+        /// 지상(x &lt; 0)은 복셀이 아니라 프리미티브 박스라 밀도 장이 그 자리를 비어 있는 것으로 읽는다(맵 발자국 밖).
+        /// 그래서 "아래가 고체 지형인가" 만 보면 상점·계곡 구역 전체에 컨베이어를 못 놓는다.
         /// 지면 박스와 **같은 상수**로 판정해서 그 구멍을 메운다.
         ///
         /// 웅덩이(ValleyPond)는 지면 위에 얹은 얇은 판이고 콜라이더도 없다. 물 위에 벨트를 놓는 것은
@@ -241,6 +239,9 @@ namespace ProjectMine.World
 
         // 상점 건물 박스(BuildShop 과 같은 상수). 중심 (ShopX, LaneZ), 가로세로 8 → x -74~-66, z 27~35 (끝 제외).
         const float ShopHalf = 4f;
+
+        public static Vector3 ShopDoorPoint => new Vector3(ShopX + ShopHalf, 0f, LaneZ);
+        public static Vector3 PlayerStartPoint => new Vector3(ShopX + 8f, 0.2f, LaneZ);
 
         /// <summary>
         /// 이 칸을 차지한 지상 구조물의 이름. 없으면 null. 설치 판정(레일·컨베이어·상자·레버·하역장)이 y=0 칸마다 묻는다 —
@@ -288,7 +289,12 @@ namespace ProjectMine.World
         {
             var mat = MakeMaterial(color);
             mat.name = "GhostMaterial";
+            ConfigureTransparentMaterial(mat);
+            return mat;
+        }
 
+        internal static void ConfigureTransparentMaterial(Material mat)
+        {
             mat.SetFloat("_Surface", 1f);                     // 0=Opaque, 1=Transparent
             mat.SetFloat("_Blend", 0f);                       // 0=Alpha
             mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
@@ -307,8 +313,6 @@ namespace ProjectMine.World
             mat.SetShaderPassEnabled("DepthOnly", false);
             mat.SetShaderPassEnabled("DepthNormals", false);
             mat.SetShaderPassEnabled("ShadowCaster", false);
-
-            return mat;
         }
 
         Material MakeMaterial(Color color)

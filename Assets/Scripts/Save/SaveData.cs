@@ -13,11 +13,10 @@ namespace ProjectMine.Save
         /// 저장 파일 형식 버전. **필드 순서상 맨 앞에 둔다** — 사람이 파일을 열었을 때
         /// 첫 줄에 보이는 게 버전이어야 한다.
         ///
-        /// 앞으로 저장 대상이 늘어난다(광산수레, 추출기, 컨베이어). 버전이 없으면
-        /// 옛 파일을 새 코드로 읽다 조용히 깨진다. 다르면 불러오기를 거부한다.
-        /// 마이그레이션은 지금 만들지 않는다.
+        /// 읽을 때 필드가 없으면 0으로 남아 버전 검사에서 거부된다.
+        /// 새 파일을 만들 때만 <see cref="SaveSystem.Capture"/>가 현재 버전을 넣는다.
         /// </summary>
-        public int version = SaveFormat.CurrentVersion;
+        public int version = 0;
 
         /// <summary>
         /// 월드 생성 시드. 델타는 "생성 결과와의 차이" 라서 시드가 다르면 의미가 없어진다.
@@ -39,14 +38,67 @@ namespace ProjectMine.Save
         /// <summary>2b-UI 핫바. 어떤 칸에 무엇을 담아 뒀는지와 고른 칸.</summary>
         public HotbarSave hotbar = new HotbarSave();
 
-        /// <summary>GZip 으로 줄인 복셀 델타를 base64 로 담는다. 자세한 배치는 VoxelDelta 참고.</summary>
-        public string voxelDelta = "";
+        /// <summary>
+        /// 처음 상태와 다른 밀도 표본(절대값)을 GZip + base64 로 담는다 (v14, 옛 이름 voxelDelta). 자세한 배치는 VoxelDelta 참고.
+        /// 필드 이름을 바꾼 것은 스키마가 달라졌다는 걸 눈에 띄게 하려는 것이다 — 옛 파일은 버전 검사에서 먼저 걸러진다.
+        /// </summary>
+        public string terrainDelta = "";
+
+        /// <summary>
+        /// 처음 상태와 다른 **재질** 표본(절대값)을 GZip + base64 로 담는다 (v15). 밀도 델타와 독립된 별도 구간이다 —
+        /// 평탄화가 채운 바닥 재질, 치트 광맥(F9) 재질처럼 지형 생성 규칙 밖에서 바뀐 재질이 실린다. 바뀐 재질이 없으면 빈 문자열.
+        /// 자세한 배치는 VoxelDelta 참고.
+        /// </summary>
+        public string materialDelta = "";
+
+        /// <summary>
+        /// 치트 광맥(F9)의 원점 표 (v15). 광맥 재질 자체는 위 materialDelta 가 복원하지만, 어느 3x3x3 이 한 덩어리인지(원점)는
+        /// 재질만으로 못 정한다 — 맞닿은 광맥이 있다. 그래서 표를 명시적으로 저장한다. 불러오기는 지형을 복원한 뒤 이 표를 재질과 대조해 되살린다.
+        /// (원점 y, z, x 순으로 정렬해 쓴다 — 같은 상태는 같은 파일.)
+        /// </summary>
+        public VeinOverrideSave[] veinOverrides = Array.Empty<VeinOverrideSave>();
+
+        /// <summary>
+        /// 광산 입구 확장 단계 (v16, 1~3 — <c>VoxelWorld.EntranceStage</c>). 파낸 **모양**은 위 terrainDelta 가 이미 복원하므로 여기는 단계 정수 하나뿐이다:
+        /// "몇 단계까지 샀나" 는 밀도로 역추정할 수 없다 (플레이어가 같은 자리를 손으로 파도 모양이 같다). 불러오기는 지형을 복원한 뒤 이 정수만 세운다 —
+        /// **다시 파지 않는다** (확장 뒤에 평탄화로 채운 바닥을 도로 깎는다). 범위 밖이면 월드를 건드리기 전에 손상된 파일로 거부한다.
+        /// </summary>
+        public int entranceStage = ProjectMine.World.EntranceStages.First;
+
+        /// <summary>
+        /// 땅에 **설치된** 차량들 (v16, 종류당 한 대라 많아야 3개 — ATV·소형 트럭·대형 트럭). 인벤에 든 차량은 InventorySave 의 ItemType 61~63 한 개로 실리므로 여기 없다.
+        /// 불러오기는 이 배열을 복원하기 전에 월드의 차량을 항상 전부 치운다 — 파일에 차량이 없으면 저장 후에 꺼낸 차량이 불러온 월드에 남지 않는다.
+        /// </summary>
+        public VehicleSave[] vehicles = Array.Empty<VehicleSave>();
+
+        // 상점 주변에 놓을 금고 자리가 모두 차 있을 때 보관할 차량 물품 (v17).
+        public InventorySave vehicleRecovery = new InventorySave();
+
+        // VehicleKind 순서의 카메라 거리 (v18). 땅에 설치하지 않은 차종도 포함한다.
+        public float[] vehicleCameraDistances = Array.Empty<float>();
+
+        /// <summary>
+        /// 이 파일을 저장할 때의 "처음 상태 지형" 지문 (16진수 문자열, TerrainGenerator.Fingerprint).
+        /// 델타는 그 지형 위의 변화분이라 생성 규칙(광석 덩어리 분포·밀도 규약 등)이 바뀌면 다른 지형 위에 얹힌다 —
+        /// 손맛을 조절하느라 규칙을 바꾼 뒤 옛 v14 파일이 조용히 엉뚱한 지형을 만들지 않게 불러올 때 대조한다.
+        /// </summary>
+        public string terrainFingerprint = "";
 
         // --- 아래는 사람이 파일을 열어봤을 때 상황을 알 수 있게 남기는 값이다.
         //     불러오기는 이 값들을 쓰지 않는다.
-        public int statChangedBlocks;
+        public int statChangedSamples;
         public int statChangedChunks;
+        public int statChangedMaterialSamples;
+        public int statChangedMaterialChunks;
         public string statSavedAt = "";
+    }
+
+    /// <summary>치트 광맥 하나 — 원점(3x3x3 의 최소 모서리 칸)과 광맥 종류(BlockType). JsonUtility 가 Vector3Int·튜플을 못 다뤄 풀어 쓴다.</summary>
+    [Serializable]
+    public class VeinOverrideSave
+    {
+        public int x, y, z;
+        public int type;
     }
 
     [Serializable]
@@ -71,7 +123,7 @@ namespace ProjectMine.Save
     /// 인벤은 칸 순서가 의미를 가지므로 (칸별 종류, 개수) 두 배열로 그대로 뜬다.
     /// JsonUtility 는 Dictionary 를 직렬화하지 못해서 배열 두 개로 나눴다.
     ///
-    /// 버전 6 부터 플레이어 인벤 27칸 전부다: 칸 0~8 이 핫바이고, 광석·곡괭이·설치물이 한 배열에 든다.
+        /// 플레이어 인벤 전부를 저장한다. 칸 0~8이 핫바이고, 광석·곡괭이·설치물이 한 배열에 든다.
     /// 핫바 칸은 개수 0 이어도 종류가 남는다("회색 0") — 복원할 때 그 종류를 살린다.
     /// </summary>
     [Serializable]
@@ -102,8 +154,29 @@ namespace ProjectMine.Save
         /// <summary>레일 위에 설치돼 있는가. 아니면 아래 값들은 의미가 없다.</summary>
         public bool placed;
 
-        /// <summary>설치된 레일 칸(입구 경사로면 표면 칸 키). 달리던 중이면 저장 시점 발 위치의 칸.</summary>
-        public int cellX, cellY, cellZ;
+        /// <summary>설치된 레일 칸(정수). JSON에서 비유한 좌표가 들어와도 정수로 바뀌기 전에 걸러낸다.</summary>
+        public double cellX, cellY, cellZ;
+
+        public int[] slotTypes = Array.Empty<int>();
+        public int[] slotCounts = Array.Empty<int>();
+    }
+
+    /// <summary>
+    /// 땅에 설치된 차량 한 대 (v16). 수레와 달리 레일이 없는 자유 주행이라 **위치와 방향을 직접** 저장한다 — 발 위치(CharacterController 원점)와 차체 방향(yaw, 도).
+    /// pitch/roll 은 없다 (직립 캡슐이라 차체는 기울지 않는다). 인벤은 그 차량의 칸 수(<c>VehicleSpec.SlotCount</c>)만큼의 평행 배열이다.
+    /// 필드 이름에 <c>tier</c>/<c>facing</c>/<c>filterItem</c> 을 쓰지 않는다 — 다른 저장고·언로더 세이브 테스트가 JSON 전체를 문자열 치환해 그 이름을 찾는다.
+    /// 탑승 상태·속도는 저장하지 않는다 — 불러오면 서 있는 차이고, 타고 있던 사람은 내린 상태다.
+    /// </summary>
+    [Serializable]
+    public class VehicleSave
+    {
+        /// <summary>VehicleKind (0 ATV / 1 소형 트럭 / 2 대형 트럭). 범위 밖이면 불러올 때 그 차량만 건너뛰고 경고한다.</summary>
+        public int kind;
+
+        public float posX, posY, posZ;
+
+        /// <summary>차체 방향 (도, 0~360 또는 모터의 HeadingDeg 그대로).</summary>
+        public float yaw;
 
         public int[] slotTypes = Array.Empty<int>();
         public int[] slotCounts = Array.Empty<int>();
@@ -308,7 +381,22 @@ namespace ProjectMine.Save
     {
         /// <summary>
         /// 형식이 바뀔 때마다 올린다. 저장 대상이 추가되면 반드시 함께 올려야 한다.
+        /// 지형 **생성 규칙**(지층·광석 덩어리 분포·밀도 규약)이 바뀌어도 올린다 — 델타는 그 규칙으로 만든 처음 상태와의 차이라서다.
+        /// (손맛 조절로 값을 바꾸는 동안에는 올리지 않아도 terrainFingerprint 가 어긋남을 잡는다.)
         ///
+        /// 18 — 차종별 카메라 거리(vehicleCameraDistances). 17 이하 파일은 읽지 않고 거부 본을 보존한다.
+        /// 17 — 차량과 내용물을 기존 금고에 넣지 못했을 때 보관하는 vehicleRecovery.
+        /// 16 — 입구 확장 + 차량. SaveFile.entranceStage(광산 입구 확장 단계 1~3 — 파낸 모양은 terrainDelta 가 이미 싣는다, 단계 정수만 따로 저장한다).
+        ///     SaveFile.vehicles(땅에 설치된 차량 — VehicleSave{kind, 발 위치, yaw, 인벤 평행 배열})를 같은 16 에 얹었다 (3단계). 인벤에 든 차량은 InventorySave 의 ItemType 61(ATV)~63 한 개다.
+        ///     불러오기는 항상 월드의 차량을 전부 치운 뒤 파일의 차량을 놓고, 놓을 수 없으면(벽·바닥 없음·설치물·다른 차량) 차량 아이템과 내용물을 인벤으로 돌린다.
+        ///     지형 생성 규칙·처음 상태 지문은 14·15 와 같다 — 확장은 생성 뒤의 일반 편집(델타)이다.
+        ///     15 이하 파일은 읽지 않는다(파일 이름 save01-density.json 은 그대로라 v15 저장본은 거부되고 다음 저장이 덮어쓴다).
+        /// 15 — B-2. **재질 변화분**이 세이브에 실린다 — SaveFile.materialDelta(처음 상태 재질과 다른 표본, 밀도 델타와 독립된 별도 구간)와
+        ///     SaveFile.veinOverrides(치트 광맥 원점 표). 평탄화가 채운 바닥 재질과 F9 치트 광맥이 불러온 뒤에도 남는다. 밀도 델타 형식은 14 와 같다.
+        ///     14 이하 파일은 읽지 않는다(파일 이름 save01-density.json 은 그대로라 B-1 의 v14 저장본은 거부되고 다음 저장이 덮어쓴다).
+        /// 14 — B-1 밀도 지형(terrain-density). 지형 델타가 블록 종류(칸당 3바이트)에서 **밀도 표본 절대값**(표본당 4바이트)으로 바뀌었다 —
+        ///     voxelDelta → terrainDelta, statChangedBlocks → statChangedSamples, terrainFingerprint 추가. 지형 생성이 1m 블록 해시에서
+        ///     0.5m 밀도 표본 + 광석 덩어리로 바뀌었고 입구 트렌치가 생성의 일부(델타 밖)가 됐다. 13 이하 파일은 읽지 않는다.
         /// 13 — 2e-2 후속. 언로더(칸·내보내는 방향·지정 종류) 추가 — MachineSave.unloaders. 옛 파일은 이 배열이 없어 언로더 없이
         ///     읽히지만(우연히 맞는다), 형식이 바뀌었으니 버전을 올려 거부한다(12 이전 파일은 읽지 않는다).
         /// 12 — 2e-2. 저장고 상위 티어(금고 60칸·컨테이너 100칸) 추가. BoxSave 에 tier 필드가 늘었다 —
@@ -339,9 +427,15 @@ namespace ProjectMine.Save
         /// 2 — 광산수레(위치 + 인벤 20칸 + 보유 여부) 추가.
         /// 1 — 첫 형식. 플레이어 / 경제 / 인벤 / 곡괭이 / 복셀 델타.
         /// </summary>
-        public const int CurrentVersion = 13;
+        public const int CurrentVersion = 18;
 
-        /// <summary>슬롯은 하나면 충분하다 (SPEC 10장).</summary>
-        public const string FileName = "save01.json";
+        /// <summary>
+        /// 슬롯은 하나면 충분하다 (SPEC 10장).
+        ///
+        /// B-1 은 master 의 세이브(save01.json, v13)와 **파일을 나눈다**. 같은 파일이면 이 브랜치의 자동 저장(5분마다)·ESC 저장이
+        /// master 의 v13 진행을 v14 로 덮어써서, "마음에 안 들면 master 로 그대로 돌아간다" 가 깨진다(master 는 v14 를 거부한다).
+        /// B-1 을 master 에 합치기로 정하면 이 이름을 "save01.json" 으로 되돌린다.
+        /// </summary>
+        public const string FileName = "save01-density.json";
     }
 }

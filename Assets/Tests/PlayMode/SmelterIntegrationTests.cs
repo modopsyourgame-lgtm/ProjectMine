@@ -61,7 +61,7 @@ namespace ProjectMine.Tests
         }
 
         Vector3Int Cell(int x, int depth, int z) => new Vector3Int(x, WorldSettings.YOfDepth(depth), z);
-        void Carve(Vector3Int c) => World.SetBlock(c.x, c.y, c.z, BlockType.Air);
+        void Carve(Vector3Int c) => CellStage.ClearCell(World, c);
 
         List<Vector3Int> LayBelt(Vector3Int from, Facing dir, int length)
         {

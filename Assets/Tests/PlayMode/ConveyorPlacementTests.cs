@@ -252,6 +252,71 @@ namespace ProjectMine.Tests
             yield return null;
         }
 
+        // ── 지지 판정(PlacementGround)의 거부 사유가 안내·고스트·Q 에 같은 계획으로 나온다 ──────────
+
+        [UnityTest]
+        public IEnumerator 울퉁불퉁하거나_바닥이_빈_칸은_안내_한_줄과_고스트와_Q가_같은_사유로_거부하고_평탄화하면_초록이다()
+        {
+            SelectConveyor(ConveyorKind.Straight, 10);
+            var ghost = Yard.Ghost;
+
+            // (1) 울퉁불퉁 — 칸은 비었고 바닥은 단단한데 평면에서 10cm 어긋난다
+            var bumpy = Cell(26, TestDepth, 30);
+            StandAt(bumpy, Facing.North);
+            CellStage.HalfFill(World, bumpy, 0.3f);
+            bootstrap.Miner.Tick(false, 0f);
+            Assert.IsTrue(Interactor.TryGetPlan(out var plan));
+            Assert.AreEqual(bumpy, plan.Cell, "울퉁불퉁한 바닥에서 조준 칸이 바뀌었다");
+            Assert.IsFalse(plan.Allowed, "울퉁불퉁한 바닥에 설치 가능이다");
+            Assert.AreEqual(PlacementGround.UnevenReason, plan.Reason);
+            StringAssert.Contains(PlacementGround.UnevenReason, Interactor.PlacementHint() ?? "", "안내 한 줄에 사유가 없다");
+            Interactor.UpdateGhost();
+            Assert.IsTrue(ghost.Visible);
+            Assert.IsFalse(ghost.Allowed, "울퉁불퉁한 바닥인데 고스트가 초록이다");
+            Assert.AreEqual(PlacementGround.UnevenReason, ghost.Reason, "고스트 사유");
+            int before = Net.Count;
+            Interactor.HandlePlace();
+            Assert.AreEqual(before, Net.Count, "울퉁불퉁한 바닥에 Q 로 놓였다");
+            StringAssert.Contains(PlacementGround.UnevenReason, bootstrap.Hud.BlockerText, "Q 를 눌렀는데 화면에 사유가 없다");
+
+            // (2) 바닥이 빈 칸 — 아래 칸을 비워 놓고 앞 벽 옆면을 본다 (바닥이 없으면 바닥을 볼 수 없다)
+            var hollow = Cell(27, TestDepth, 33);
+            CellStage.ClearCell(World, hollow + Vector3Int.down);
+            AimRig.AimAtWall(bootstrap, hollow, Facing.North);
+            Assert.IsTrue(Interactor.TryGetPlan(out plan));
+            Assert.AreEqual(hollow, plan.Cell, "벽 앞 칸이 조준되지 않았다");
+            Assert.IsFalse(plan.Allowed);
+            Assert.AreEqual(PlacementGround.NoFloorReason, plan.Reason);
+            StringAssert.Contains(PlacementGround.NoFloorReason, Interactor.PlacementHint() ?? "");
+            Interactor.UpdateGhost();
+            Assert.IsTrue(ghost.Visible && !ghost.Allowed, "바닥이 빈 칸인데 고스트가 초록이다");
+            Assert.AreEqual(PlacementGround.NoFloorReason, ghost.Reason);
+            before = Net.Count;
+            Interactor.HandlePlace();
+            Assert.AreEqual(before, Net.Count, "바닥이 빈 칸에 Q 로 놓였다");
+
+            // (3) 평탄화 — (1) 의 칸을 다듬으면 같은 조준이 초록이고 Q 가 놓는다
+            StandAt(bumpy, Facing.North);
+            CellStage.HalfFill(World, bumpy, 0.3f);   // StandAt 이 칸을 비웠으니 요철을 다시 만든다
+            bootstrap.Miner.pickaxe = PickaxeTier.Steel;
+            var flat = TerrainFlattener.TryFlatten(World, bumpy, FlattenContext.Of(bootstrap.Miner, null));
+            Assert.IsTrue(flat.Ok, $"평탄화 거부: {flat.Reason}");
+            World.FlushDirtyChunks();
+            bootstrap.Miner.Tick(false, 0f);
+            Assert.IsTrue(Interactor.TryGetPlan(out plan));
+            Assert.AreEqual(bumpy, plan.Cell);
+            Assert.IsTrue(plan.Allowed, $"평탄화한 바닥인데 거부됐다: {plan.Reason}");
+            Interactor.UpdateGhost();
+            Assert.IsTrue(ghost.Visible && ghost.Allowed, "평탄화한 바닥인데 고스트가 초록이 아니다");
+            before = Net.Count;
+            Interactor.HandlePlace();
+            Assert.AreEqual(before + 1, Net.Count, "평탄화한 바닥에 Q 로 안 놓였다");
+
+            Debug.Log($"[검증] 지지 판정 사유가 안내·고스트·Q 에 같은 계획으로 나온다\n" +
+                      $"        울퉁불퉁 {bumpy} → \"{PlacementGround.UnevenReason}\" / 바닥이 빈 칸 {hollow} → \"{PlacementGround.NoFloorReason}\" / 평탄화 뒤 초록 + 설치");
+            yield return null;
+        }
+
         // ── UI 가 늘어난 구획을 담는가 ────────────────────────────────────────
 
         [UnityTest]
@@ -306,32 +371,7 @@ namespace ProjectMine.Tests
             Assert.AreEqual(bought, StraightCount);
         }
 
-        bool FindVein(out Vector3Int origin, out BlockType type)
-        {
-            for (int y = WorldSettings.MinY; y < WorldSettings.MaxYExclusive; y++)
-            for (int z = 0; z < WorldSettings.SizeZ; z++)
-            for (int x = 0; x < WorldSettings.SizeX; x++)
-            {
-                if (!VeinDistribution.IsVein(World.GetBlock(x, y, z))) continue;
-                if (!World.TryGetVeinOriginAt(x, y, z, out origin, out type)) continue;
-                if (!DigExtractorCell(origin)) continue;
-                return true;
-            }
-            origin = default; type = BlockType.Air;
-            return false;
-        }
-
-        /// <summary>
-        /// 추출기가 서는 칸(광맥 윗면 정중앙 위)을 파낸다. 자연 광맥은 파기 전엔 이 칸이 흙·돌이라
-        /// 설치가 거부된다 — 플레이어가 파낸 뒤 놓는 것과 같은 무대다.
-        /// </summary>
-        bool DigExtractorCell(Vector3Int origin)
-        {
-            var c = Extractor.CellOf(origin);
-            if (c.y >= 0 || !WorldSettings.InBounds(c.x, c.y, c.z)) return true;
-            if (VeinDistribution.IsVein(World.GetBlock(c.x, c.y, c.z))) return false;   // 위 광맥이 막은 광맥은 게임에서도 설치 불가
-            World.SetBlock(c.x, c.y, c.z, BlockType.Air);
-            return true;
-        }
+        /// <summary>광맥 하나를 고르고 추출기 칸을 파낸다 — 플레이어가 파낸 뒤 놓는 것과 같은 무대 (VeinStage).</summary>
+        bool FindVein(out Vector3Int origin, out BlockType type) => VeinStage.Find(World, out origin, out type);
     }
 }

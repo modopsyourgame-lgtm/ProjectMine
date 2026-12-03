@@ -68,12 +68,17 @@ namespace ProjectMine.UI
         const float BlockerBoxHeight = 54f;
         RectTransform gameOverRoot;
         Text gameOverText;
+        RectTransform saveNoticeRoot;
+        UnityEngine.UI.Text saveNoticeLabel;
+        float saveNoticeUntil;
+        const float SaveNoticeSeconds = 8f;
 
         RectTransform crosshairRoot;
         Image crosshairH;
         Image crosshairV;
 
         public Canvas Canvas => canvas;
+        public string SaveNotice => saveNoticeRoot != null && saveNoticeRoot.gameObject.activeSelf ? saveNoticeLabel.text : "";
 
         public void Bind(Finances target, GameClock gameClock)
         {
@@ -89,6 +94,33 @@ namespace ProjectMine.UI
         void OnDestroy()
         {
             if (finances != null) finances.Changed -= Refresh;
+        }
+
+        void Update()
+        {
+            if (saveNoticeRoot != null && saveNoticeRoot.gameObject.activeSelf && Time.unscaledTime >= saveNoticeUntil)
+                saveNoticeRoot.gameObject.SetActive(false);
+        }
+
+        public void ShowSaveNotice(string message)
+        {
+            EnsureBuilt();
+            if (saveNoticeRoot == null)
+            {
+                saveNoticeRoot = UiFactory.CreatePanel("SaveNotice", transform);
+                var top = new Vector2(0.5f, 1f);
+                UiFactory.Place(saveNoticeRoot, top, top, new Vector2(0f, -barHeight - 16f), new Vector2(860f, 124f));
+                saveNoticeLabel = UiFactory.CreateText("SaveNoticeText", saveNoticeRoot, 23, TextAnchor.MiddleCenter);
+                saveNoticeLabel.horizontalOverflow = HorizontalWrapMode.Wrap;
+                var labelRect = (RectTransform)saveNoticeLabel.transform;
+                labelRect.anchorMin = Vector2.zero;
+                labelRect.anchorMax = Vector2.one;
+                labelRect.offsetMin = new Vector2(20f, 10f);
+                labelRect.offsetMax = new Vector2(-20f, -10f);
+            }
+            saveNoticeLabel.text = message;
+            saveNoticeUntil = Time.unscaledTime + SaveNoticeSeconds;
+            saveNoticeRoot.gameObject.SetActive(true);
         }
 
         /// <summary>배치모드 스크린샷용. Overlay 캔버스는 RenderTexture 캡처에 안 나온다.</summary>

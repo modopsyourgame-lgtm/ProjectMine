@@ -13,9 +13,10 @@ namespace ProjectMine.Game
     ///
     ///   F5 → 소지금 +10,000
     ///   F6 → 인벤을 광석으로 가득 채우기
-    ///   F7 → 곡괭이 3티어 + 드릴 전부 지급
-    ///   F8 → 추출기 3티어·상자·금고·컨테이너·언로더(2e-2 후속) 각 5개 지급
-    ///   F9 → 광산 입구 근처 지표면에 테스트용 광맥 6개 배치
+    ///   F7 → 곡괭이 3티어 + 드릴 전부 지급 + 광산 입구를 3단계(트럭 크기)까지 곧바로 확장 (돈·순서 무시, 설치물·광맥이 막으면 파지 않고 사유를 로그로)
+    ///   F8 → 추출기 3티어·상자·금고·컨테이너·언로더(2e-2 후속) 각 5개 + 평탄화 도구(B-2) 1개 + 차량 세 대(ATV·소형 트럭·대형 트럭, 3~4단계) 각 1대 지급
+    ///        (평탄화 도구·차량은 이미 있으면 — 땅에 설치된 차량 포함 — 안 준다. 종류마다 따로 센다)
+    ///   F9 → 광산 입구 근처 지표면에 테스트용 광맥 6개 배치 (입구 문 자리는 피한다)
     ///   1/2/3/4 → 곡괭이 티어 전환(4 = 드릴, 2e-1)
     ///
     /// cheatsEnabled 하나로 전부 켜고 끈다. 출시 전에는 이 값만 끄면 된다.
@@ -47,6 +48,27 @@ namespace ProjectMine.Game
 
         /// <summary>F9 테스트 광맥을 놓을 월드. GameBootstrap 이 넣어준다.</summary>
         public VoxelWorld World { get; set; }
+
+        /// <summary>F7 입구 확장이 설치물을 묻는 야드 (보호 칸 + 이름). GameBootstrap 이 넣어준다. null 이면 설치물 검사를 안 한다.</summary>
+        public MachineYard Yard { get; set; }
+
+        /// <summary>F7 입구 확장이 광석을 정산하는 회계 — 굴착·평탄화와 같은 인스턴스(<c>PlayerMiner.Ore</c>). null 이면 광석을 회계하지 않는다.</summary>
+        public OreCollector Ore { get; set; }
+
+        /// <summary>
+        /// 월드 좌표 상자와 겹치는 설치된 차량의 이름 (없으면 null) — F7 입구 확장(<c>EntranceContext.VehicleAt</c>)과 F9 테스트 광맥이 차 위에 안 생기게 한다
+        /// (<c>VehicleYard.OverlapsBounds</c>). GameBootstrap 이 넣는다. null 이면 차량 검사를 안 한다.
+        /// </summary>
+        public System.Func<Bounds, string> VehicleAt { get; set; }
+
+        /// <summary>
+        /// 이 종류의 차량이 땅에 설치돼 있는가 (<c>VehicleYard.IsPlaced</c>) — F8 차량 지급이 "이미 있으면 안 준다" 를 인벤뿐 아니라 설치된 것까지 센다 (상점의 "보유 중" 과 같은 규칙).
+        /// GameBootstrap 이 넣는다. null 이면 인벤만 센다.
+        /// </summary>
+        public System.Func<VehicleKind, bool> VehiclePlaced { get; set; }
+
+        /// <summary>F7 이 입구를 실제로 판 뒤에 부른다 (열려 있는 상점 UI 를 새로 그리게 하려는 것). 없으면 안 부른다.</summary>
+        public System.Action EntranceForced { get; set; }
 
         void Update()
         {
@@ -83,7 +105,7 @@ namespace ProjectMine.Game
 
             if (key == addMoneyKey) { AddMoney(); return true; }
             if (key == fillInventoryKey) { FillInventory(); return true; }
-            if (key == grantPickaxesKey) { GrantAllPickaxes(); return true; }
+            if (key == grantPickaxesKey) { GrantAllPickaxes(); GrantEntranceStage(); return true; }
             if (key == grantMachinesKey) { GrantMachines(); return true; }
             if (key == placeVeinsKey) { PlaceTestVeins(); return true; }
             if (key == Key.Digit1) { EquipTier(PickaxeTier.Wood); return true; }
@@ -142,7 +164,44 @@ namespace ProjectMine.Game
         }
 
         /// <summary>
-        /// 2a 설치물 지급. 추출기 3티어 + 상자·금고·컨테이너(2e-2) 각 5개를 인벤에 넣는다.
+        /// 광산 입구를 마지막 단계(3, 트럭 크기)까지 곧바로 판다 — **돈·순서를 무시**한다 (2단계를 건너뛴 직행도 된다. 3단계 상자가 2단계를 포함한다).
+        /// 설치물·광맥·차량이 그 자리에 있으면 거부 규칙은 지킨다: 파지 않고 사유를 로그로 남긴다. 이미 3단계면 아무것도 안 한다 (몇 번 눌러도 안전).
+        /// 인벤이 가득 차도 거부하지 않는다 — 광석은 들어가는 만큼만 받고 못 받은 몫은 회계에 남는다 (<see cref="EntranceExpander.ForceApply"/>).
+        /// </summary>
+        public void GrantEntranceStage()
+        {
+            if (!cheatsEnabled || World == null) return;
+
+            int target = EntranceStages.Last;
+            if (World.EntranceStage >= target)
+            {
+                Debug.Log($"[치트] 광산 입구는 이미 {World.EntranceStage}단계({EntranceStages.Name(World.EntranceStage)})다. 더 넓히지 않는다.");
+                return;
+            }
+
+            int before = World.EntranceStage;
+            var ctx = new EntranceContext
+            {
+                Inventory = Inventory,
+                Ore = Ore,
+                Protection = Yard,
+                InstallNameAt = Yard != null ? (System.Func<Vector3Int, string>)Yard.BlockingInstallName : null,
+                VehicleAt = VehicleAt,
+            };
+            string refusal = EntranceExpander.ForceApply(World, target, ctx);
+            if (refusal != null)
+            {
+                Debug.Log($"[치트] 광산 입구를 {target}단계로 넓히지 못했다 — {refusal} (지형은 그대로다)");
+                return;
+            }
+
+            Debug.Log($"[치트] 광산 입구 {before}단계 → {target}단계({EntranceStages.Name(target)}) — 돈·순서 무시하고 곧바로 팠다. " +
+                      $"문 폭 {EntranceStages.DoorWidth(target):0.#}m x 높이 {EntranceStages.DoorHeight(target):0.#}m");
+            EntranceForced?.Invoke();
+        }
+
+        /// <summary>
+        /// 2a 설치물 지급. 추출기 3티어 + 상자·금고·컨테이너(2e-2) 각 5개와 평탄화 도구(B-2)·차량 세 대(ATV·소형 트럭·대형 트럭, 3~4단계) 1개씩을 인벤에 넣는다.
         /// 상점을 다녀오지 않고 광맥 앞에서 바로 시험할 수 있어야 한다. 인벤이 차면 들어간 만큼만.
         /// </summary>
         public void GrantMachines()
@@ -157,7 +216,32 @@ namespace ProjectMine.Game
             put += Inventory.Add(ItemType.Container, machinesPerPress);   // 2e-2
             put += Inventory.Add(ItemType.Unloader, machinesPerPress);    // 2e-2 후속
 
-            Debug.Log($"[치트] 설치물 지급 — 추출기 3티어·상자·금고·컨테이너·언로더 각 {machinesPerPress}개 (인벤에 {put}개 들어감)\n" +
+            // 평탄화 도구(B-2)는 소모하지 않는 단품이다 — 이미 갖고 있으면 더 주지 않는다 (상점도 "보유 중" 이면 못 산다).
+            bool flattenerGiven = false;
+            if (Inventory.TotalCount(ItemType.Flattener) == 0)
+            {
+                int gave = Inventory.Add(ItemType.Flattener, 1);
+                put += gave;
+                flattenerGiven = gave > 0;
+            }
+
+            // 차량 세 대(ATV·소형 트럭·대형 트럭, 3~4단계)도 종류당 한 대뿐이다 — 인벤에 있거나 땅에 설치돼 있으면 더 주지 않는다 (상점 "보유 중" 과 같은 규칙).
+            // 이미 가진 종류만 건너뛰므로 일부만 가진 상태에서 눌러도 나머지만 채워진다.
+            var vehiclesGiven = new StringBuilder();
+            for (int i = 0; i < VehicleSpec.KindCount; i++)
+            {
+                var kind = (VehicleKind)i;
+                var item = ItemDatabase.ItemOf(kind);
+                if (item == ItemType.None || Inventory.TotalCount(item) > 0) continue;
+                if (VehiclePlaced != null && VehiclePlaced(kind)) continue;
+
+                int gave = Inventory.Add(item, 1);
+                put += gave;
+                if (gave > 0) vehiclesGiven.Append($" + {VehicleSpec.DisplayName(kind)} 1대");
+            }
+
+            Debug.Log($"[치트] 설치물 지급 — 추출기 3티어·상자·금고·컨테이너·언로더 각 {machinesPerPress}개" +
+                      $"{(flattenerGiven ? " + 평탄화 도구 1개" : "")}{vehiclesGiven} (인벤에 {put}개 들어감)\n" +
                       $"        {Inventory}");
         }
 
@@ -205,6 +289,8 @@ namespace ProjectMine.Game
 
             // 3x3x3 자연 광맥은 깊이 1 까지 올라온다(원점 깊이 3, 윗면 깊이 1). 테스트 광맥(깊이 0~2)과
             // 겹치면 배치가 거부되므로, 그 자리는 옆으로 3칸씩 비켜 다시 시도한다 (간격 14~16m 라 11m 는 남는다).
+            // 입구 문(3단계 상자)과 겹치는 자리도 건너뛴다: 첫 자리 (16,31) 은 끝 벽 1m 뒤라 문 천장을 광맥으로 메워 F7 이 판 문을 막거나,
+            // 광맥이 먼저 놓이면 F7 의 입구 확장이 "광맥이 있어서" 거부된다 — 어느 순서로 눌러도 둘이 함께 쓰이게 한다.
             var shifts = new[] { (0, 0), (3, 0), (-3, 0), (0, 3), (0, -3), (3, 3), (-3, -3) };
             foreach (var (x, z, vein) in TestVeinSpots)
             {
@@ -212,19 +298,34 @@ namespace ProjectMine.Game
                 (int dx, int dz) used = (0, 0);
                 foreach (var (dx, dz) in shifts)
                 {
+                    if (OverlapsEntranceDoor(x + dx, y, z + dz)) continue;
+                    if (VehicleAt != null && VehicleAt(VeinBounds(x + dx, y, z + dz)) != null) continue;   // 차가 서 있는 자리는 피한다 — 광맥은 고체라 차 몸 안에 생기면 차가 껍질을 뚫고 떨어진다
                     if (!World.PlaceVein(new Vector3Int(x + dx, y, z + dz), vein)) continue;
                     ok = true; used = (dx, dz);
                     break;
                 }
                 if (ok) placed++;
                 sb.AppendLine($"        {vein,-11} ({x,2}, {z,2}) " +
-                              (ok ? (used == (0, 0) ? "배치" : $"배치 (자연 광맥을 피해 ({x + used.dx}, {z + used.dz}) 로 비킴)")
+                              (ok ? (used == (0, 0) ? "배치" : $"배치 (자연 광맥·입구 문을 피해 ({x + used.dx}, {z + used.dz}) 로 비킴)")
                                   : "실패 — 이미 광맥이 있거나 범위 밖"));
             }
 
             World.FlushDirtyChunks();
             sb.AppendLine($"        {placed}/{TestVeinSpots.Length}개 배치. 광산 입구(x {SurfaceWorld.TrenchStartX}~{SurfaceWorld.TrenchEndX}) 동쪽으로 14~16m 간격");
             Debug.Log(sb.ToString());
+        }
+
+        /// <summary>이 원점의 3x3x3 광맥 덩어리가 입구 문 단면(마지막 단계 상자 <see cref="EntranceStages.DigBounds"/>)과 겹치는가.</summary>
+        static bool OverlapsEntranceDoor(int x, int y, int z) =>
+            EntranceStages.DigBounds(EntranceStages.Last).Intersects(VeinBounds(x, y, z));
+
+        /// <summary>이 원점의 3x3x3 광맥 덩어리가 차지하는 월드 상자.</summary>
+        static Bounds VeinBounds(int x, int y, int z)
+        {
+            int size = VeinDistribution.VeinSize;
+            var vein = new Bounds();
+            vein.SetMinMax(new Vector3(x, y, z), new Vector3(x + size, y + size, z + size));
+            return vein;
         }
 
         /// <summary>

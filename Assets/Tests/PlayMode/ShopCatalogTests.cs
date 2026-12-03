@@ -5,6 +5,7 @@ using NUnit.Framework;
 using ProjectMine.Economy;
 using ProjectMine.Game;
 using ProjectMine.Items;
+using ProjectMine.UI;
 using ProjectMine.Voxel;
 using ProjectMine.World;
 using UnityEngine;
@@ -81,10 +82,10 @@ namespace ProjectMine.Tests
             }
 
             Debug.Log(sb.ToString());
-            Assert.AreEqual(29, ShopCatalog.All.Length,
-                            "카탈로그 항목 수가 바뀌었다. 곡괭이 3 + 드릴 1(2e-1) + 수레 1 + 추출기 3 + 용광로·주조기·조합기 3(2d-2) + " +
+            Assert.AreEqual(33, ShopCatalog.All.Length,
+                            "카탈로그 항목 수가 바뀌었다. 곡괭이 3 + 드릴 1(2e-1) + 평탄화 도구 1(B-2) + 수레 1 + 추출기 3 + 용광로·주조기·조합기 3(2d-2) + " +
                             "저장고 3(상자·금고·컨테이너, 2e-2) + 컨베이어 8(정밀좌·정밀우 포함) + 레일 2 + 레버 1 + 하역장·적재장 2 + 판매기 1 + " +
-                            "언로더 1(2e-2 후속) = 29");
+                            "언로더 1(2e-2 후속) + 차량 3(ATV 3단계 + 소형·대형 트럭 4단계) = 33");
         }
 
         [UnityTest]
@@ -312,6 +313,55 @@ namespace ProjectMine.Tests
             Debug.Log($"[검증] 치트 꺼짐 / F8 → 반환={off}, 상자 {inv.TotalCount(ItemType.StorageBox)}개 (그대로)");
             Assert.IsFalse(off, "치트를 껐는데 F8 이 처리됐다");
             Assert.AreEqual(n, inv.TotalCount(ItemType.StorageBox), "치트를 껐는데 재고가 늘었다");
+        }
+
+        [UnityTest]
+        public IEnumerator 평탄화_도구는_곡괭이_구획의_단품이고_500에_사서_350에_팔며_상점_패널은_화면_안이다()
+        {
+            var good = new ShopGood(ShopGoodKind.Flattener);
+            var view = bootstrap.ShopView;
+            var shop = bootstrap.Shop;
+            var inv = bootstrap.Inventory;
+
+            Assert.AreEqual(500, good.Price);
+            Assert.AreEqual(PriceTable.FlattenerPrice, good.Price);
+            Assert.AreEqual(350, good.Resale, "판매는 다른 장비와 같은 구매가의 70%");
+            Assert.AreEqual("곡괭이", good.SectionTitle, "곡괭이 구획에 얹는다 — 새 구획을 열면 상점 패널이 1080 을 넘는다");
+            Assert.IsFalse(good.Stackable, "곡괭이처럼 단품이다 (보유 중이면 못 산다)");
+            Assert.AreEqual(ItemType.Flattener, Shop.ItemOf(good));
+            Assert.AreEqual("평탄화 도구", good.DisplayName);
+
+            var pickaxeSection = new List<string>();
+            foreach (var g in ShopCatalog.Of(ShopGoodKind.Pickaxe)) pickaxeSection.Add(g.DisplayName);
+            CollectionAssert.AreEqual(new[] { "나무 곡괭이", "철 곡괭이", "강철 곡괭이", "드릴", "평탄화 도구" }, pickaxeSection);
+
+            bootstrap.Finances.Earn(5000);
+            view.Open();
+            yield return null;
+
+            Click(view.BuyButtonOf(good));
+            yield return null;
+            Assert.AreEqual(1, shop.OwnedCount(good));
+            Assert.AreEqual(4500, bootstrap.Finances.Money);
+            Assert.AreEqual("보유 중", shop.BuyBlockReason(good));
+            StringAssert.Contains("보유", view.RowTextOf(good));
+            Click(view.BuyButtonOf(good));
+            yield return null;
+            Assert.AreEqual(1, shop.OwnedCount(good), "단품인데 두 개가 됐다");
+
+            // 산 도구는 핫바 첫 빈 칸에 약자 `평탄` · 개수 대신 "보유" 로 그려진다
+            Assert.AreEqual(ItemType.Flattener, inv.GetSlot(0).Type);
+            Assert.AreEqual("평탄", bootstrap.HotbarView.NameText(0));
+            Assert.AreEqual("보유", bootstrap.HotbarView.CountText(0));
+
+            Click(view.SellButtonOf(good));
+            yield return null;
+            Assert.AreEqual(0, shop.OwnedCount(good));
+            Assert.AreEqual(4500 + 350, bootstrap.Finances.Money);
+
+            Debug.Log($"[검증] 평탄화 도구 상점: {good} 곡괭이 구획 단품, 사면 핫바 `평탄`/보유, 팔면 350. 상점 패널 내용 {view.ContentHeight:0}px / 패널 {view.PanelHeightValue:0}px / 기준 {UiFactory.ReferenceHeight:0}px");
+            Assert.LessOrEqual(view.PanelHeightValue, UiFactory.ReferenceHeight, "상점 패널이 기준 해상도 세로를 넘는다");
+            Assert.LessOrEqual(view.ContentHeight, view.PanelHeightValue, "오른쪽 열이 패널 밖으로 넘친다");
         }
 
         static void Click(UnityEngine.UI.Button button)

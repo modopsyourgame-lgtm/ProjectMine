@@ -3,6 +3,7 @@
     "rootNamespace": "ProjectMine.Tests",
     "references": [
         "ProjectMine",
+        "ProjectMine.TestSupport",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

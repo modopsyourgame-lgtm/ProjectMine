@@ -11,7 +11,7 @@ namespace ProjectMine.World
     /// 인벤의 일부다(SPEC 13장): 칸에 실제 아이템이 들어 있고, 개수는 그 칸의 개수다.
     /// 이 클래스에 남은 상태는 **고른 칸 번호** 하나뿐이다. 내용은 전부 <see cref="Inventory"/> 가 쥔다.
     /// 고른 칸이 없는 상태(<see cref="None"/>, 맨손)가 있다 — 설치 모드에서 빠져나오는 유일한 길이다.
-    /// 같은 숫자키를 한 번 더 누르거나 굴착을 시작하면 손을 비운다(<see cref="Toggle"/>, <see cref="DeselectPlaceable"/>).
+    /// 같은 숫자키를 한 번 더 누르면 손을 비운다(<see cref="Toggle"/>).
     ///
     /// **왜 9칸인가.** 숫자키 1~9 와 1:1 로 맞는다. 10칸으로 하면 마지막 칸이 0 키가 되어
     /// "9 다음이 0" 이라는 규칙을 따로 외워야 한다.
@@ -102,12 +102,6 @@ namespace ProjectMine.World
             return true;
         }
 
-        /// <summary>
-        /// 굴착이 시작될 때 — 고른 칸이 **설치물**이면 손을 비운다. 곡괭이·광석·빈 칸은 그대로 둔다(설치 상태가 아니다).
-        /// 굴착과 설치를 동시에 들고 있을 이유가 없고, 파는 동안 고스트가 시야에 남는 것이 성가시다.
-        /// </summary>
-        public bool DeselectPlaceable() => TryGetPlaceable(out _) && Deselect();
-
         /// <summary>마우스 휠. 끝에서 반대편으로 돈다. 맨손에서 아래로 굴리면 1번, 위로 굴리면 9번. 휠로는 해제되지 않는다.</summary>
         public bool Step(int delta)
         {
@@ -121,6 +115,8 @@ namespace ProjectMine.World
         /// 세이브 복원. SelectionChanged 를 쏘지 않는다 —
         /// 선택이 곧 곡괭이 장착이므로, 복원이 그걸 쏘면 파일에 저장된 pickaxes.equipped 를
         /// 핫바가 덮어써서 "장착이 두 곳에서 정해지는" 상태가 된다.
+        /// 설치물과 평탄화 도구는 선택 이벤트가 아니라 매 프레임 <see cref="TryGetPlaceable"/> 로 읽으므로 복원 뒤에도 그대로 켜져 있다 —
+        /// 이벤트로 켜는 도구를 만들면 불러온 직후엔 안 켜진다는 점을 기억하라.
         /// </summary>
         public void Restore(int selectedIndex)
         {

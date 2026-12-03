@@ -156,34 +156,54 @@ namespace ProjectMine.World
         // ── 설치 / 철거 ───────────────────────────────────────────────────────
 
         /// <summary>
-        /// 이 칸이 비어 있는가. 지표면(y=0)은 복셀 밖이라 GetBlock 이 항상 Air 를 주므로
-        /// "고체가 아니다" 를 물어봐야 의미가 없다. 명시적으로 갈라 둔다.
+        /// 이 칸이 비어 있는가 — 벨트가 이미 있으면 아니다. 광산 발자국 안이면 지형이 칸 안에 없어야 한다
+        /// (<see cref="PlacementGround.IsClear"/>: 칸 표본 8개가 전부 공기. 광산 윗면 y=0 칸은 맵 밖 표본이 공기라 그대로 비어 있다).
+        /// 지상 평지·월드가 없는 리그는 지형을 안 본다 — 지상은 밀도 장이 아니라 프리미티브 박스다.
+        /// 상자·판매기·용광로 …도 같은 질의를 쓴다(MachineYard 의 공통 자리 판정).
         /// </summary>
         public bool IsCellFree(Vector3Int c)
         {
             if (cellToIndex.ContainsKey(c)) return false;
-            if (c.y >= 0) return true;
-            if (World == null) return true;
-            return !BlockDatabase.IsSolid(World.GetBlock(c.x, c.y, c.z));
+            if (World == null || !PlacementGround.InMine(c)) return true;
+            return PlacementGround.IsClear(World.Field, c);
         }
 
         /// <summary>
-        /// 이 칸을 무언가가 받쳐 주는가.
-        ///
-        /// 셋 중 하나면 된다.
-        ///  1. 바로 아래가 고체 복셀 — 기본 규칙 ("고체 블록 위에만")
-        ///  2. 바로 아래가 컨베이어 — 수직 벨트를 쌓으려면 반드시 필요하다.
-        ///     공중 지지대가 아니다. 사슬을 따라 내려가면 결국 1번(또는 3번)에서 끝난다.
-        ///  3. 지상 평지 위 — 지상은 복셀이 아니라 프리미티브 박스다 (SurfaceWorld.IsGroundCell)
+        /// 입구 경사로 위(박스 위 공기 칸)에 비레일 설치물을 놓으려 할 때의 거부 사유. 컨베이어·상자·판매기·용광로·주조기·조합기·언로더·레버·하역장이
+        /// 전부 <see cref="CheckSupport"/> 한 곳에서 이 사유를 받는다. 경사로 구역의 지형 바닥은 박스 0.9m 아래라 <see cref="PlacementGround"/> 에 맡기면
+        /// "평탄화 도구로 다듬을 수 있다" 는 거짓 안내가 나온다 — 평탄화가 경사로 컬럼을 거부하기 때문이다(<see cref="TerrainFlattener.RampColumnReason"/>).
         /// </summary>
-        public bool HasSupport(Vector3Int c)
+        public const string EntranceRampReason = "입구 경사로 위에는 놓을 수 없다";
+
+        /// <summary>
+        /// 이 칸을 무언가가 받쳐 주는가 — **설치 판정(엄격)**. 안 되면 <paramref name="reason"/> 을 준다(HUD·고스트에 그대로 뜬다).
+        ///
+        /// 0. 입구 경사로 구역(<see cref="RailNetwork.IsSurfaceRampZone"/>: 표면 칸과 그 위 공기)은 무조건 거부한다 — <see cref="EntranceRampReason"/>.
+        ///    표면 추종 레일만 박스가 받친다(레일은 이 판정을 안 탄다). 점유 검사(<see cref="CanPlace"/>·MachineYard 의 공통 사슬)보다 **뒤**에 오므로
+        ///    레일이 있는 칸은 "레일이 있는 칸이다" 가 먼저 나오고, 지형 지지 질의보다 **앞**이라 Uneven/NoFloor 의 거짓 안내가 없다.
+        ///
+        /// 아래 셋 중 하나면 된다.
+        ///  1. 바로 아래가 컨베이어 — 수직 벨트·벨트 위 상자/판매기/용광로를 쌓으려면 반드시 필요하다. 공중 지지대가 아니다:
+        ///     사슬을 따라 내려가면 결국 3번(또는 지형)에서 끝난다. **지형 지지를 안 본다**(칸이 비었는지는 <see cref="IsCellFree"/> 의 몫).
+        ///  2. 지상 평지 위 — 지상은 복셀이 아니라 프리미티브 박스다 (SurfaceWorld.IsGroundCell)
+        ///  3. 광산 발자국 안 — 지형이 그 칸 바닥을 평평하고 단단하게 받쳐야 한다 (<see cref="PlacementGround.Evaluate"/>: 지지 칸 8표본이 고체이고
+        ///     열 4개의 등치면이 칸 바닥 평면에서 <see cref="PlacementGround.FlatTolerance"/> 이내). 사유는 NoFloor / Uneven.
+        ///
+        /// 발자국 밖인데 지상 평지도 아니면(웅덩이·지면 밖) 받치는 게 없다. 칸이 막혔는지(Buried)는 먼저 <see cref="IsCellFree"/> 가 걸러야 하지만,
+        /// 안 걸렀어도 여기서 Buried 사유를 돌려준다.
+        /// </summary>
+        public bool CheckSupport(Vector3Int c, out string reason)
         {
-            Vector3Int below = c + Vector3Int.down;
-            if (cellToIndex.ContainsKey(below)) return true;
+            reason = null;
+            if (RailNetwork.IsSurfaceRampZone(c)) { reason = EntranceRampReason; return false; }
+            if (cellToIndex.ContainsKey(c + Vector3Int.down)) return true;
             if (SurfaceWorld.IsGroundCell(c)) return true;
-            if (World == null) return false;
-            if (!WorldSettings.InBounds(below.x, below.y, below.z)) return false;
-            return BlockDatabase.IsSolid(World.GetBlock(below.x, below.y, below.z));
+            if (World == null || !PlacementGround.InMine(c)) { reason = PlacementGround.NoFloorReason; return false; }
+
+            var verdict = PlacementGround.Evaluate(World.Field, c);
+            if (verdict == PlacementGround.Verdict.Ok) return true;
+            reason = PlacementGround.ReasonOf(verdict);
+            return false;
         }
 
         public const string PondReason = "웅덩이에는 놓을 수 없다";
@@ -196,10 +216,10 @@ namespace ProjectMine.World
             if (!ConveyorSettings.InBoundsWithSurface(c)) { reason = "여기엔 놓을 수 없다"; return false; }
             if (SurfaceWorld.IsBlockedByStructure(c, out reason)) return false;
             if (cellToIndex.ContainsKey(c)) { reason = "이미 컨베이어가 있다"; return false; }
-            if (!IsCellFree(c)) { reason = "블록 안에는 놓을 수 없다"; return false; }
+            if (!IsCellFree(c)) { reason = PlacementGround.BuriedReason; return false; }
             string occupant = OccupiedBy?.Invoke(c);
             if (occupant != null) { reason = $"{Korean.Subject(occupant)} 있는 칸이다"; return false; }
-            if (!HasSupport(c)) { reason = "바닥이 필요하다 (고체 블록 위에만)"; return false; }
+            if (!CheckSupport(c, out reason)) return false;
             reason = null;
             return true;
         }
@@ -595,7 +615,7 @@ namespace ProjectMine.World
             foreach (int i in sweepOrder)
             {
                 if (!alive[i]) continue;
-                if (HasSupport(cell[i]) && NotBuried(cell[i])) continue;
+                if (StillSupported(cell[i])) continue;
                 if (tryReclaim != null && !tryReclaim(kind[i], item[i])) { Deferred++; continue; }
                 Remove(cell[i]);
                 n++;
@@ -608,12 +628,40 @@ namespace ProjectMine.World
 
         int CompareByHeight(int a, int b) => cell[a].y.CompareTo(cell[b].y);
 
-        /// <summary>벨트 칸이 나중에 블록으로 메워졌는가. 지표면(y ≥ 0)은 복셀이 없으니 늘 비어 있다.</summary>
+        /// <summary>
+        /// 이미 놓인 벨트를 **계속 두어도 되는가** — 지지 소실 스윕의 판정. 설치 판정(<see cref="CheckSupport"/>)보다 **느슨하다**:
+        /// 설치는 바닥이 평평해야 하지만 스윕은 받치는 게 남아 있기만 하면 둔다(이웃 굴착의 둥근 모서리·세이브 양자화로 라인이 통째로 사라지면 안 된다).
+        /// 그래서 엄격(설치 통과) ⊂ 느슨(스윕 유지)이고, 설치 직후 스윕은 0개를 회수한다.
+        ///
+        /// **기존 지지 예외가 먼저고, 지형 판정은 그 앞 분기를 통과 못 한 칸에만 쓴다** — 지형 판정을 통째로 쓰면 수직 컨베이어 스택(리프트)과
+        /// 지상 평지 칸이 첫 스윕에 전부 회수된다:
+        ///  1. 바로 아래가 컨베이어 → 받쳐진 것이고, 칸이 블록으로 메워지지만 않았으면 둔다.
+        ///  2. 지상 평지(<see cref="SurfaceWorld.IsGroundCell"/>) → 둔다.
+        ///  3. 광산 발자국 안 → <see cref="PlacementGround.SweepOk"/> (지지 칸 윗층 열 4개가 고체이고 칸 안 고체가 절반 미만).
+        /// </summary>
+        bool StillSupported(Vector3Int c)
+        {
+            if (cellToIndex.ContainsKey(c + Vector3Int.down)) return NotBuried(c);
+            if (SurfaceWorld.IsGroundCell(c)) return true;
+            if (World == null || !PlacementGround.InMine(c)) return false;
+            return PlacementGround.SweepOk(World.Field, c);
+        }
+
+        /// <summary>
+        /// 벨트 칸이 나중에 블록으로 메워졌는가의 반대 — 칸 안 표본 8개 중 고체가 절반 미만이면 안 묻혔다(<see cref="PlacementGround.SweepOk"/> 의
+        /// 두 번째 절반과 같은 기준). 지상 평지·월드 없는 리그는 지형이 없으니 늘 안 묻혔다.
+        /// </summary>
         bool NotBuried(Vector3Int c)
         {
-            if (c.y >= 0) return true;
-            if (World == null) return true;
-            return !BlockDatabase.IsSolid(World.GetBlock(c.x, c.y, c.z));
+            if (World == null || !PlacementGround.InMine(c)) return true;
+            PlacementGround.Base(c, out int i0, out int j0, out int k0);
+            const int n = WorldSettings.SamplesPerMeter;
+            int solid = 0;
+            for (int dk = 0; dk < n; dk++)
+            for (int di = 0; di < n; di++)
+            for (int dj = 0; dj < n; dj++)
+                if (World.Field.DensityAt(i0 + di, j0 + dj, k0 + dk) >= DensityScale.Iso) solid++;
+            return solid * 2 < n * n * n;
         }
 
         // ── 세이브 ───────────────────────────────────────────────────────────

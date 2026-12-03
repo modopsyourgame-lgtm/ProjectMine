@@ -68,7 +68,7 @@ namespace ProjectMine.Tests
         // --- 무대 ---
 
         Vector3Int Cell(int x, int depth, int z) => new Vector3Int(x, WorldSettings.YOfDepth(depth), z);
-        void Carve2(Vector3Int c) { World.SetBlock(c.x, c.y, c.z, BlockType.Air); World.SetBlock(c.x, c.y + 1, c.z, BlockType.Air); }
+        void Carve2(Vector3Int c) => CellStage.ClearColumn(World, c);
 
         List<Vector3Int> Line(Vector3Int from, Facing dir, int n)
         {
@@ -387,7 +387,7 @@ namespace ProjectMine.Tests
             bootstrap.Cart.Inventory.Add(ItemType.IronOre, 50);
             Inv.Clear();                                     // 회수 자리 있음 — keep 이 없으면 실제로 걷힌다
             var under = line[1] + Vector3Int.down;
-            World.SetBlock(under.x, under.y, under.z, BlockType.Air); World.FlushDirtyChunks();
+            CellStage.ClearCell(World, under); World.FlushDirtyChunks();   // 굴착 보호를 우회하는 직접 편집 — 보호가 있으면 이 바닥은 곡괭이로 못 판다
             int swept = Yard.SweepRailSupports();
             bool railKept = Rails.Has(line[1]);
             bool onRail = Yard.CartRailCell(out var cell) && cell == line[1];
@@ -659,7 +659,7 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 손상_파일_복구에서_인벤에_자리가_모자라면_사라진_개수를_경고에_남긴다()
+        public IEnumerator 손상_파일_복구에서_인벤에_자리가_모자라면_금고에_내용물을_보존한다()
         {
             var line = Line(Cell(20, TestDepth, 20), Facing.East, 2);
             PlaceCartOn(line[1]);
@@ -672,14 +672,17 @@ namespace ProjectMine.Tests
             int a = json.IndexOf("\"rails\": [");
             int b = json.IndexOf("]", a);
             File.WriteAllText(savePath, json.Substring(0, a) + "\"rails\": [" + json.Substring(b));
-            int expectLost = Inventory.MinecartSlotCount * Inventory.StackSize - (Inventory.PlayerSlotCount - 1) * Inventory.StackSize;   // 2000 - 1700
-            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex($"{expectLost}개는 사라졌다"));
+            int expectStored = Inventory.MinecartSlotCount * Inventory.StackSize - (Inventory.PlayerSlotCount - 1) * Inventory.StackSize;
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("레일이 없다"));
             var load = SaveSystem.Load(bootstrap.World, bootstrap.PlayerController.transform, bootstrap.PlayerController, Inv,
                                        bootstrap.Finances, bootstrap.Pickaxes, bootstrap.Clock, savePath, bootstrap.Cart, Yard, bootstrap.Hotbar);
             yield return null;
-            Debug.Log($"[검증] 손상 파일 + 자리 모자람 — 로드 {load.Ok}: 인벤 수레 {Inv.TotalCount(ItemType.Minecart)} 구리 {Inv.TotalCount(ItemType.CopperOre)} (2,000 중, 사라짐 {expectLost} 을 경고로 남김)");
+            Debug.Log($"[검증] 손상 파일 + 자리 모자람 — 로드 {load.Ok}, 인벤 구리 {Inv.TotalCount(ItemType.CopperOre)}개, 금고 구리 {load.RecoveryStoredItems}개");
             Assert.IsTrue(load.Ok); Assert.AreEqual(1, Inv.TotalCount(ItemType.Minecart));
             Assert.AreEqual((Inventory.PlayerSlotCount - 1) * Inventory.StackSize, Inv.TotalCount(ItemType.CopperOre));
+            Assert.AreEqual(expectStored, load.RecoveryStoredItems);
+            Assert.AreEqual(1, Yard.Boxes.Count);
+            Assert.AreEqual(expectStored, Yard.Boxes[0].Inventory.TotalCount(ItemType.CopperOre));
         }
 
         // --- UI (유지) ---

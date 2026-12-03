@@ -192,6 +192,29 @@ namespace ProjectMine.World
             Draw(cube, allowed ? okPlate : blockedPlate, foot + new Vector3(0f, Minecart.BodyOffsetY, 0f) + shake, Quaternion.identity, Minecart.BodySize);
         }
 
+        /// <summary>차량 고스트가 그린 상자의 중심(흔들림 포함) · 방향(yaw, 도) · 크기. 테스트가 본다.</summary>
+        public Vector3 VehicleCenter { get; private set; }
+        public float VehicleYaw { get; private set; }
+        public Vector3 VehicleSize { get; private set; }
+
+        /// <summary>
+        /// 차량 고스트 (3단계) — 명세 크기 상자(<see cref="VehicleSpec.BodySize"/>)를 **차체 방향(yaw)으로 돌려** 그린다. 칸 상자와 달리 칸에 정렬되지 않고 조준한 점에 놓이므로
+        /// 중심(<paramref name="center"/>)을 그대로 받는다 — 설치되는 실물과 같은 자리·방향이라 고스트가 초록인데 Q 가 거부하는 일이 없다 (판정은 <c>VehicleYard.CanInstall</c> 하나).
+        /// 철거 하이라이트는 같은 함수에 실제 위치·방향을 주고 <c>allowed:false</c> 로 부른다. GameObject 도 할당도 없다.
+        /// </summary>
+        public void ShowVehicle(Vector3 center, float yawDeg, Vector3 size, bool allowed, string reason, Vector3 shake = default)
+        {
+            Visible = true;
+            Cell = new Vector3Int(Mathf.FloorToInt(center.x), Mathf.FloorToInt(center.y), Mathf.FloorToInt(center.z));
+            Allowed = allowed;
+            Reason = reason;
+            VehicleCenter = center + shake;   // 실제로 그린 중심 (철거 예약의 흔들림 포함)
+            VehicleYaw = yawDeg;
+            VehicleSize = size;
+            if (!Begin()) return;
+            Draw(cube, allowed ? okPlate : blockedPlate, center + shake, Quaternion.Euler(0f, yawDeg, 0f), size);
+        }
+
         /// <summary>저장고 미리보기. 티어마다 실물 몸통 크기(StorageSpec.BodySize) 그대로다 — 상자·금고·컨테이너가 고스트에서도 갈린다.</summary>
         public void ShowBox(Vector3Int cell, bool allowed, string reason, Vector3 shake = default,
                             StorageTier tier = StorageTier.Box)
@@ -312,6 +335,40 @@ namespace ProjectMine.World
             Draw(cube, allowed ? okPlate : blockedPlate,
                  Extractor.FootOf(veinOrigin) + new Vector3(0f, size.y * 0.5f, 0f) + shake,
                  Quaternion.identity, size);
+        }
+
+        /// <summary>평탄화 미리보기일 때 비우는 칸 수(칸 + 위 칸 = 2) / 채울 바닥 판의 두께(m, 0 이면 판을 안 그린다) / 머리 위 칸 일부를 못 비우는가. 테스트가 본다.</summary>
+        public int FlattenClearCells { get; private set; }
+        public float FlattenFillDepth { get; private set; }
+        public bool FlattenHeadroomLimited { get; private set; }
+
+        /// <summary>
+        /// 평탄화 도구 미리보기 (B-2). 같은 계획(<c>TerrainFlattener.Plan</c>)을 그린다 — 비울 공간은 칸 바닥에서 <paramref name="clearCells"/> 칸 높이의 상자,
+        /// 채울 바닥은 칸 바닥 평면 아래 <paramref name="fillDepth"/> 두께의 얇은 판(0 이면 안 그린다). 색은 다른 고스트와 같은 초록(다듬을 수 있다) / 빨강(거부)이고,
+        /// 판은 줄무늬 색이라 상자와 갈린다 — 새 색을 만들면 SPEC 13장의 "초록/빨강" 표에 없는 뜻이 생긴다.
+        /// 거부 사유와 머리 위 일부를 못 비운다는 사실은 <paramref name="reason"/> 이 말한다 (초록이어도 사실을 보인다).
+        /// </summary>
+        public void ShowFlatten(Vector3Int cell, bool allowed, string reason, int clearCells, float fillDepth,
+                                bool headroomLimited, Vector3 shake = default)
+        {
+            Visible = true;
+            Cell = cell;
+            Allowed = allowed;
+            Reason = reason;
+            FlattenClearCells = clearCells;
+            FlattenFillDepth = fillDepth;
+            FlattenHeadroomLimited = headroomLimited;
+
+            if (!Begin()) return;
+
+            Vector3 floor = ConveyorShape.FloorCenter(cell);
+            Draw(cube, allowed ? okPlate : blockedPlate,
+                 floor + new Vector3(0f, clearCells * 0.5f, 0f) + shake,
+                 Quaternion.identity, new Vector3(1f, clearCells, 1f));
+            if (fillDepth > 0f)
+                Draw(cube, allowed ? okStripe : blockedStripe,
+                     floor - new Vector3(0f, fillDepth * 0.5f, 0f) + shake,
+                     Quaternion.identity, new Vector3(1f, fillDepth, 1f));
         }
 
         bool Begin()

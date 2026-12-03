@@ -91,7 +91,7 @@ namespace ProjectMine.Tests
             int pz = Mathf.FloorToInt(player.position.z);
             for (int dz = -1; dz <= 1; dz++)
             for (int dx = -1; dx <= 1; dx++)
-                bootstrap.World.SetBlock(px + dx, WorldSettings.YOfDepth(0), pz + dz, BlockType.Air);
+                CellStage.ClearCell(bootstrap.World, new Vector3Int(px + dx, WorldSettings.YOfDepth(0), pz + dz));
 
             for (int i = 0; i < 90; i++) yield return null;
             float after = player.position.y;
@@ -103,6 +103,35 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
+        public IEnumerator 발밑을_곡괭이_구로_파면_구멍_바닥까지_내려가고_그_자리에_선다()
+        {
+            // B-1 새 지형: 깎기는 구다. 발밑 표면 점에 곡괭이 구(r=0.8)를 한 번 찍으면 구 바닥(y=-0.8)까지 파인다.
+            // 플레이어(캡슐 반지름 0.35 + 접촉 여유)는 그 구덩이 한가운데로 떨어져 구 바닥 위(≈ -0.8 + skin 0.04)에 서야 한다.
+            var player = bootstrap.PlayerController.transform;
+            var cc = bootstrap.PlayerController.GetComponent<CharacterController>();
+            cc.enabled = false;
+            player.position = new Vector3(32.5f, 0.2f, 32.5f);
+            cc.enabled = true;
+            Physics.SyncTransforms();
+
+            for (int i = 0; i < 60; i++) yield return null;
+            float before = player.position.y;
+
+            var carver = new TerrainCarver();
+            var result = new CarveResult();
+            carver.Carve(bootstrap.World, new Vector3(player.position.x, 0f, player.position.z), 0.8f, 1e6f, PickaxeTier.Drill, null, null, result);
+
+            for (int i = 0; i < 90; i++) yield return null;   // LateUpdate 가 메쉬와 콜라이더를 다시 만든다
+            float after = player.position.y;
+
+            Debug.Log($"[검증] 곡괭이 구(r=0.8) 발밑 굴착 전 y={before:0.000} → 후 y={after:0.000} (구 바닥 -0.8 + skin 0.04 = -0.76 기대), 깎은 부피 {result.RemovedVolume:0.00}m³");
+
+            Assert.Less(after, before - 0.5f, "발밑을 구로 팠는데 안 내려갔다 (콜라이더가 갱신되지 않았다)");
+            Assert.Greater(after, -0.86f, "구 바닥보다 깊이 떨어졌다");
+            Assert.Less(after, -0.55f, "구덩이 바닥까지 내려가지 못하고 가장자리에 걸렸다");
+        }
+
+        [UnityTest]
         public IEnumerator 바닥_암반_위에서는_더_안_떨어진다()
         {
             // 맵 바닥까지 뚫린 수직 갱도를 만들고 그 위에 플레이어를 떨어뜨린다.
@@ -110,7 +139,7 @@ namespace ProjectMine.Tests
             for (int d = 0; d < WorldSettings.BedrockCDepth; d++)
             for (int dz = -1; dz <= 1; dz++)
             for (int dx = -1; dx <= 1; dx++)
-                bootstrap.World.SetBlock(px + dx, WorldSettings.YOfDepth(d), pz + dz, BlockType.Air);
+                CellStage.ClearCell(bootstrap.World, new Vector3Int(px + dx, WorldSettings.YOfDepth(d), pz + dz));
 
             var controller = bootstrap.PlayerController.GetComponent<CharacterController>();
             controller.enabled = false;

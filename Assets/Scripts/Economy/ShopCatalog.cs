@@ -18,6 +18,8 @@ namespace ProjectMine.Economy
         Caster,    // 주조기 (2d-2)
         Combiner,  // 조합기 (2d-2)
         Unloader,  // 언로더 (2e-2 후속) — 저장고 → 컨베이어
+        Flattener, // 평탄화 도구 (B-2) — 단품(곡괭이처럼 "보유 중"이면 못 산다), 곡괭이 구획. 소모하지 않는다
+        Vehicle,   // 차량 (3단계) — Variant = VehicleKind. 종류당 한 대라 수레처럼 "보유 중"(인벤 + 설치된 것)이면 못 산다. "차량" 구획
     }
 
     /// <summary>
@@ -48,6 +50,7 @@ namespace ProjectMine.Economy
             ShopGoodKind.Conveyor => $"Conveyor_{(ConveyorKind)Variant}",
             ShopGoodKind.Rail => $"Rail_{(RailKind)Variant}",
             ShopGoodKind.Dock => $"Dock_{(DockMode)Variant}",
+            ShopGoodKind.Vehicle => $"Vehicle_{(VehicleKind)Variant}",   // 같은 Kind 에 변종이 여럿이면 이 줄이 없을 때 Id 가 충돌한다 (ShopView 사전 키)
             _ => Kind.ToString(),
         };
 
@@ -66,6 +69,8 @@ namespace ProjectMine.Economy
             ShopGoodKind.Caster => "주조기",
             ShopGoodKind.Combiner => "조합기",
             ShopGoodKind.Unloader => "언로더",
+            ShopGoodKind.Flattener => "평탄화 도구",
+            ShopGoodKind.Vehicle => VehicleSpec.DisplayName((VehicleKind)Variant),
             _ => Kind.ToString(),
         };
 
@@ -84,6 +89,8 @@ namespace ProjectMine.Economy
             ShopGoodKind.Caster => PriceTable.CasterPrice,
             ShopGoodKind.Combiner => PriceTable.CombinerPrice,
             ShopGoodKind.Unloader => PriceTable.UnloaderPrice,
+            ShopGoodKind.Flattener => PriceTable.FlattenerPrice,
+            ShopGoodKind.Vehicle => VehicleSpec.Price((VehicleKind)Variant),   // 단일 출처: PriceTable.VehiclePrice
             _ => 0,
         };
 
@@ -92,7 +99,7 @@ namespace ProjectMine.Economy
 
         /// <summary>
         /// 여러 개 살 수 있는가.
-        /// 곡괭이와 수레는 한 개뿐이고(보유/미보유), 추출기와 상자는 개수로 쌓인다.
+        /// 곡괭이와 수레와 평탄화 도구와 차량은 한 개뿐이고(보유/미보유 — 차량은 종류당 한 대), 추출기와 상자는 개수로 쌓인다.
         /// </summary>
         public bool Stackable => Kind == ShopGoodKind.Extractor
                                  || Kind == ShopGoodKind.StorageBox
@@ -119,6 +126,8 @@ namespace ProjectMine.Economy
         public string SectionTitle => Kind switch
         {
             ShopGoodKind.Pickaxe => "곡괭이",
+            // B-2: 평탄화 도구도 "곡괭이" 구획이다 — 곡괭이처럼 한 번 사면 끝나는 소모 안 하는 도구라 새 구획(제목 28 + 간격 4)을 열지 않는다.
+            ShopGoodKind.Flattener => "곡괭이",
             // 2e-2 후속: 광산수레는 "레일" 구획으로 옮겼다. 상품 한 개짜리 구획이 제목 한 줄(28px)+간격(4px)을 통째로 먹는데,
             // 언로더 1행(28px)이 늘면서 상점 패널이 1080 천장에 닿았기 때문이다 — 그리고 수레는 레일 위에서만 움직이고 놓이는
             // 레일 전용 설치물(SPEC 4-1)이라 레일 구획이 오히려 자연스럽다(레버·하역장이 이미 거기 얹혀 있다).
@@ -141,6 +150,8 @@ namespace ProjectMine.Economy
             ShopGoodKind.Furnace => "추출기",
             ShopGoodKind.Caster => "추출기",
             ShopGoodKind.Combiner => "추출기",
+            // 차량은 자기 구획이다 (ATV·소형 트럭·대형 트럭). 새 구획 하나는 제목 28 + 간격 4 라 상점 패널 높이가 늘어난다 — ShopView 의 RowHeight 주석 참고.
+            ShopGoodKind.Vehicle => "차량",
             _ => Kind.ToString(),
         };
 
@@ -165,6 +176,7 @@ namespace ProjectMine.Economy
             new ShopGood(ShopGoodKind.Pickaxe, (int)PickaxeTier.Iron),
             new ShopGood(ShopGoodKind.Pickaxe, (int)PickaxeTier.Steel),
             new ShopGood(ShopGoodKind.Pickaxe, (int)PickaxeTier.Drill),
+            new ShopGood(ShopGoodKind.Flattener),
 
             new ShopGood(ShopGoodKind.Minecart),
 
@@ -196,16 +208,22 @@ namespace ProjectMine.Economy
 
             new ShopGood(ShopGoodKind.Vendor),
             new ShopGood(ShopGoodKind.Unloader),
+
+            // 차량 3종 (3단계 ATV, 4단계 트럭 두 종) — VehicleKind 순서. 입구 단계가 모자라도 구매는 된다 (입구는 이동 가능성 게이트일 뿐 상품 게이트가 아니다).
+            new ShopGood(ShopGoodKind.Vehicle, (int)VehicleKind.Atv),
+            new ShopGood(ShopGoodKind.Vehicle, (int)VehicleKind.SmallTruck),
+            new ShopGood(ShopGoodKind.Vehicle, (int)VehicleKind.LargeTruck),
         };
 
         /// <summary>표시 순서대로의 구획 목록. UI 가 이 순서로 묶어 그린다.</summary>
         public static readonly ShopGoodKind[] Sections =
         {
-            ShopGoodKind.Pickaxe,
+            ShopGoodKind.Pickaxe,      // 평탄화 도구도 이 구획에 함께 (SectionTitle 이 같다)
             ShopGoodKind.Extractor,
             ShopGoodKind.StorageBox,   // 판매기·언로더도 이 구획에 함께 (SectionTitle 이 같다)
             ShopGoodKind.Conveyor,
             ShopGoodKind.Rail,         // 광산수레·레버·하역장·적재장도 이 구획에 함께 (SectionTitle 이 같다)
+            ShopGoodKind.Vehicle,      // 차량 (3단계) — 새 구획. ATV·소형 트럭·대형 트럭 (4단계)
         };
 
         /// <summary>구획에 속한 상품. 구획은 SectionTitle 이 같은 것끼리 — 레일 구획엔 레버·하역장도 든다.</summary>

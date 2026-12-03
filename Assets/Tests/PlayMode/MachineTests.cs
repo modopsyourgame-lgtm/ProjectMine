@@ -55,32 +55,12 @@ namespace ProjectMine.Tests
             yield return null;
         }
 
-        /// <summary>월드에서 광맥 하나를 찾는다. 없으면 테스트를 세운다.</summary>
-        bool FindVein(out Vector3Int origin, out BlockType type, int minDepth = 0)
-        {
-            var world = bootstrap.World;
-            for (int y = -1; y >= WorldSettings.MinY; y--)
-            {
-                if (WorldSettings.DepthOf(y) < minDepth) continue;
-                for (int z = 0; z < WorldSettings.SizeZ; z++)
-                for (int x = 0; x < WorldSettings.SizeX; x++)
-                {
-                    if (!VeinDistribution.IsVein(world.GetBlock(x, y, z))) continue;
-                    if (!VeinDistribution.TryGetVeinOrigin(x, y, z, world.seed, out origin, out type)) continue;
-                    // 추출기가 서는 칸(광맥 윗면 정중앙 위)을 파낸다 — 파기 전엔 흙·돌이라 설치가 거부된다.
-                    // 그 칸이 다른 광맥 블록이면 게임에서도 설치 불가이므로 그 광맥은 건너뛴다.
-                    var c = Extractor.CellOf(origin);
-                    if (c.y < 0 && WorldSettings.InBounds(c.x, c.y, c.z))
-                    {
-                        if (VeinDistribution.IsVein(world.GetBlock(c.x, c.y, c.z))) continue;
-                        world.SetBlock(c.x, c.y, c.z, BlockType.Air);
-                    }
-                    return true;
-                }
-            }
-            origin = default; type = BlockType.Air;
-            return false;
-        }
+        /// <summary>
+        /// 월드에서 자연 광맥 하나를 찾는다(얕은 쪽부터, 해시가 아는 것만 — VeinStage). 추출기가 서는 칸(광맥 윗면 정중앙 위)을 파낸 '설치 가능한 무대' 로 준비해 돌려준다 —
+        /// 파기 전엔 흙·돌이라 설치가 거부된다. 그 칸이 다른 광맥이면 게임에서도 설치 불가이므로 그 광맥은 건너뛴다. 없으면 테스트를 세운다.
+        /// </summary>
+        bool FindVein(out Vector3Int origin, out BlockType type, int minDepth = 0) =>
+            VeinStage.Find(bootstrap.World, out origin, out type, VeinStage.Order.ShallowFirst, naturalOnly: true, minDepth: minDepth);
 
         // --- 설치 ---
 
@@ -409,12 +389,6 @@ namespace ProjectMine.Tests
         public IEnumerator 광맥을_조준하면_설치_가능_안내가_뜬다()
         {
             Assert.IsTrue(FindVein(out var origin, out var type));
-            var world = bootstrap.World;
-
-            // 광맥 앞을 비워 조준할 수 있게 한다
-            for (int dz = 1; dz <= 3; dz++)
-                world.SetBlock(origin.x, origin.y, origin.z - dz, BlockType.Air);
-            world.FlushDirtyChunks();
 
             bootstrap.Miner.enabled = true;
             bootstrap.Pickaxes.Restore(new[] { PickaxeTier.Steel }, PickaxeTier.Steel);
@@ -424,28 +398,24 @@ namespace ProjectMine.Tests
             bootstrap.Inventory.SetSlot(0, ItemType.ExtractorPortable, 1);
             bootstrap.Hotbar.Select(0);
 
-            var player = bootstrap.PlayerController.transform;
-            var cc = player.GetComponent<CharacterController>();
-            Vector3 center = origin + new Vector3(0.5f, 0.5f, 0.5f);
-            Vector3 stand = center + new Vector3(0f, 0f, -2.2f);
-            bool was = cc.enabled;
-            if (was) cc.enabled = false;
-            player.position = stand - new Vector3(0f, bootstrap.PlayerController.EyeHeight, 0f);
-            if (was) cc.enabled = true;
-            player.rotation = Quaternion.identity;
-            bootstrap.PlayerCamera.transform.rotation = Quaternion.LookRotation(center - stand, Vector3.up);
+            // 광맥 앞을 비워 조준할 수 있게 하고 2.2m 뒤에서 광맥 남쪽 면을 본다
+            VeinStage.AimAtVein(bootstrap, origin);
             yield return null;
 
             bootstrap.Miner.Tick(false, 0f);
             bootstrap.Interactor.UpdateBlockerNotice();
             yield return null;
 
+            bool aimed = bootstrap.Interactor.TryGetAimedVein(out var aimedOrigin, out var aimedType);
             Debug.Log($"[검증] 광맥 조준 안내\n" +
-                      $"        조준 블록 {bootstrap.Miner.TargetType} @ {bootstrap.Miner.TargetBlock}\n" +
+                      $"        조준 재질 {bootstrap.Miner.TargetType} @ {bootstrap.Miner.TargetPoint}, 조준한 광맥 {(aimed ? aimedOrigin.ToString() : "없음")} ({aimedType})\n" +
                       $"        파괴 가능={bootstrap.Miner.TargetBreakable}, 사유={bootstrap.Miner.Blocker}\n" +
                       $"        표시=\"{bootstrap.Hud.BlockerText}\"");
 
             Assert.IsTrue(VeinDistribution.IsVein(bootstrap.Miner.TargetType), "광맥을 조준하지 못했다");
+            Assert.IsTrue(aimed, "광맥을 조준했는데 원점이 안 잡힌다");
+            Assert.AreEqual(origin, aimedOrigin, "조준한 점의 광맥 원점이 다르다");
+            Assert.AreEqual(type, aimedType);
             Assert.IsFalse(bootstrap.Miner.TargetBreakable, "광맥이 파괴 가능으로 나온다");
             // 무엇이 설치될지 이름으로 나와야 한다 (최고 티어 자동 선택을 없앤 뒤로 바뀐 요구사항).
             StringAssert.Contains("휴대용 추출기", bootstrap.Hud.BlockerText, "설치될 티어 이름이 없다");
@@ -523,10 +493,10 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 버전을_13으로_올렸고_구버전_파일을_거부한다()
+        public IEnumerator 구버전_파일은_전부_거부한다()
         {
-            Assert.AreEqual(13, SaveFormat.CurrentVersion,
-                            "언로더(2e-2 후속)가 늘었으면 버전이 13이어야 한다 (12: 저장고 상위 티어)");
+            Assert.GreaterOrEqual(SaveVersion.Expected, SaveVersion.DensityTerrain,
+                                  "B-1 밀도 지형(terrainDelta)이 들어온 버전(14) 이후여야 한다");
 
             var save = SaveSystem.Save(bootstrap.World, bootstrap.PlayerController.transform,
                                        bootstrap.PlayerController, bootstrap.Inventory,
@@ -540,7 +510,7 @@ namespace ProjectMine.Tests
             string original = File.ReadAllText(savePath);
             StringAssert.Contains(current, original, "저장 파일에서 버전 줄을 못 찾았다");
 
-            for (int old = 1; old < SaveFormat.CurrentVersion; old++)
+            for (int old = 1; old < SaveVersion.Expected; old++)
             {
                 File.WriteAllText(savePath, original.Replace(current, $"\"version\": {old}"));
 

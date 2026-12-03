@@ -24,19 +24,12 @@ namespace ProjectMine.Items
         /// <summary>핫바 칸 수. 숫자키 1~9 와 1:1.</summary>
         public const int HotbarSlotCount = 9;
 
-        /// <summary>
-        /// 플레이어 인벤 칸 수 = 핫바 9 + 본 격자 9 (9폭 한 줄) = 18칸, 1,800개.
-        ///
-        /// 인벤에 드는 종류가 17가지(광석 4, 곡괭이 3, 상자, 추출기 3, 컨베이어 6)라 예전 10칸으로는
-        /// 종류 하나에 한 칸씩 주고도 모자란다. 그렇다고 27칸(2,700개)으로 가면 주머니가 광산수레(2,000개)보다
-        /// 커져 SPEC 4-1·5 의 "인벤 꽉 차면 수레로 왕복" 이 무너진다. 18칸이면 종류가 다 들어가고
-        /// 광석만 채워도 1,800 < 2,000 이라 수레가 여전히 더 크다. 근거는 DEVLOG 2026-09-15 항목.
-        /// </summary>
+        /// <summary>플레이어 인벤은 핫바 9칸과 본 격자 9칸을 함께 쓴다. 최대 개수는 <see cref="Capacity"/>를 따른다.</summary>
         public const int PlayerSlotCount = HotbarSlotCount + 9;   // 18
 
         public const int StackSize = 100;
 
-        /// <summary>광산수레·상자 칸 수 (SPEC 4-1 광산수레). 스택 100 x 20칸 = 2,000개.</summary>
+        /// <summary>광산수레와 기본 상자의 칸 수. 금고·컨테이너·차량은 각자의 칸 수를 지정한다.</summary>
         public const int MinecartSlotCount = 20;
 
         /// <summary>이 인벤의 칸 수. 만들 때 정해지고 바뀌지 않는다.</summary>
@@ -394,7 +387,9 @@ namespace ProjectMine.Items
             for (int i = 0; i < SlotCount; i++)
             {
                 bool has = types != null && counts != null && i < types.Length && i < counts.Length;
-                var type = has ? (ItemType)types[i] : ItemType.None;
+                var type = ItemType.None;
+                if (has && !ItemDatabase.TryReadSavedType(types[i], out type))
+                    UnityEngine.Debug.LogWarning($"[세이브] 인벤 {i}번 칸의 아이템 종류 {types[i]} (수량 {counts[i]})는 알 수 없다 — 건너뛴다");
                 int count = has ? Math.Max(0, Math.Min(counts[i], StackSize)) : 0;
 
                 if (type == ItemType.None || (count <= 0 && !IsHotbarIndex(i)))
