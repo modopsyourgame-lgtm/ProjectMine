@@ -158,6 +158,10 @@ namespace ProjectMine.World
         public const float MaxInclinedStepHeight = 1.4f;
         public const float MinInclinedStepRun = 0.75f;
         public const float UphillSpeedFraction = 0.60f;
+        public const float UphillPathSpeedFraction = 0.98f;
+        public const float CrossSlopeDegrees = 22f;
+        public const float CrossSlopeSlideSpeed = 1.5f;
+        public const float MaxBodyRollDegrees = 12f;
         public const float RidgeAssistProgressFraction = 0.65f;
         public const float RidgeAssistSpeedFraction = 0.76f;
         public const float RidgeSpeedLossPerAcceleration = 2f;

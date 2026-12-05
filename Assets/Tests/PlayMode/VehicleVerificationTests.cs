@@ -75,6 +75,64 @@ namespace ProjectMine.Tests
             return Veh;
         }
 
+        [UnityTest]
+        public IEnumerator RoundedTunnelDoesNotLiftAtvIntoSideWall()
+        {
+            const float maxBank = 12f;
+            const float wallRiseLimit = 0.3f;
+            var failures = new List<string>();
+            var results = new StringBuilder();
+            foreach (float clearance in new[] { 0.35f, -0.08f })
+            {
+                yield return BuildStraightTunnel(VehicleSpec.EffectiveWidth(K) + clearance);
+                foreach (float yaw in new[] { 90f, 70f })
+                {
+                    const float startX = 4.5f;
+                    float startZ = LaneZ - (TunnelMouthX - startX) * Mathf.Tan((90f - yaw) * Mathf.Deg2Rad);
+                    var v = Put(startX, F0 + 0.1f, startZ, yaw);
+                    var body = v.transform.Find("Body");
+                    Assert.IsNotNull(body);
+                    v.Input = Drive(yaw);
+                    float rise = 0f;
+                    float roll = 0f;
+                    for (int i = 0; i < 180; i++)
+                    {
+                        yard.Step(Dt);
+                        rise = Mathf.Max(rise, v.Foot.y - F0);
+                        roll = Mathf.Max(roll, Mathf.Asin(Mathf.Abs(Vector3.Dot(body.up, v.transform.right))) * Mathf.Rad2Deg);
+                    }
+                    string result = $"폭 {TunW:F2}m, 높이 {TunH:F2}m, 진입 {90f - yaw:F0}°: x={v.Foot.x:F2}, 상승 {rise:F2}m, 롤 {roll:F1}°";
+                    results.AppendLine(result);
+                    if (roll > maxBank + 0.1f || rise > wallRiseLimit || (clearance < 0f && v.Foot.x >= 11f)
+                        || (clearance > 0f && v.Foot.x < 14f))
+                        failures.Add(result);
+                }
+
+                if (clearance < 0f) continue;
+                var inside = Put(17f, F0 + 0.1f, LaneZ, 90f);
+                float rest = inside.Foot.y;
+                var insideBody = inside.transform.Find("Body");
+                inside.Input = new VehicleInput { Move = new Vector2(1f, 1f) };
+                float turnRise = 0f;
+                float turnRoll = 0f;
+                for (int i = 0; i < 150; i++)
+                {
+                    yard.Step(Dt);
+                    turnRise = Mathf.Max(turnRise, inside.Foot.y - rest);
+                    turnRoll = Mathf.Max(turnRoll, Mathf.Asin(Mathf.Abs(Vector3.Dot(insideBody.up, inside.transform.right))) * Mathf.Rad2Deg);
+                }
+                inside.Input = default;
+                Steps(120);
+                float remainingRise = inside.Foot.y - rest;
+                string turn = $"폭 {TunW:F2}m 굴 안 W+D: 상승 {turnRise:F2}m, 롤 {turnRoll:F1}°, 입력을 놓은 뒤 상대 높이 {remainingRise:F2}m";
+                results.AppendLine(turn);
+                if (turnRoll > maxBank + 0.1f || turnRise > wallRiseLimit || remainingRise > 0.12f) failures.Add(turn);
+            }
+
+            Debug.Log($"[벽 타기 실측]\n{results}");
+            Assert.IsEmpty(failures, string.Join(" / ", failures));
+        }
+
         // ═══ 겹침 복구 (세션 전역 설정) ═══
 
         [UnityTest]

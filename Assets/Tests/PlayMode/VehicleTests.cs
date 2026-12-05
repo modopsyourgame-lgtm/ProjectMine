@@ -316,12 +316,14 @@ namespace ProjectMine.Tests
 
             // 같은 차의 모터만 굴린 궤적을 기준으로 잡는다.
             v.Seat(start, 90f);
-            for (int i = 0; i < 360 && v.Foot.x < SlopeX + 21f; i++)
+            // 등판 속도 검증은 VehicleShaftTests에서 한다. 여기서는 세 차종이 같은 지점까지 간 궤적을 비교한다.
+            for (int i = 0; i < 540 && v.Foot.x < SlopeX + 21f; i++)
             {
                 v.Motor.Tick(input, Dt);
                 trace.Add((v.Foot, v.Speed, v.Controller.isGrounded, v.Blocked));
             }
-            Assert.Greater(v.Foot.x, SlopeX + 20f, "무대에서 경사를 올라야 한다");
+            Assert.Greater(v.Foot.x, SlopeX + 20f,
+                $"무대에서 경사를 올라야 한다. {kind}: 시작 {start}, 끝 {v.Foot}, 속도 {v.Speed:F2}m/s, 막힘 {v.Blocked}");
 
             v.Seat(start, 90f);
             v.Input = input;

@@ -615,6 +615,8 @@ namespace ProjectMine.Tests
             sb.AppendLine($"[검증] 깊이 35 경사 갱도 — 공식 입구에서 시작, 내려가기 (같은 {who})");
             Assert.GreaterOrEqual(climbSpeed / levelSpeed, VehicleSpec.UphillSpeedFraction,
                 $"{who} {pitch:0.0}° 굴의 실제 전진 속도 {climbSpeed:0.00}m/s, 평지 {levelSpeed:0.00}m/s");
+            Assert.LessOrEqual(climbSpeed, levelSpeed,
+                $"{who} {pitch:0.0}° 굴에서 경사면 주행 {climbSpeed:0.00}m/s가 평지 최고 {levelSpeed:0.00}m/s를 넘었다");
             if (strict)
             {
                 Assert.IsTrue(up.Reached, $"{who} 가 지상에 못 올라왔다 — 끝 {v.Foot:0.00}, 막힘 {up.BlockedFrames}프레임");

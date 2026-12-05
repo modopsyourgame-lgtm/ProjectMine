@@ -246,6 +246,7 @@ namespace ProjectMine.World
         bool inTick;
         float commandedSpeed;
         float timeSinceGrounded;
+        Vector3 supportVelocity;
         int stallCounter;
 
         public VehicleMotor(CharacterController controller, in VehicleMotorParams p)
@@ -297,6 +298,7 @@ namespace ProjectMine.World
             GroundNormal = Vector3.up;
             groundHit = false;
             timeSinceGrounded = 0f;
+            supportVelocity = Vector3.zero;
             stallCounter = 0;
             Blocked = false;
         }
@@ -442,12 +444,34 @@ namespace ProjectMine.World
 
             if (grounded && VerticalVelocity < 0f) VerticalVelocity = -2f;
 
-            // 경사 위에서는 수평 속도·방향을 그대로 두고 세로만 지면에 맞춘다 (FirstPersonController 와 같은 식).
+            bool sideBank = false;
             if (P.MatchSlope && groundedForSlope)
             {
                 Vector3 n = GroundNormal;
-                if (n.y >= Mathf.Cos(P.SlopeLimitDeg * Mathf.Deg2Rad) && n.y < 0.999f)
-                    planar.y = -(planar.x * n.x + planar.z * n.z) / n.y;
+                Vector3 forward = dirH == Vector3.zero ? t.forward : dirH;
+                sideBank = IsSideBank(n, startPos, forward);
+                if (sideBank)
+                {
+                    // 둥근 벽 쪽으로 미는 성분을 없애고 경사의 낮은 쪽으로 빠져나온다.
+                    Vector3 downhill = Vector3.ProjectOnPlane(n, Vector3.up).normalized;
+                    planar -= downhill * Mathf.Min(0f, Vector3.Dot(planar, downhill));
+                    planar += downhill * VehicleSpec.CrossSlopeSlideSpeed;
+                    cc.stepOffset = 0f;
+                }
+                else if (dirH != Vector3.zero)
+                {
+                    float slope = ForwardRise(n, dirH);
+                    float maxGrade = Mathf.Tan(P.SlopeLimitDeg * Mathf.Deg2Rad);
+                    float trend = UphillGrade(dirH, slope, maxGrade);
+                    float speed = planar.magnitude;
+                    if (trend > 0.15f)
+                    {
+                        float topSpeed = P.MaxSpeed * (Vector3.Dot(dirH, t.forward) < 0f ? P.ReverseRatio : 1f);
+                        speed = Mathf.Min(speed, topSpeed * VehicleSpec.UphillPathSpeedFraction / Mathf.Sqrt(1f + trend * trend));
+                    }
+                    planar = dirH * speed;
+                    if (Mathf.Abs(slope) <= maxGrade) planar.y = slope * speed;
+                }
             }
 
             VerticalVelocity = Mathf.Max(VerticalVelocity + P.Gravity * dt, P.TerminalVelocity);
@@ -459,7 +483,7 @@ namespace ProjectMine.World
             MoveSub(delta);
 
             // 앞이 막혔으면(턱) 큰 stepOffset 으로 한 번 더 — 착지면이 걸을 만하고 높이가 StepMax 이내일 때만 받아들인다.
-            if (P.LedgeAssist && wasGrounded && dirH != Vector3.zero)
+            if (P.LedgeAssist && wasGrounded && dirH != Vector3.zero && !sideBank && !IsSideBank(GroundNormal, t.position, dirH))
                 assistAccepted = TryLedgeAssist(startPos, dirH, delta, dt);
 
             LastSnapOutcome = 0;
@@ -484,6 +508,8 @@ namespace ProjectMine.World
             }
 
             Vector3 movedH = endPos - startPos;
+            Vector3 motion = groundedForSlope && !sideBank ? movedH / dt : Vector3.zero;
+            supportVelocity = Vector3.Lerp(supportVelocity, motion, 1f - Mathf.Exp(-dt / 0.2f));
             movedH.y = 0f;
             float achieved = dirH == Vector3.zero ? 0f : Vector3.Dot(movedH, dirH) / dt;
             LastAchievedSpeed = achieved;
@@ -618,7 +644,6 @@ namespace ProjectMine.World
                 delta += dirH * (push - intended);
                 intended = push;
             }
-
             AssistAttempts++;
 
             // 먼저 앞 턱의 높이를 잰다. CC 는 stepOffset 만큼 턱을 여러 틱에 나눠 쪼개 오르기도 하므로(P2 1차: 1.5m 턱을 ATV 가 올랐다)
@@ -639,6 +664,21 @@ namespace ProjectMine.World
                 if (P.SmallAssistStep <= P.BaseStepMax + 0.05f) return false;
                 stepCap = P.SmallAssistStep;
                 AssistSmallTries++;
+
+                // 구 홈 사이를 이어 달리는 능선 보조는 경사 이동량을 공유한다. 높이가 확인된 단차의 보조 걸음은 위 분기에서 처리한다.
+                float grade = UphillGrade(dirH, ForwardRise(GroundNormal, dirH), Mathf.Tan(P.SlopeLimitDeg * Mathf.Deg2Rad));
+                if (uphill && grade > 0.15f)
+                {
+                    float topSpeed = P.MaxSpeed * (Speed < 0f ? P.ReverseRatio : 1f);
+                    float remaining = topSpeed * dt * VehicleSpec.UphillPathSpeedFraction / Mathf.Sqrt(1f + grade * grade)
+                        - Mathf.Max(0f, achievedA);
+                    if (remaining < intended)
+                    {
+                        if (remaining < 0.0005f) return false;
+                        delta *= remaining / intended;
+                        intended = remaining;
+                    }
+                }
             }
 
             float room = MeasureCeilingRoom(posA);
@@ -670,7 +710,7 @@ namespace ProjectMine.World
 
             bool ok = progressB > 0.5f * intended;
             if (!ok) AssistRejectedNoProgress++;
-            if (ok && !LandingWalkable(posB, dirH)) { ok = false; AssistRejectedLanding++; }
+            if (ok && (IsSideBank(GroundNormal, posB, dirH) || !LandingWalkable(posB, dirH))) { ok = false; AssistRejectedLanding++; }
 
             if (ok)
             {
@@ -693,7 +733,43 @@ namespace ProjectMine.World
 
         bool OnUphillRidge(Vector3 normal, Vector3 travelDirection) =>
             normal.y >= Mathf.Cos(P.AssistSlopeLimitDeg * Mathf.Deg2Rad)
-            && Vector3.Dot(normal, travelDirection) < -0.15f;
+            && Vector3.Dot(normal, travelDirection) < -0.15f
+            && !IsSideBank(normal, t.position, travelDirection);
+
+        static float ForwardRise(Vector3 normal, Vector3 forward) =>
+            -Vector3.Dot(normal, forward) / Mathf.Max(normal.y, 0.01f);
+
+        bool IsSideBank(Vector3 normal, Vector3 foot, Vector3 forward)
+        {
+            float cross = Mathf.Abs(Vector3.Dot(normal, Vector3.Cross(Vector3.up, forward)));
+            if (cross <= normal.y * Mathf.Tan(VehicleSpec.CrossSlopeDegrees * Mathf.Deg2Rad)
+                || cross <= 1.2f * Mathf.Abs(Vector3.Dot(normal, forward))) return false;
+
+            // 드릴 홈의 비스듬한 삼각형도 옆 법선을 준다. 접촉이 비스듬해도 앞뒤 바닥이 이어지면 종방향 주행면이다.
+            float span = P.Radius * 0.8f;
+            if (!TryFloorPoint(foot, forward, span, out var ahead) || !TryFloorPoint(foot, forward, -span, out var behind))
+                return true;
+            float grade = (ahead.y - behind.y) / (2f * span);
+            return Mathf.Abs(grade) < 0.25f || Mathf.Abs(grade) > Mathf.Tan(P.SlopeLimitDeg * Mathf.Deg2Rad);
+        }
+
+        bool TryFloorPoint(Vector3 foot, Vector3 forward, float offset, out Vector3 point)
+        {
+            float lift = 0.75f + Mathf.Abs(offset);
+            var origin = foot + forward * offset + Vector3.up * lift;
+            bool found = Physics.Raycast(origin, Vector3.down, out var hit, lift + 1.25f + Mathf.Abs(offset),
+                QueryMask, QueryTriggerInteraction.Ignore);
+            point = hit.point;
+            return found;
+        }
+
+        float UphillGrade(Vector3 forward, float localGrade, float maxGrade)
+        {
+            // 구 홈 가장자리 한 점이 평평하거나 가파르게 읽혀도 직전 주행의 상승 추세를 같이 사용한다.
+            float along = Vector3.Dot(supportVelocity, forward);
+            float recentGrade = along > 0.5f ? supportVelocity.y / along : 0f;
+            return Mathf.Clamp(Mathf.Max(localGrade, recentGrade), 0f, maxGrade);
+        }
 
         /// <summary>
         /// 앞 턱의 윗면 높이(발 기준 m)를 잰다: 진행 방향으로 ρ+0.25 ~ ρ+1.25m 앞(0.25m 간격 5곳)에서 발 위 StepMax+허용+0.25m 높이에서 아래로 쏘아,
@@ -743,8 +819,8 @@ namespace ProjectMine.World
             // 기울기 추정이 목적이라 CC 의 slopeLimit 이 아니라 턱 올라서기 걸음의 한계(AssistSlopeLimitDeg)까지 읽는다 — 사람이 판 굴 바닥은 국부 법선이 43°를 넘는 능선 위에 서는 일이 잦고
             // (소형·대형 트럭이 37° 굴에서 45° 능선 위에 섰을 때 기울기를 NaN(=0)으로 읽어 굴 바닥의 오르막 전체(앞 1.5~2.5m 에서 1.1~1.9m 상승)를 "1m 넘는 턱" 으로 오인해 거부했다).
             float limit = Mathf.Max(P.SlopeLimitDeg, P.AssistSlopeLimitDeg);
-            if (n.y < Mathf.Cos(limit * Mathf.Deg2Rad) || n.y <= 0.01f) return float.NaN;
-            return Mathf.Clamp(-(n.x * dirH.x + n.z * dirH.z) / n.y, -1f, 1f);
+            if (n.y < Mathf.Cos(limit * Mathf.Deg2Rad) || n.y <= 0.01f || IsSideBank(n, at, dirH)) return float.NaN;
+            return Mathf.Clamp(ForwardRise(n, dirH), -1f, 1f);
         }
 
         /// <summary>

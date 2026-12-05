@@ -466,8 +466,11 @@ namespace ProjectMine.World
                 return;
 
             Vector3 localUp = transform.InverseTransformDirection(visualUp);
-            bodyTransform.localRotation = Quaternion.FromToRotation(Vector3.up, localUp)
-                * Quaternion.Euler(visualLean.x, 0f, visualLean.y);
+            float pitch = Mathf.Atan2(localUp.z, localUp.y) * Mathf.Rad2Deg;
+            float bank = -Mathf.Asin(Mathf.Clamp(localUp.x, -1f, 1f)) * Mathf.Rad2Deg;
+            float roll = Mathf.Clamp(bank + visualLean.y, -VehicleSpec.MaxBodyRollDegrees, VehicleSpec.MaxBodyRollDegrees);
+            bodyTransform.localRotation = Quaternion.AngleAxis(pitch + visualLean.x, Vector3.right)
+                * Quaternion.AngleAxis(roll, Vector3.forward);
         }
 
         void UpdateBodyLean(bool grounded, float dt)
