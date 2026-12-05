@@ -1217,7 +1217,7 @@ namespace ProjectMine.Tests
             StringAssert.Contains(current, bareText);
             Assert.GreaterOrEqual(SaveVersion.Expected, SaveVersion.DensityTerrain);
 
-            for (int old = 1; old < SaveVersion.Expected; old++)
+            for (int old = 1; old < SaveFormat.MinimumReadableVersion; old++)
             {
                 File.WriteAllText(savePath, bareText.Replace(current, $"\"version\": {old}"));
                 var report = SaveSystem.Read(out var file, savePath);

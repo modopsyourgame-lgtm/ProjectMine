@@ -133,15 +133,6 @@ namespace ProjectMine.Player
         public float CarveSpeed => pickaxeTier.SpeedMultiplier() * (pickaxeTier == PickaxeTier.Drill ? drillRateBonus : 1f);
 
         /// <summary>
-        /// 깎기가 **시작되는** 프레임에 한 번 — 좌클릭을 쥔 채 깎을 수 있는 곳을 조준해 깎이기 시작할 때.
-        /// 못 깎는 곳(맨손·등급 부족·암반·광맥·인벤 가득)을 눌러도 나지 않는다.
-        /// </summary>
-        public event System.Action MiningStarted;
-
-        /// <summary>직전 Tick 에서 깎이고 있었는가. 시작 프레임을 가리는 기준.</summary>
-        bool wasMining;
-
-        /// <summary>
         /// 지상 구조물(박스) 콜라이더 — 조준선이 이것을 먼저 지나면 그 뒤의 밀도 지형은 조준하지 않는다("지상은 깎이지 않는다").
         /// 지금 대상은 입구 경사로 박스(SurfaceWorld.EntranceRamp) 하나다: 트렌치 바닥(밀도 지형)이 경사로 윗면 90cm 아래(TerrainGenerator.RampClearance)에 깔려 있어서
         /// 밀도만 보고 조준하면 경사로를 겨눈 점이 그 밑 흙으로 잡혀 박스 밑을 파게 된다. 비워 두면 첫 조준 때 씬의 SurfaceWorld 에서 찾는다.
@@ -287,13 +278,10 @@ namespace ProjectMine.Player
             if (!mineHeld || !TargetBreakable)
             {
                 EndSession();
-                wasMining = false;
                 carveClock = 0f;
                 carryWork = 0f;
                 return;
             }
-
-            if (!wasMining) { wasMining = true; MiningStarted?.Invoke(); }
 
             // 한 자리 파기는 처음 겨눈 점을 구 중심으로 고정해 그 구를 끝까지 깎는다. 조준점(밀도 0.5 면에 닿는 점)은 깎는 만큼 안쪽으로
             // 물러나므로 매 틱 조준점을 따라가면 구가 다 파이기 전에 중심이 앞으로 가 버려 굴이 고리보다 얇아졌다(곡괭이 80%, 드릴 74% — 실측).
@@ -443,7 +431,6 @@ namespace ProjectMine.Player
 
         void ClearTarget()
         {
-            wasMining = false;
             HasTarget = false;
             TargetDistance = float.PositiveInfinity;
             TargetPoint = default;

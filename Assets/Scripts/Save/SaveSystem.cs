@@ -79,17 +79,19 @@ namespace ProjectMine.Save
 
         internal static string BackupPath(string path) => (path ?? DefaultPath) + ".bak";
 
+        const int ArchiveLimit = 5;
+        const string ArchiveTimestampFormat = "yyyyMMdd-HHmmss-fffffff";
+
         internal static bool TryArchive(string path, string reason, out string error)
         {
             path ??= DefaultPath;
-            string timestamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff", System.Globalization.CultureInfo.InvariantCulture);
+            string timestamp = DateTime.UtcNow.ToString(ArchiveTimestampFormat, System.Globalization.CultureInfo.InvariantCulture);
             string archive = Path.Combine(Path.GetDirectoryName(path) ?? "",
                 $"{Path.GetFileNameWithoutExtension(path)}.{reason}-{timestamp}{Path.GetExtension(path)}");
             error = null;
             try
             {
                 File.Move(path, archive);
-                Debug.Log($"[세이브] 파일 보존 — {archive}");
             }
             catch (FileNotFoundException) { }
             catch (DirectoryNotFoundException) { }
@@ -99,7 +101,42 @@ namespace ProjectMine.Save
                 Debug.LogWarning($"[세이브] 파일 보존 실패 — {error}");
                 return false;
             }
+            if (File.Exists(archive))
+            {
+                Debug.Log($"[세이브] 파일 보존 — {archive}");
+                TrimArchives(path, reason);
+            }
             return true;
+        }
+
+        static void TrimArchives(string path, string reason)
+        {
+            try
+            {
+                string primary = path.EndsWith(".bak", StringComparison.Ordinal) ? path.Substring(0, path.Length - 4) : path;
+                string directory = Path.GetDirectoryName(Path.GetFullPath(primary));
+                var archives = new List<(string Path, DateTime Date)>();
+                foreach (string slot in new[] { primary, BackupPath(primary) })
+                {
+                    string prefix = $"{Path.GetFileNameWithoutExtension(slot)}.{reason}-";
+                    string extension = Path.GetExtension(slot);
+                    foreach (string file in Directory.EnumerateFiles(directory, $"{prefix}*{extension}"))
+                    {
+                        string name = Path.GetFileNameWithoutExtension(file);
+                        if (name.StartsWith(prefix, StringComparison.Ordinal) &&
+                            DateTime.TryParseExact(name.Substring(prefix.Length), ArchiveTimestampFormat,
+                                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var date))
+                            archives.Add((file, date));
+                    }
+                }
+
+                archives.Sort((a, b) => b.Date.CompareTo(a.Date));
+                for (int i = ArchiveLimit; i < archives.Count; i++) File.Delete(archives[i].Path);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                Debug.LogWarning($"[세이브] 오래된 보관본 정리 실패 — {e.Message}");
+            }
         }
 
         public static bool Delete(string path = null)
@@ -502,7 +539,11 @@ namespace ProjectMine.Save
                         new Vector3Int(e.veinX, e.veinY, e.veinZ),
                         (BlockType)e.veinType,
                         (ExtractorTier)e.tier);
-                    if (restored == null) continue;
+                    if (restored == null)
+                    {
+                        AddRecoveredItem(recovered, ReadItem(e.itemType, "추출기"), e.itemCount);
+                        continue;
+                    }
 
                     restored.Inventory.Restore(new[] { e.itemType }, new[] { e.itemCount });
                 }
@@ -522,6 +563,11 @@ namespace ProjectMine.Save
                     }
                     var box = yard.RestoreBox(new Vector3Int(b.cellX, b.cellY, b.cellZ), float.IsFinite(b.yaw) ? b.yaw : 90f, (StorageTier)b.tier);
                     if (box != null) box.Inventory.Restore(b.slotTypes, b.slotCounts);
+                    else
+                    {
+                        AddRecoveredItem(recovered, ItemDatabase.ItemOf((StorageTier)b.tier), 1);
+                        RecoverSlots(recovered, b.slotTypes, b.slotCounts, "저장고");
+                    }
                 }
             }
 
@@ -542,8 +588,9 @@ namespace ProjectMine.Save
                     }
                     var item = ReadItem(c.itemType, "컨베이어");
                     var filter = ReadItem(c.filterItem, "컨베이어 지정");
-                    net.Restore(cell, (ConveyorKind)c.kind, (Facing)c.facing, c.liftUp, item,
-                                float.IsFinite(c.progress) ? c.progress : 0f, filter);
+                    if (net.Restore(cell, (ConveyorKind)c.kind, (Facing)c.facing, c.liftUp, item,
+                                float.IsFinite(c.progress) ? c.progress : 0f, filter) < 0)
+                        AddRecoveredItem(recovered, item, 1);
                 }
             }
 
@@ -720,7 +767,7 @@ namespace ProjectMine.Save
 
         /// <summary>
         /// 파일을 읽어 검사만 한다. 월드를 건드리지 않는다.
-        /// 버전이 다르면 여기서 걸러진다.
+        /// 호환 범위 밖의 버전은 여기서 걸러진다.
         /// </summary>
         public static LoadReport Read(out SaveFile file, string path = null)
         {
@@ -738,7 +785,7 @@ namespace ProjectMine.Save
                         Message = "저장 파일을 읽을 수 없다",
                     };
 
-                if (parsed.version != SaveFormat.CurrentVersion)
+                if (parsed.version < SaveFormat.MinimumReadableVersion || parsed.version > SaveFormat.CurrentVersion)
                     return new LoadReport
                     {
                         Status = LoadStatus.VersionMismatch, Path = path,

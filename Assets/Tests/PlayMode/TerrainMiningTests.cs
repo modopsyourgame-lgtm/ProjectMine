@@ -102,8 +102,6 @@ namespace ProjectMine.Tests
 
             var before = Snapshot();
             double mass0 = MiningRig.TotalMass(world);
-            int started = 0;
-            miner.MiningStarted += () => started++;
 
             // 나무 곡괭이 + 흙(경도 0.5): 틱 5번 = 작업량 5 x 0.05 x 1.0 → 깎인 질량 0.5m³
             var ledger = new MiningRig.Ledger(miner);
@@ -113,7 +111,7 @@ namespace ProjectMine.Tests
 
             int changed = CountChanged(before, p => Mathf.Abs(p.x - 40f) < 2.2f && Mathf.Abs(p.z - 40f) < 2.4f, out int outside);
             Debug.Log($"[검증] 지표 한 점(40,0,40) 조준 → 곡괭이 5틱: 조준점 {miner.TargetPoint}, 법선 {miner.TargetNormalF}, 재질 {miner.TargetType}, 반지름 {miner.CarveRadius}\n" +
-                      $"        밀도 장 질량 감소 {removed:0.0000}m³ (기대 0.5 = 5틱 x 0.05초 x 배율 1 / 경도 0.5), 장부 {ledger.Removed:0.0000}m³, 바뀐 표본 {changed}개(범위 밖 {outside}개), 진행률 {progress:0.00}, MiningStarted {started}회");
+                      $"        밀도 장 질량 감소 {removed:0.0000}m³ (기대 0.5 = 5틱 x 0.05초 x 배율 1 / 경도 0.5), 장부 {ledger.Removed:0.0000}m³, 바뀐 표본 {changed}개(범위 밖 {outside}개), 진행률 {progress:0.00}");
 
             Assert.AreEqual(0.5, removed, 0.5 * 0.03, "깎인 질량이 배율/경도 x 시간과 다르다");
             Assert.AreEqual(removed, ledger.Removed, 2e-3, "CarveResult 장부와 밀도 장의 질량 감소가 다르다");
@@ -121,14 +119,12 @@ namespace ProjectMine.Tests
             Assert.AreEqual(0, outside, "구 지지 반지름 밖의 표본이 바뀌었다");
             Assert.Greater(progress, 0f, "깎았는데 진행률이 0 이다");
             Assert.LessOrEqual(progress, 1f);
-            Assert.AreEqual(1, started, "깎이기 시작할 때 한 번만 나야 한다 (틱마다 나면 안 된다)");
 
             // 손을 뗐다 다시 쥐면 새로 시작이다
             miner.Tick(false, 0f);
             Assert.AreEqual(0f, miner.Progress01, "손을 뗐는데 진행률이 남았다");
             ledger.Step();
             ledger.Step();
-            Assert.AreEqual(2, started, "손을 뗀 뒤 다시 쥐면 한 번 더 나야 한다");
             yield return null;
         }
 
@@ -136,8 +132,6 @@ namespace ProjectMine.Tests
         public IEnumerator 허공이나_사거리_밖을_겨누면_조준이_없고_깎이지_않는다()
         {
             var before = Snapshot();
-            int started = 0;
-            miner.MiningStarted += () => started++;
 
             // 하늘
             MiningRig.LookDir(b, new Vector3(40f, 1.6f, 40f), new Vector3(0.2f, 1f, 0.2f));
@@ -160,7 +154,6 @@ namespace ProjectMine.Tests
 
             Assert.AreEqual(0, CountChanged(before, p => true, out _), "조준이 없는데 지형이 바뀌었다");
             Assert.AreEqual(0, miner.CarveTickCount, "조준이 없는데 깎기 틱이 돌았다");
-            Assert.AreEqual(0, started);
             yield return null;
         }
 
@@ -205,8 +198,6 @@ namespace ProjectMine.Tests
             inv.Clear();
             if (fullInventory) inv.Add(ItemDatabase.DropOf(wall), inv.Capacity);
 
-            int started = 0;
-            miner.MiningStarted += () => started++;
             stage.Aim(stage.EyeAt(3f));
             var before = Snapshot();
 
@@ -215,7 +206,7 @@ namespace ProjectMine.Tests
 
             string shown = MiningBlockerText.Of(miner.Blocker, miner.TargetType);
             int changed = CountChanged(before, p => true, out _);
-            Debug.Log($"[검증] {label}: 조준 {miner.TargetType}, 사유 {miner.Blocker}, 문구 \"{shown}\", 깎임 가능 {miner.TargetBreakable}, 틱 {miner.CarveTickCount}, 바뀐 표본 {changed}개, MiningStarted {started}회");
+            Debug.Log($"[검증] {label}: 조준 {miner.TargetType}, 사유 {miner.Blocker}, 문구 \"{shown}\", 깎임 가능 {miner.TargetBreakable}, 틱 {miner.CarveTickCount}, 바뀐 표본 {changed}개");
 
             Assert.IsTrue(miner.HasTarget, "벽을 겨눴는데 조준이 없다");
             Assert.AreEqual(wall, miner.TargetType, "조준한 재질이 다르다");
@@ -224,7 +215,6 @@ namespace ProjectMine.Tests
             Assert.AreEqual(text, shown);
             Assert.AreEqual(0, miner.CarveTickCount);
             Assert.AreEqual(0, changed, "못 깎는 사유인데 밀도가 바뀌었다");
-            Assert.AreEqual(0, started, "못 깎는 클릭에서 MiningStarted 가 났다");
             Assert.AreEqual(0f, miner.Progress01);
             yield return null;
         }
@@ -769,8 +759,6 @@ namespace ProjectMine.Tests
             var protection = new ProtectionFake();
             protection.Cells.Add(AimCell);
             miner.Protection = protection;
-            int started = 0;
-            miner.MiningStarted += () => started++;
 
             stage.Aim(ProtectedEye(stage));
             Assert.IsTrue(miner.HasTarget);
@@ -783,7 +771,7 @@ namespace ProjectMine.Tests
 
             string shown = MiningBlockerText.Of(miner.Blocker, miner.TargetType);
             int changed = CountChanged(before, p => true, out _);
-            Debug.Log($"[검증] 보호 칸 조준: 조준 표본 칸 {AimCell}, 보호={miner.TargetProtected}, 사유 {miner.Blocker}, 문구 \"{shown}\", 깎임 가능 {miner.TargetBreakable}, 틱 {miner.CarveTickCount}, 바뀐 표본 {changed}개, MiningStarted {started}회");
+            Debug.Log($"[검증] 보호 칸 조준: 조준 표본 칸 {AimCell}, 보호={miner.TargetProtected}, 사유 {miner.Blocker}, 문구 \"{shown}\", 깎임 가능 {miner.TargetBreakable}, 틱 {miner.CarveTickCount}, 바뀐 표본 {changed}개");
             Assert.IsTrue(miner.TargetProtected);
             Assert.IsFalse(miner.TargetBreakable);
             Assert.AreEqual(MiningBlocker.Protected, miner.Blocker);
@@ -791,7 +779,6 @@ namespace ProjectMine.Tests
             Assert.AreEqual(MiningBlockerText.ProtectedReason, shown);
             Assert.AreEqual(0, miner.CarveTickCount);
             Assert.AreEqual(0, changed, "보호 칸을 눌렀는데 밀도가 바뀌었다");
-            Assert.AreEqual(0, started, "깎지 못하는 클릭에서 MiningStarted 가 났다");
             Assert.AreEqual(0f, miner.Progress01);
 
             // 도구와 상관없다: 맨손이어도 드릴이어도 사유는 "보호" 다 (곡괭이를 사 와도 소용없는 자리이므로 곡괭이 필요 를 띄우면 거짓이다)
@@ -827,7 +814,6 @@ namespace ProjectMine.Tests
             Assert.AreEqual(MiningBlocker.None, miner.Blocker);
             Assert.IsTrue(ledger.Step(), "보호를 풀었는데 안 깎인다");
             Assert.Greater(CountChanged(before, p => true, out _), 0);
-            Assert.AreEqual(1, started);
             yield return null;
         }
 
@@ -847,8 +833,6 @@ namespace ProjectMine.Tests
             Assert.IsTrue(miner.TargetBreakable);
             Assert.AreEqual(MiningBlocker.None, miner.Blocker);
 
-            int started = 0;
-            miner.MiningStarted += () => started++;
             var before = Snapshot();
             double mass0 = MiningRig.TotalMass(world);
             var ledger = new MiningRig.Ledger(miner);
@@ -871,13 +855,12 @@ namespace ProjectMine.Tests
             }
             double removed = mass0 - MiningRig.TotalMass(world);
             Debug.Log($"[검증] 보호 칸에 걸친 곡괭이 구: {ticks}틱, 보호 칸 표본 바뀜 {protectedChanged}개 / 보호 밖 표본 바뀜 {unprotectedChanged}개, 한 틱 최대 ProtectedSamples {maxProtected}, " +
-                      $"밀도 장 질량 감소 {removed:0.0000}m³ / 장부 {ledger.Removed:0.0000}m³, MiningStarted {started}회");
+                      $"밀도 장 질량 감소 {removed:0.0000}m³ / 장부 {ledger.Removed:0.0000}m³");
             Assert.Greater(ticks, 5, "조준점이 보호 밖인데 깎이지 않았다");
             Assert.AreEqual(0, protectedChanged, "구가 걸친 보호 칸의 표본이 깎였다");
             Assert.Greater(unprotectedChanged, 30, "보호 밖 표본이 깎여야 한다");
             Assert.Greater(maxProtected, 0, "구가 보호 칸에 걸쳤는데 보호로 남긴 표본이 없다고 한다");
             Assert.AreEqual(removed, ledger.Removed, 2e-3, "장부가 보호분을 빼지 않았다");
-            Assert.AreEqual(1, started);
             yield return null;
         }
 

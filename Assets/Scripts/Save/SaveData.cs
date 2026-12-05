@@ -384,7 +384,7 @@ namespace ProjectMine.Save
         /// 지형 **생성 규칙**(지층·광석 덩어리 분포·밀도 규약)이 바뀌어도 올린다 — 델타는 그 규칙으로 만든 처음 상태와의 차이라서다.
         /// (손맛 조절로 값을 바꾸는 동안에는 올리지 않아도 terrainFingerprint 가 어긋남을 잡는다.)
         ///
-        /// 18 — 차종별 카메라 거리(vehicleCameraDistances). 17 이하 파일은 읽지 않고 거부 본을 보존한다.
+        /// 18 — 차종별 카메라 거리(vehicleCameraDistances). 17은 기본 카메라 거리로 복원한다.
         /// 17 — 차량과 내용물을 기존 금고에 넣지 못했을 때 보관하는 vehicleRecovery.
         /// 16 — 입구 확장 + 차량. SaveFile.entranceStage(광산 입구 확장 단계 1~3 — 파낸 모양은 terrainDelta 가 이미 싣는다, 단계 정수만 따로 저장한다).
         ///     SaveFile.vehicles(땅에 설치된 차량 — VehicleSave{kind, 발 위치, yaw, 인벤 평행 배열})를 같은 16 에 얹었다 (3단계). 인벤에 든 차량은 InventorySave 의 ItemType 61(ATV)~63 한 개다.
@@ -428,13 +428,13 @@ namespace ProjectMine.Save
         /// 1 — 첫 형식. 플레이어 / 경제 / 인벤 / 곡괭이 / 복셀 델타.
         /// </summary>
         public const int CurrentVersion = 18;
+        public const int MinimumReadableVersion = 17;
 
         /// <summary>
         /// 슬롯은 하나면 충분하다 (SPEC 10장).
         ///
-        /// B-1 은 master 의 세이브(save01.json, v13)와 **파일을 나눈다**. 같은 파일이면 이 브랜치의 자동 저장(5분마다)·ESC 저장이
-        /// master 의 v13 진행을 v14 로 덮어써서, "마음에 안 들면 master 로 그대로 돌아간다" 가 깨진다(master 는 v14 를 거부한다).
-        /// B-1 을 master 에 합치기로 정하면 이 이름을 "save01.json" 으로 되돌린다.
+        /// 밀도 지형 세이브는 기존 블록 지형의 save01.json(v13)과 파일명이 다르다.
+        /// master 병합 뒤에도 새 파일명을 사용해 기존 슬롯을 보존한다.
         /// </summary>
         public const string FileName = "save01-density.json";
     }

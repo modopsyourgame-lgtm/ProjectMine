@@ -5,6 +5,57 @@
 
 ---
 
+## 2026-12-05 — master 병합 확인과 저장 호환 후속
+
+### 1. 만든 것
+
+| 파일 | 변경 |
+|---|---|
+| `SaveSystem.cs`, `SaveData.cs` | v17 읽기, 복원 실패 물품 환수, 저장 보관 한도 |
+| `PlayerMiner.cs`, 굴착·세이브 테스트 | 미사용 시작 이벤트 제거와 실제 굴착 결과 검증, 저장 호환과 환수 회귀 검사 |
+| `SPEC.md`, `AGENTS.md`, `HANDOFF.md` | 현재 master 기준과 저장 규칙, 첫 외부 배포 전 확인 사항 |
+
+### 2. 설계 판단과 이유
+
+2026-12-03에 `terrain-density` `f1c27ad`를 `--no-ff`로 master에 병합했다. 병합 `1e40870`의 첫 부모는 `4c77ba0`이며 원격에 양쪽 브랜치를 유지했다. 병합 뒤 EditMode 442/442, PlayMode 976/976을 확인했다.
+
+v17에는 차종별 카메라 거리만 빠져 있으므로 기본값으로 복원한다. 환수한 물품은 인벤·상점 옆 금고·보관 대기 순으로 저장한다. 보관본은 이유마다 본 파일과 백업을 합산해 최근 5개를 남긴다.
+
+### 3. 성능
+
+보관 폴더 열거와 정리는 새 보관본을 만든 뒤에만 실행한다.
+
+### 4. 직접 검증한 것
+
+실제 `LocalLow`에서 `save01-density*.rejected-*`를 찾지 못해 복원한 파일은 없다. v17 새 게임 보관본은 기존 이름으로 유지했다.
+
+EditMode 443/443, PlayMode 최종 979/979. 첫 PlayMode의 1건은 v17을 여전히 버전 불일치 시험에 쓰고 있어 입력을 v16으로 갱신해 전체를 다시 돌렸다. 로그는 `%TEMP%/ProjectMine-Followup/stage1`과 `stage1-play-retry`다.
+
+### 5. 조절 가능한 값
+
+`SaveFormat.MinimumReadableVersion`은 17, `SaveSystem.ArchiveLimit`은 보관 종류별 5개다.
+
+### 6. 안 만든 것
+
+출시용 정리는 첫 외부 배포 전 항목에 기록했다.
+
+### 7. 실행 방법
+
+`Mine`을 실행하면 본 슬롯을 자동으로 불러온다. v17에서 시작한 뒤 저장하면 v18로 기록한다.
+
+### 8. 검증 재실행 명령
+
+```powershell
+.\Tools\run-tests-mirror.ps1 -Platform EditMode
+.\Tools\run-tests-mirror.ps1 -Platform PlayMode
+```
+
+### 9. 미해결
+
+둥근 입구·굴의 벽 타기와 카메라 1인칭 전환, ATV·운전자 비율은 후속 단계다.
+
+---
+
 ## 2026-12-03 — 탑승 카메라 거리, 굴착 입력과 입구 시험 사본 (terrain-density)
 
 ### 1. 만든 것

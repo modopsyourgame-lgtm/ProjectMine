@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Linq;
 using System.IO;
 using System.Text;
 using NUnit.Framework;
@@ -37,6 +38,38 @@ namespace ProjectMine.Tests
             {
                 File.Delete(tempPath);
                 File.Delete(tempPath + ".bak");
+            }
+        }
+
+        [Test]
+        public void 보관한_본파일과_백업을_합쳐_종류별_최근_다섯_개만_남긴다()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), System.Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                string primary = Path.Combine(directory, SaveFormat.FileName);
+                string unrelated = Path.Combine(directory, "other.rejected-20000101-000000-0000000.json");
+                File.WriteAllText(unrelated, "unrelated");
+                foreach (string reason in new[] { "new-game", "rejected" })
+                {
+                    for (int i = 1; i <= 6; i++)
+                    {
+                        string name = i % 2 == 0 ? $"save01-density.json.{reason}-2000010{i}-000000-0000000.bak"
+                            : $"save01-density.{reason}-2000010{i}-000000-0000000.json";
+                        File.WriteAllText(Path.Combine(directory, name), i.ToString());
+                    }
+                    File.WriteAllText(primary, "latest");
+                    Assert.IsTrue(SaveSystem.TryArchive(primary, reason, out string error), error);
+                    var remaining = Directory.GetFiles(directory, $"save01-density*.{reason}-*").Select(File.ReadAllText);
+                    CollectionAssert.AreEquivalent(new[] { "3", "4", "5", "6", "latest" }, remaining);
+                }
+                Assert.AreEqual(11, Directory.GetFiles(directory).Length);
+                Assert.AreEqual("unrelated", File.ReadAllText(unrelated));
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
             }
         }
 

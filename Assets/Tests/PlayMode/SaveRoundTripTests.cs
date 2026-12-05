@@ -527,6 +527,64 @@ namespace ProjectMine.Tests
         }
 
         [Test]
+        public void 카메라_거리가_없는_v17을_차종별_기본값으로_시작한다()
+        {
+            File.WriteAllText(path, "{\"version\":17,\"economy\":{\"money\":7300}}");
+            Assert.IsTrue(SaveSystem.Read(out var file, path).Ok);
+            Assert.AreEqual(17, file.version);
+
+            StartGame();
+
+            Assert.AreEqual(7300, bootstrap.Finances.Money);
+            foreach (VehicleKind kind in System.Enum.GetValues(typeof(VehicleKind)))
+                Assert.AreEqual(VehicleSpec.CameraDistances(kind).Default, bootstrap.Vehicles.CameraDistance(kind));
+            Assert.IsTrue(bootstrap.Pause.DoSave().Ok);
+            Assert.IsTrue(SaveSystem.Read(out var upgraded, path).Ok);
+            Assert.AreEqual(SaveFormat.CurrentVersion, upgraded.version);
+            Assert.AreEqual(VehicleSpec.KindCount, upgraded.vehicleCameraDistances.Length);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void 겹친_설치물에서_복원하지_못한_물품을_인벤이나_금고에_보존한다(bool fullInventory)
+        {
+            var saved = new SaveFile { version = SaveFormat.CurrentVersion, seed = VoxelWorld.DefaultSeed };
+            if (fullInventory)
+            {
+                saved.inventory.slotTypes = Enumerable.Repeat((int)ItemType.CopperOre, Inventory.PlayerSlotCount).ToArray();
+                saved.inventory.slotCounts = Enumerable.Repeat(Inventory.StackSize, Inventory.PlayerSlotCount).ToArray();
+            }
+            saved.machines.extractors = new[]
+            {
+                new ExtractorSave { veinX = -200, veinType = (int)BlockType.CopperVein },
+                new ExtractorSave { veinX = -200, veinType = (int)BlockType.CopperVein, itemType = (int)ItemType.CopperOre, itemCount = 7 },
+            };
+            saved.machines.boxes = new[]
+            {
+                new BoxSave { cellX = -30, cellZ = 35 },
+                new BoxSave { cellX = -30, cellZ = 35, slotTypes = new[] { (int)ItemType.IronOre }, slotCounts = new[] { 9 } },
+            };
+            saved.machines.conveyors = new[]
+            {
+                new ConveyorSave { cellX = -28, cellZ = 35, facing = 1 },
+                new ConveyorSave { cellX = -28, cellZ = 35, facing = 1, itemType = (int)ItemType.GoldOre },
+            };
+            File.WriteAllText(path, JsonUtility.ToJson(saved));
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("복원한 추출기의 광맥"));
+
+            StartGame();
+
+            var vaults = bootstrap.Yard.BoxesNear(bootstrap.Surface.ShopDoor, SaveSystem.RecoveryShopRadius);
+            int Count(ItemType type) => fullInventory ? vaults.Sum(box => box.Inventory.TotalCount(type))
+                : bootstrap.Inventory.TotalCount(type);
+            Assert.AreEqual(7, Count(ItemType.CopperOre));
+            Assert.AreEqual(9, Count(ItemType.IronOre));
+            Assert.AreEqual(1, Count(ItemType.GoldOre));
+            Assert.AreEqual(1, Count(ItemType.StorageBox));
+            Assert.AreEqual(1, bootstrap.Yard.Conveyors.Count);
+        }
+
+        [Test]
         public void 세이브가_없으면_새_게임으로_시작한다()
         {
             StartGame();
@@ -545,7 +603,7 @@ namespace ProjectMine.Tests
         {
             var save = new SaveFile { version = SaveFormat.CurrentVersion, terrainFingerprint = "rejected" };
             save.economy.money = 9999;
-            if (problem == "버전") save.version--;
+            if (problem == "버전") save.version = SaveFormat.MinimumReadableVersion - 1;
             string original = problem == "손상" ? "{ broken save" : JsonUtility.ToJson(save);
             File.WriteAllText(path, original);
             LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("불러오기 거부"));

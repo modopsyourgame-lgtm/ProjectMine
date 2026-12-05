@@ -1116,39 +1116,38 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
-        public IEnumerator 굴착_코어는_깎을_수_있는_곳에서만_시작_이벤트를_보낸다()
+        public IEnumerator 굴착_코어는_깎을_수_있는_곳에서만_밀도를_바꾼다()
         {
             // 재질과 인벤 제약은 물리 입력에서 분리한 굴착 틱으로 확인한다.
             var miner = bootstrap.Miner;
             var stage = new MiningRig.Stage(bootstrap, BlockType.WeakStone, -7f);
             Hold(1, ItemType.ConveyorStraight, 5);   // 2번 칸을 고른다 (설치물)
-            int started = 0;
-            miner.MiningStarted += () => started++;
+
             var sb = new StringBuilder("[검증] 못 깎는 클릭 = 굴착 시작 아님 (2번 칸 직진 벨트를 고른 채 좌클릭)" + System.Environment.NewLine);
 
             void Click(string label, int ticks = 4)
             {
                 stage.Aim(stage.EyeAt(3f));
                 for (int i = 0; i < ticks; i++) miner.Tick(true, 0.05f);
-                sb.AppendLine($"        {label}: 사유 {miner.Blocker}, 깎임 가능 {miner.TargetBreakable}, MiningStarted {started}회, 고른 칸 {(Bar.SelectedIndex == Hotbar.None ? "없음" : (Bar.SelectedIndex + 1).ToString())}번, 진행률 {miner.Progress01:0.00}");
+                sb.AppendLine($"        {label}: 사유 {miner.Blocker}, 깎임 가능 {miner.TargetBreakable}, 굴착 틱 {miner.CarveTickCount}회, 고른 칸 {(Bar.SelectedIndex == Hotbar.None ? "없음" : (Bar.SelectedIndex + 1).ToString())}번, 진행률 {miner.Progress01:0.00}");
             }
 
             // 맨손 + 돌
             miner.Unequip();
             Click("맨손 + 약한 돌");
-            int bare = started, bareSel = Bar.SelectedIndex;
+            int bare = miner.CarveTickCount, bareSel = Bar.SelectedIndex;
 
             // 나무 곡괭이 + 암반 A (티어 부족)
             miner.pickaxe = PickaxeTier.Wood;
             MiningRig.FillMaterial(World, stage.TunnelMin(), stage.TunnelMax, BlockType.BedrockA);
             Click("나무 + 암반 A");
-            int tier = started, tierSel = Bar.SelectedIndex;
+            int tier = miner.CarveTickCount, tierSel = Bar.SelectedIndex;
 
             // 드릴 + 광맥
             miner.pickaxe = PickaxeTier.Drill;
             MiningRig.FillMaterial(World, stage.TunnelMin(), stage.TunnelMax, BlockType.CopperVein);
             Click("드릴 + 구리 광맥");
-            int vein = started, veinSel = Bar.SelectedIndex;
+            int vein = miner.CarveTickCount, veinSel = Bar.SelectedIndex;
 
             // 나무 곡괭이 + 인벤 가득 광석
             miner.pickaxe = PickaxeTier.Wood;
@@ -1156,7 +1155,7 @@ namespace ProjectMine.Tests
             Inv.Add(ItemType.CopperOre, Inv.Capacity);
             Assert.AreEqual(0, Inv.RoomFor(ItemType.CopperOre), "무대: 구리 자리가 없어야 한다");
             Click("나무 + 구리 광석, 인벤 가득");
-            int full = started, fullSel = Bar.SelectedIndex;
+            int full = miner.CarveTickCount, fullSel = Bar.SelectedIndex;
             Inv.Remove(ItemType.CopperOre, Inv.Capacity);   // 설치물 칸(2번)은 그대로 둔다
 
             // 깎을 수 있는 곳 — 강철 + 약한 돌
@@ -1168,15 +1167,15 @@ namespace ProjectMine.Tests
             float progress2 = miner.Progress01;
             Debug.Log(sb.ToString() + $"        진행률 {progress1:0.00} → {progress2:0.00}");
 
-            Assert.AreEqual(0, bare, "맨손 클릭에 MiningStarted 가 났다");
+            Assert.AreEqual(0, bare, "맨손 클릭에 굴착 틱이 돌았다");
             Assert.AreEqual(1, bareSel, "맨손 클릭에 설치물 선택이 풀렸다");
-            Assert.AreEqual(0, tier, "티어 부족 클릭에 MiningStarted 가 났다");
+            Assert.AreEqual(0, tier, "티어 부족 클릭에 굴착 틱이 돌았다");
             Assert.AreEqual(1, tierSel);
-            Assert.AreEqual(0, vein, "광맥 클릭에 MiningStarted 가 났다");
+            Assert.AreEqual(0, vein, "광맥 클릭에 굴착 틱이 돌았다");
             Assert.AreEqual(1, veinSel);
-            Assert.AreEqual(0, full, "인벤 가득 광석 클릭에 MiningStarted 가 났다");
+            Assert.AreEqual(0, full, "인벤 가득 광석 클릭에 굴착 틱이 돌았다");
             Assert.AreEqual(1, fullSel);
-            Assert.AreEqual(1, started, "깎을 수 있는 곳을 누르면 시작이 한 번 나야 한다");
+            Assert.Greater(miner.CarveTickCount, 0, "깎을 수 있는 곳을 누르면 굴착 틱이 돌아야 한다");
             Assert.AreEqual(1, Bar.SelectedIndex, "굴착 틱이 핫바 선택을 바꿨다");
             Assert.Greater(progress1, 0f);
             Assert.Greater(progress2, progress1, "깎는 동안 진행률이 늘어야 한다");

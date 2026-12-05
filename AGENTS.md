@@ -68,9 +68,9 @@ SPEC.md 도 갱신**한다 (코드와 사양서가 따로 노는 순간 SPEC 은
 - 스크린샷: `.\Tools\run-tests-mirror.ps1 -Shots -ShotMethod RunTerrainValidation -MirrorPath <미러> -LogDir <로그>`,
   환경변수 `SHOT_ONLY=entrance,tunnel` 처럼 장면 이름을 주면 그 장면만 찍는다(`MineValidation.CaptureTerrainScenes`).
 
-## `terrain-density` 브랜치 (B-1 밀도 지형 + B-2 설치물 이식) 에서 알아둘 것
+## `master`에서 밀도 지형·설치물·차량을 다룰 때 알아둘 것
 
-이 브랜치는 지형을 1m 블록에서 밀도 기반 둥근 지형으로 바꾼 3단계 대공사 중 B-1(지형)과 B-2(설치물 12종 이식, 평탄화 도구, 굴착 보호,
+현재 master는 지형을 1m 블록에서 밀도 기반 둥근 지형으로 바꾼 B-1(지형)과 B-2(설치물 12종 이식, 평탄화 도구, 굴착 보호,
 세이브 재질 변화분)를 끝냈다 (SPEC.md 20장). 그 위에 **광산 입구 3단계 확장(SPEC 21장)과 차량 3종 — ATV·소형 트럭·대형 트럭(SPEC 22장)**을 구현하고 차량 한계 수정 6단계를 완료했다. 현재 플레이 확인과 병합 상태는 HANDOFF 2절에 기록한다.
 
 - **설치물은 광산 안에서도 놓인다.** 지형이 답하는 부분(칸이 비었나, 바닥이 단단한가, 평평한가)은 `Voxel/PlacementGround.cs` 한 곳이다.

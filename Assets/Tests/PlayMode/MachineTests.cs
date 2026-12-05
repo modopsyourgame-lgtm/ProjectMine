@@ -510,7 +510,7 @@ namespace ProjectMine.Tests
             string original = File.ReadAllText(savePath);
             StringAssert.Contains(current, original, "저장 파일에서 버전 줄을 못 찾았다");
 
-            for (int old = 1; old < SaveVersion.Expected; old++)
+            for (int old = 1; old < SaveFormat.MinimumReadableVersion; old++)
             {
                 File.WriteAllText(savePath, original.Replace(current, $"\"version\": {old}"));
 
