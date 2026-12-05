@@ -197,8 +197,10 @@ namespace ProjectMine.Tests
                 Vector3 size = modelBounds.size;
                 Assert.LessOrEqual(size.x, v.Controller.radius * 2f + 1e-4f, $"{kind}: 모델 폭");
                 Assert.LessOrEqual(size.y, v.Controller.height + 1e-4f, $"{kind}: 모델 높이");
-                float expectedLength = kind == VehicleKind.Atv ? 2.80f : kind == VehicleKind.SmallTruck ? 4.99f : 5.53f;
+                float expectedLength = kind == VehicleKind.Atv ? 2.24f : kind == VehicleKind.SmallTruck ? 4.99f : 5.53f;
                 Assert.AreEqual(expectedLength, size.z, 0.035f, $"{kind}: 모델 길이");
+                if (kind == VehicleKind.Atv)
+                    Assert.Less(Vector3.Distance(size, new Vector3(1.361f, 1.600f, 2.242f)), 0.008f, "기존 ATV 외형을 세 축 모두 80%로 줄인다");
                 Assert.AreEqual(v.Foot.y, modelBounds.min.y, 1e-4f, $"{kind}: 타이어 바닥 높이");
                 Assert.AreEqual(VehicleSpec.ControllerRadius(kind), v.Controller.radius, 1e-4f);
                 Assert.AreEqual(VehicleSpec.ControllerHeight(kind), v.Controller.height, 1e-4f);
@@ -519,7 +521,7 @@ namespace ProjectMine.Tests
         {
             var v = InstallAtv(20f, LaneZ);
             float edge = v.Footprint;
-            Assert.AreEqual(1.04f, edge, 1e-4f, "ATV 발자국 반지름 = E/2");
+            Assert.AreEqual(0.84f, edge, 1e-4f, "ATV 발자국 반지름 = E/2");
             Assert.AreEqual(3f, Vehicle.InteractRange);
 
             Vector3 f = v.Foot;

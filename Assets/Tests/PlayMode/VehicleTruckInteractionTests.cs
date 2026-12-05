@@ -1190,7 +1190,7 @@ namespace ProjectMine.Tests
             yield return BuildRoom();
             var expected = new Dictionary<VehicleKind, (float radius, float height)>
             {
-                { VehicleKind.Atv, (1.04f, 2.08f) },
+                { VehicleKind.Atv, (0.84f, 1.68f) },
                 { VehicleKind.SmallTruck, (1.30f, 3.10f) },
                 { VehicleKind.LargeTruck, (1.30f, 3.10f) },
             };
@@ -1209,12 +1209,12 @@ namespace ProjectMine.Tests
             var all = new List<PlayerCapsule>();
             Assert.AreEqual(3, Garage.Capsules(all));
             var radii = all.Select(c => c.Radius).OrderBy(r => r).ToArray();
-            Assert.AreEqual(1.04f, radii[0], 1e-3f, "Capsules() 목록의 가장 작은 반지름(ATV)");
+            Assert.AreEqual(0.84f, radii[0], 1e-3f, "Capsules() 목록의 가장 작은 반지름(ATV)");
             Assert.AreEqual(1.30f, radii[1], 1e-3f, "Capsules() 목록의 반지름(소형 트럭)");
             Assert.AreEqual(1.30f, radii[2], 1e-3f, "Capsules() 목록의 반지름(대형 트럭)");
             Assert.AreEqual(1, Garage.CapsulesNear(Garage.Get(VehicleKind.LargeTruck).Foot, 0.5f, all), "대형 트럭 발 위치에서 0.5m 안의 캡슐은 대형 트럭뿐이다");
             Assert.AreEqual(1.30f, all[0].Radius, 1e-3f);
-            Debug.Log("[검증] 차량 충돌 캡슐 — ATV 반지름 1.040 / 높이 2.08, 소형·대형 트럭 반지름 1.300 / 높이 3.10, 발은 차 발 skin 아래");
+            Debug.Log("[검증] 차량 충돌 캡슐 — ATV 반지름 0.840 / 높이 1.68, 소형·대형 트럭 반지름 1.300 / 높이 3.10, 발은 차 발 skin 아래");
         }
 
         [UnityTest]

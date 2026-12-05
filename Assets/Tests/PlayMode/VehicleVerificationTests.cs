@@ -76,6 +76,26 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
+        public IEnumerator WorkAtvCannotEnterPickaxeTunnel()
+        {
+            const float radius = 0.8f;
+            foreach (float gap in new[] { 0.4f, 0.8f })
+            {
+                TunYc = F0 + radius * 0.97f;
+                rig.SetSdfXYZ(TunMin, TunMax, TunnelHostSd);
+                rig.CarveLine(new Vector3(6f, TunYc, LaneZ), new Vector3(58f, TunYc, LaneZ), radius, gap);
+                yield return Settle();
+                MeasureTunnel(TunYc, out float width, out float height);
+                var v = Put(4.5f, F0 + 0.1f, LaneZ, 90f);
+                v.Input = Drive(90f);
+                Steps(900);
+                Debug.Log($"[ATV 곡괭이 굴] 간격 {gap:F2}m, 단면 {width:F3}×{height:F3}m, 캡슐 {2f * v.Controller.radius:F2}×{v.Controller.height:F2}m, 끝 x={v.Foot.x:F2}m");
+                Assert.Greater(width, 1.49f, "시험 굴의 폭은 이전 실측치에 가까워야 한다");
+                Assert.Less(v.Foot.x, TunnelMouthX + 1f, "곡괭이 굴 입구에서 막힌다");
+            }
+        }
+
+        [UnityTest]
         public IEnumerator RoundedTunnelDoesNotLiftAtvIntoSideWall()
         {
             const float maxBank = 12f;
@@ -258,7 +278,7 @@ namespace ProjectMine.Tests
         /// <summary>
         /// 경사 끝에 수직 턱이 오는 조합 — 평지 턱 표(<see cref="LedgeTable"/>)가 못 보던 구멍이었다. 사람이 판 굴·림에는 경사 위 단차가 흔하다.
         /// 세 차종은 20° 이하 경사 뒤 1.0m, 40° 이하 경사 뒤 0.9m 턱을 넘는다. 1.2m 일반 턱은 전부 막는다.
-        /// 경계인 1.1m는 로그에 남긴다. 나머지는 턱이 높아지거나 경사가 가팔라져도 결과가 역전되지 않고 종류별로 같다.
+        /// 1.1m 및 30° 뒤 1.0m는 공통 통과 보증 밖의 크기별 경계다. 나머지는 종류별로 같고, 턱이 높아지거나 경사가 가팔라져도 결과가 역전되지 않는다.
         /// </summary>
         [UnityTest]
         public IEnumerator 경사_끝의_턱은_공통_한계와_크기별_경계를_지킨다()
@@ -312,7 +332,8 @@ namespace ProjectMine.Tests
                     if (((ang <= 20f && h <= 1.0f) || (ang <= 40f && h <= 0.9f)) && !ok) failures.Add($"{who}: 경사 {ang:0}도 뒤 {h:0.0}m 턱을 못 넘었다");
                     if (hi > 0 && ok && !passed[ki, ai, hi - 1]) failures.Add($"{who}: 경사 {ang:0}도에서 {heights[hi - 1]:0.0}m 턱은 막히는데 더 높은 {h:0.0}m 턱은 넘었다 (비단조)");
                     if (ai > 0 && h != 1.1f && ok && !passed[ki, ai - 1, hi]) failures.Add($"{who}: {h:0.0}m 턱이 {angles[ai - 1]:0}도 경사 뒤에서는 막히는데 더 가파른 {ang:0}도 뒤에서는 넘었다 (비단조)");
-                    if (ki > 0 && h != 1.1f && ok != passed[0, ai, hi]) failures.Add($"{who}: 경사 {ang:0}도 뒤 {h:0.0}m 턱의 결과({(ok ? "통과" : "막힘")})가 ATV({(passed[0, ai, hi] ? "통과" : "막힘")})와 다르다 — 종류별 한계가 갈렸다");
+                    bool sizeBoundary = h == 1.1f || (ang == 30f && h == 1.0f);
+                    if (ki > 0 && !sizeBoundary && ok != passed[0, ai, hi]) failures.Add($"{who}: 경사 {ang:0}도 뒤 {h:0.0}m 턱의 결과({(ok ? "통과" : "막힘")})가 ATV({(passed[0, ai, hi] ? "통과" : "막힘")})와 다르다 — 종류별 한계가 갈렸다");
                 }
             }
             Assert.IsEmpty(failures, string.Join(" / ", failures));

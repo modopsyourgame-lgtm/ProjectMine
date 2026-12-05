@@ -596,9 +596,11 @@ namespace ProjectMine.Tests
         public IEnumerator X_보이는_캡슐_가장자리를_겨눠도_차량이_잡힌다()
         {
             var v = PlaceAtv(new Vector3(-30f, 0f, 46f), 90f);
-            // z=46.9: 보이는 캡슐 반지름 1 안, 작은 PhysX 레이 프록시 밖.
-            PutPlayer(new Vector3(-34f, 0.02f, 46.9f), 90f);
-            Aim(new Vector3(-30f, 1.04f, 46.9f));
+            // 시각 캡슐 안, 작은 PhysX 레이 프록시 밖인 반지름의 90% 지점을 겨눈다.
+            float radius = VehicleSpec.ControllerRadius(K);
+            float z = v.Foot.z + radius * 0.9f;
+            PutPlayer(new Vector3(-34f, 0.02f, z), 90f);
+            Aim(new Vector3(-30f, v.Foot.y + radius, z));
             var cam = bootstrap.PlayerCamera.transform;
             var ray = new Ray(cam.position, cam.forward);
 
@@ -607,7 +609,8 @@ namespace ProjectMine.Tests
             Debug.Log($"[검증] 캡슐 가장자리 조준: CC 캡슐 맞음={capsuleHit}, Vehicle.Raycast 맞음={vehicleHit} (거리 {hit.distance:0.00}, 법선 {hit.normal:0.0}, collider {(hit.collider == null ? "없음(시각 캡슐 판정)" : hit.collider.name)})");
             Assert.IsFalse(capsuleHit, "무대: 캡슐이 맞히면 캡슐 가장자리 검증이 안 된다");
             Assert.IsTrue(vehicleHit, "보이는 캡슐의 가장자리를 겨눴는데 차량이 안 잡힌다");
-            Assert.AreEqual(3.56f, hit.distance, 0.06f, "캡슐 표면까지의 거리");
+            Vector3 center = v.Foot + Vector3.up * radius;
+            Assert.AreEqual(radius, Vector3.Distance(ray.GetPoint(hit.distance), center), 0.003f, "비스듬한 조준선이 캡슐 표면을 맞힌다");
             Assert.Less(hit.normal.x, -0.35f, "서쪽을 향한 캡슐 법선");
 
             Interactor.ToggleDemolitionMode();
@@ -969,8 +972,8 @@ namespace ProjectMine.Tests
         {
             var v = PlaceAtv(new Vector3(DismountX, F0, centerZ), 90f);
             Vector3 right = DismountCandidate(v, 90f), left = DismountCandidate(v, -90f);
-            Assert.AreEqual(centerZ - 1.69f, right.z, 0.01f, "무대: 오른쪽 후보는 -z 쪽 1.69m 다");
-            Assert.AreEqual(centerZ + 1.69f, left.z, 0.01f, "무대: 왼쪽 후보는 +z 쪽 1.69m 다");
+            Assert.AreEqual(centerZ - 1.49f, right.z, 0.01f, "무대: 오른쪽 후보는 -z 쪽 1.49m다");
+            Assert.AreEqual(centerZ + 1.49f, left.z, 0.01f, "무대: 왼쪽 후보는 +z 쪽 1.49m다");
             AssertDismountAt($"{label} 대조군(아무것도 안 막음)", v, right);
             return (v, right, left);
         }
@@ -1024,12 +1027,13 @@ namespace ProjectMine.Tests
             yield return FlatDismountStage();
             var (v, right, left) = PlaceAtvForDismountChecks("얇은 벽");
 
-            // 차 발자국 가장자리(z 31.15)와 후보 캡슐(z ≤ 30.83) 사이의 틈에 두께 0.2 의 콜라이더 판 (z 30.89 ~ 31.09). 어느 쪽 캡슐과도 안 겹쳐서 ① ② 는 멀쩡하고 시선만 끊긴다.
+            // 차 발자국 가장자리와 후보 캡슐 사이의 틈에 두께 0.2m 판을 놓아 시선만 끊는다.
             // 지형(0.5m 격자 밀도)으로는 이렇게 얇은 벽을 못 만든다 — 표본 사이로 사라진다.
             var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
             try
             {
-                wall.transform.position = new Vector3(DismountX, F0 + 1f, 30.99f);
+                float wallZ = (v.Foot.z - v.Footprint + right.z + Player.radius) * 0.5f;
+                wall.transform.position = new Vector3(DismountX, F0 + 1f, wallZ);
                 wall.transform.localScale = new Vector3(3f, 2f, 0.2f);
                 Physics.SyncTransforms();
                 Assert.IsFalse(Physics.CheckCapsule(new Vector3(right.x, F0 + 0.37f, right.z), new Vector3(right.x, F0 + 1.37f, right.z), Player.radius * 0.95f, PhysicsLayers.VehicleMask(), QueryTriggerInteraction.Ignore),

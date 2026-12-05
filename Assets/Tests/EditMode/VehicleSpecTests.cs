@@ -71,23 +71,23 @@ namespace ProjectMine.Tests
         public void 설계_표의_값_그대로다()
         {
             // 설계 확정본 §1-2
-            Assert.AreEqual(2.0f, VehicleSpec.BodyWidth(VehicleKind.Atv), Eps);
+            Assert.AreEqual(1.60f, VehicleSpec.BodyWidth(VehicleKind.Atv), Eps);
             Assert.AreEqual(2.5f, VehicleSpec.BodyWidth(VehicleKind.SmallTruck), Eps);
             Assert.AreEqual(2.5f, VehicleSpec.BodyWidth(VehicleKind.LargeTruck), Eps);
-            Assert.AreEqual(2.0f, VehicleSpec.BodyHeight(VehicleKind.Atv), Eps);
+            Assert.AreEqual(1.60f, VehicleSpec.BodyHeight(VehicleKind.Atv), Eps);
             Assert.AreEqual(3.0f, VehicleSpec.BodyHeight(VehicleKind.SmallTruck), Eps);
             Assert.AreEqual(3.0f, VehicleSpec.BodyHeight(VehicleKind.LargeTruck), Eps);
-            Assert.AreEqual(new Vector3(2f, 2f, 2f), VehicleSpec.BodySize(VehicleKind.Atv));
+            Assert.AreEqual(new Vector3(1.60f, 1.60f, 1.60f), VehicleSpec.BodySize(VehicleKind.Atv));
             Assert.AreEqual(new Vector3(2.5f, 3f, 2.5f), VehicleSpec.BodySize(VehicleKind.LargeTruck));
 
-            Assert.AreEqual(2.08f, VehicleSpec.EffectiveWidth(VehicleKind.Atv), Eps);
+            Assert.AreEqual(1.68f, VehicleSpec.EffectiveWidth(VehicleKind.Atv), Eps);
             Assert.AreEqual(2.60f, VehicleSpec.EffectiveWidth(VehicleKind.SmallTruck), Eps);
             Assert.AreEqual(2.60f, VehicleSpec.EffectiveWidth(VehicleKind.LargeTruck), Eps);
-            Assert.AreEqual(1.00f, VehicleSpec.ControllerRadius(VehicleKind.Atv), Eps);
+            Assert.AreEqual(0.80f, VehicleSpec.ControllerRadius(VehicleKind.Atv), Eps);
             Assert.AreEqual(1.25f, VehicleSpec.ControllerRadius(VehicleKind.SmallTruck), Eps);
-            Assert.AreEqual(2.00f, VehicleSpec.ControllerHeight(VehicleKind.Atv), Eps);
+            Assert.AreEqual(1.60f, VehicleSpec.ControllerHeight(VehicleKind.Atv), Eps);
             Assert.AreEqual(3.00f, VehicleSpec.ControllerHeight(VehicleKind.LargeTruck), Eps);
-            Assert.AreEqual(2.08f, VehicleSpec.EffectiveHeight(VehicleKind.Atv), Eps);
+            Assert.AreEqual(1.68f, VehicleSpec.EffectiveHeight(VehicleKind.Atv), Eps);
             Assert.AreEqual(3.10f, VehicleSpec.EffectiveHeight(VehicleKind.SmallTruck), Eps);
 
             Assert.AreEqual(45f, VehicleSpec.MaxSlopeDegrees, "드릴로 판 최대 45° 굴을 보증한다");
@@ -107,7 +107,7 @@ namespace ProjectMine.Tests
             // 여기서는 값 자체를 본다 (대형 트럭 CC 반지름, 소형 트럭 CC 높이·차체 길이, 두 트럭의 skinWidth 가 듬성했다).
             var table = new (VehicleKind kind, float bodyW, float bodyH, float bodyL, float e, float skin, float r, float ccH, float effH, float passW, float passH, float eye)[]
             {
-                (VehicleKind.Atv,        2.0f, 2.0f, 2.0f, 2.08f, 0.04f, 1.000f, 2.00f, 2.08f, 2.00f, 2.00f, 1.5f),
+                (VehicleKind.Atv,       1.60f, 1.60f, 1.60f, 1.68f, 0.04f, 0.800f, 1.60f, 1.68f, 1.60f, 1.60f, 1.5f),
                 (VehicleKind.SmallTruck, 2.5f, 3.0f, 2.5f, 2.60f, 0.05f, 1.250f, 3.00f, 3.10f, 2.50f, 3.00f, 2.2f),
                 (VehicleKind.LargeTruck, 2.5f, 3.0f, 2.5f, 2.60f, 0.05f, 1.250f, 3.00f, 3.10f, 2.50f, 3.00f, 2.2f),
             };

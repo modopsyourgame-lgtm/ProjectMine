@@ -685,7 +685,7 @@ namespace ProjectMine.Tests
 
             var one = DriveIntoMine();
             float wallStop = 15f - Atv.Footprint;   // 끝 벽 면(x=15) 앞에 발자국 원이 닿는 자리
-            Debug.Log($"[검증] 입구 1단계 — 실제 ATV(최고 속도 {VehicleSpec.MaxSpeed(K):0} m/s): 도달 {one.Reached}, 끝 x={one.EndX:0.00} y={one.EndY:0.00} (끝 벽 앞 기대 {wallStop:0.00}), 막힘 플래그 {one.Blocked}, 최고 속도 {one.MaxSpeed:0.0}");
+            Debug.Log($"[검증] 입구 1단계 — 실제 ATV(최고 속도 {VehicleSpec.MaxSpeed(K):0} m/s): 도달 {one.Reached}, 끝 x={one.EndX:0.00} y={one.EndY:0.00} (벽에서 {(15f - one.EndX) * 100f:0.0}cm 앞, 기대 x={wallStop:0.00}), 막힘 플래그 {one.Blocked}, 최고 속도 {one.MaxSpeed:0.0}");
             Assert.IsFalse(one.Reached, "1단계인데 ATV 가 광산 안(x≥17)에 들어갔다");
             Assert.IsTrue(one.Blocked, "막혔는데 스톨 가드가 안 섰다");
             Assert.Less(one.EndX, 15f, "ATV 가 끝 벽(x=15)을 넘었다");

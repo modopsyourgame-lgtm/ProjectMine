@@ -43,10 +43,13 @@ namespace ProjectMine.World
 
         // ── 차체 치수 (시각 자리표시자 · 사용자 명세) ──
 
-        /// <summary>차체 치수는 시각과 충돌 캡슐에 동일하게 적용한다.</summary>
-        public static float BodyWidth(VehicleKind kind) => kind == VehicleKind.Atv ? 2.0f : 2.5f;
+        /// <summary>촘촘하게 판 곡괭이 굴 실측 폭 1.536m보다 6.4cm 큰 업무용 ATV의 차체 한도 (m).</summary>
+        public const float AtvBodySize = 1.60f;
 
-        // 직립 캡슐의 높이는 지름 이상이다. ATV는 폭 2m를 유지하고 최소 높이를 쓴다.
+        /// <summary>차체 치수는 시각 모델의 한도와 충돌 캡슐에 공통 적용한다.</summary>
+        public static float BodyWidth(VehicleKind kind) => kind == VehicleKind.Atv ? AtvBodySize : 2.5f;
+
+        // 직립 캡슐의 높이는 지름 이상이다. ATV는 지름과 같은 높이를 쓴다.
         public static float BodyHeight(VehicleKind kind) => kind == VehicleKind.Atv ? BodyWidth(kind) : 3.0f;
 
         public static float BodyLength(VehicleKind kind) => BodyWidth(kind);

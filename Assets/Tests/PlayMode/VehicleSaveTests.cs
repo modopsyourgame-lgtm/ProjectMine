@@ -191,7 +191,14 @@ namespace ProjectMine.Tests
             string vehicleSlots = Slots(v.Inventory);
             string playerSlots = Slots(Inv);
             Assert.AreEqual(135f, heading, 0.01f);
-            Assert.IsTrue(SaveNow().Ok);
+            // 예전 2m ATV가 선 위치와 화물을 당시 형식으로 기록한다. 차 크기는 저장 파일에 없다.
+            var legacy = v.Motor.P;
+            legacy.Radius = 1f;
+            legacy.Height = 2f;
+            v.Motor.Reconfigure(legacy);
+            var legacySave = CaptureNow();
+            legacySave.version = SaveVersion.VehicleCameraDistance;
+            WriteFile(legacySave);
 
             // 망친다: 다른 곳·다른 방향으로 옮기고, 인벤을 비우고, 내 인벤도 바꾼다.
             v.Seat(new Vector3(-20f, 0.04f, 60f), 10f);
@@ -208,6 +215,8 @@ namespace ProjectMine.Tests
             Assert.AreEqual(1, load.RestoredVehicles);
             Assert.AreEqual(0, load.ReturnedVehicles);
             Assert.IsTrue(v.IsPlaced);
+            Assert.AreEqual(VehicleSpec.ControllerRadius(K), v.Controller.radius, 0.001f);
+            Assert.AreEqual(VehicleSpec.ControllerHeight(K), v.Controller.height, 0.001f);
             AssertPose(foot, heading, v, 0.01f, "불러온 직후");
             Assert.AreEqual(vehicleSlots, Slots(v.Inventory), "차량 인벤이 칸 단위로 안 같다");
             Assert.AreEqual(playerSlots, Slots(Inv), "플레이어 인벤이 안 돌아왔다");
