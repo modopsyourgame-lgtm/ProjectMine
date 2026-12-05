@@ -1618,8 +1618,11 @@ namespace ProjectMine.Tests
             Assert.IsTrue(Player.IsRidingVehicle);
             var cam = bootstrap.PlayerCamera.transform;
             var limits = VehicleSpec.CameraDistances(K);
+            var body = v.transform.Find("Body");
+            var driver = body.Find("Driver");
             float Distance() => Vector3.Distance(cam.position, v.Foot + Vector3.up * v.EyeHeight);
             Assert.AreEqual(limits.Default, Distance(), 0.02f);
+            Assert.IsTrue(driver.gameObject.activeInHierarchy);
 
             var settings = InputSystem.settings;
             var previousBackground = settings.backgroundBehavior;
@@ -1642,10 +1645,32 @@ namespace ProjectMine.Tests
                     Scroll(120f);
                     yield return null;
                 }
-                Steps(90);
                 Assert.AreEqual(limits.Min, Garage.CameraDistance(K));
-                Assert.AreEqual(limits.Min, Distance(), 0.02f);
-                for (int i = 0; i < 13; i++)
+                Assert.IsTrue(Garage.CameraFirstPerson(K));
+                Assert.IsFalse(driver.gameObject.activeInHierarchy, "운전석 시점으로 들어갈 때 운전자를 숨긴다");
+                Assert.IsNotEmpty(body.GetComponentsInChildren<Renderer>(), "차체 렌더는 남긴다");
+                Assert.Greater(Vector3.Distance(cam.position, v.DriverEye), 0.1f, "운전석으로 즉시 뛰지 않는다");
+                Steps(90);
+                Assert.Less(Vector3.Distance(cam.position, v.DriverEye), 0.02f);
+
+                float heading = cam.eulerAngles.y;
+                Player.UpdateVehicleLook(true, new Vector2(300f, -120f));
+                Assert.AreEqual(30f, Mathf.DeltaAngle(heading, cam.eulerAngles.y), 0.01f);
+                Assert.Less(Vector3.Distance(cam.position, v.DriverEye), 0.02f, "1인칭 자유시점은 운전석에서 움직이지 않는다");
+                Player.UpdateVehicleLook(false, Vector2.zero);
+                Garage.Step(Dt);
+                Assert.That(Mathf.Abs(Mathf.DeltaAngle(v.HeadingDeg, cam.eulerAngles.y)), Is.InRange(1f, 29f));
+                Steps(90);
+                Assert.AreEqual(0f, Mathf.DeltaAngle(v.HeadingDeg, cam.eulerAngles.y), 0.2f);
+
+                Scroll(-120f);
+                yield return null;
+                Assert.IsFalse(Garage.CameraFirstPerson(K));
+                Assert.AreEqual(limits.Min + VehicleSpec.CameraWheelStep, Garage.CameraDistance(K));
+                Steps(90);
+                Assert.IsTrue(driver.gameObject.activeInHierarchy, "3인칭으로 나오면 운전자 렌더가 돌아온다");
+                Assert.AreEqual(limits.Min + VehicleSpec.CameraWheelStep, Distance(), 0.02f);
+                for (int i = 0; i < 12; i++)
                 {
                     Scroll(-120f);
                     yield return null;
@@ -1660,7 +1685,7 @@ namespace ProjectMine.Tests
                 yield return null;
                 Assert.AreEqual(3, Hotbar.SelectedIndex);
                 Assert.AreEqual(limits.Max, Garage.CameraDistance(K));
-                Debug.Log($"[차량 카메라] ATV 기본 {limits.Default:0.0}m / 최소 {limits.Min:0.0}m / 최대 {limits.Max:0.0}m, 하차 후 핫바 4→3");
+                Debug.Log($"[차량 카메라] ATV 기본 {limits.Default:0.0}m / {limits.Min:0.0}m에서 운전석·자유시점 / 3인칭 복귀·최대 {limits.Max:0.0}m, 하차 후 핫바 4→3");
             }
             finally
             {

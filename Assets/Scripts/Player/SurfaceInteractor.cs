@@ -431,7 +431,9 @@ namespace ProjectMine.Player
             if (vehicle != null)
             {
                 float distance = vehicles.CameraDistance(vehicle.Kind) + direction * VehicleSpec.CameraWheelStep;
-                controller.SetVehicleCameraDistance(vehicles.SetCameraDistance(vehicle.Kind, distance));
+                bool firstPerson = direction < 0 && distance <= VehicleSpec.CameraDistances(vehicle.Kind).Min;
+                controller.SetVehicleCameraDistance(vehicles.SetCameraDistance(vehicle.Kind, distance, firstPerson), firstPerson);
+                vehicle.HideDriverFromRideCamera(controller.RideCameraHidesDriver);
                 return;
             }
             StepHotbar(direction);   // 위로 굴리면 왼쪽 칸
@@ -3033,7 +3035,9 @@ namespace ProjectMine.Player
             if (DemolitionMode) SetDemolitionMode(false);
             v.Input = default;
             v.IsRidden = true;
-            controller.BeginVehicleRide(v.Foot, v.EyeHeight, v.HeadingDeg, vehicles.CameraDistance(v.Kind));
+            controller.BeginVehicleRide(v.Foot, v.EyeHeight, v.HeadingDeg, vehicles.CameraDistance(v.Kind),
+                vehicles.CameraFirstPerson(v.Kind), v.DriverEye);
+            v.HideDriverFromRideCamera(controller.RideCameraHidesDriver);
             v.Wake();
 
             // 타기 전에 누른 사유("철거 모드 해제", 설치 거부 …)는 운전 안내 위에 남지 않게 지운다 — 탄 뒤에 나온 사유만 운전 안내를 이긴다 (Update 의 riding 분기).
@@ -3111,7 +3115,12 @@ namespace ProjectMine.Player
         public void BindVehicleHooks()
         {
             if (vehicles == null) return;
-            vehicles.RiderFollow = (v, dt) => { if (controller != null) controller.OnVehicleMoved(v.Foot, v.HeadingDeg, dt, v.VisualLeanDegrees.y); };
+            vehicles.RiderFollow = (v, dt) =>
+            {
+                if (controller == null) return;
+                controller.OnVehicleMoved(v.Foot, v.HeadingDeg, dt, v.VisualLeanDegrees.y, v.DriverEye);
+                v.HideDriverFromRideCamera(controller.RideCameraHidesDriver);
+            };
             vehicles.DismountSpot = FindDismountSpotForSave;
             vehicles.RiderReleased -= OnVehicleRiderReleased;
             vehicles.RiderReleased += OnVehicleRiderReleased;

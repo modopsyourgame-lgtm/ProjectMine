@@ -69,6 +69,7 @@ namespace ProjectMine.World
 
         readonly Vehicle[] vehicles = new Vehicle[VehicleSpec.KindCount];
         readonly float[] cameraDistances = new float[VehicleSpec.KindCount];
+        readonly bool[] cameraFirstPerson = new bool[VehicleSpec.KindCount];
 
         public float CameraDistance(VehicleKind kind)
         {
@@ -76,12 +77,15 @@ namespace ProjectMine.World
             return distance > 0f ? distance : VehicleSpec.CameraDistances(kind).Default;
         }
 
-        public float SetCameraDistance(VehicleKind kind, float distance)
+        public bool CameraFirstPerson(VehicleKind kind) => cameraFirstPerson[(int)kind];
+
+        public float SetCameraDistance(VehicleKind kind, float distance, bool firstPerson = false)
         {
             var limits = VehicleSpec.CameraDistances(kind);
             float selected = float.IsNaN(distance) || float.IsInfinity(distance) || distance <= 0f
                 ? limits.Default : Mathf.Clamp(distance, limits.Min, limits.Max);
             cameraDistances[(int)kind] = selected;
+            cameraFirstPerson[(int)kind] = firstPerson && selected == limits.Min;
             return selected;
         }
 
@@ -93,10 +97,13 @@ namespace ProjectMine.World
             return distances;
         }
 
-        public void RestoreCameraDistances(float[] distances)
+        public bool[] CaptureCameraFirstPerson() => (bool[])cameraFirstPerson.Clone();
+
+        public void RestoreCameraDistances(float[] distances, bool[] firstPerson = null)
         {
             for (int i = 0; i < cameraDistances.Length; i++)
-                SetCameraDistance((VehicleKind)i, distances != null && i < distances.Length ? distances[i] : 0f);
+                SetCameraDistance((VehicleKind)i, distances != null && i < distances.Length ? distances[i] : 0f,
+                    firstPerson != null && i < firstPerson.Length && firstPerson[i]);
         }
         readonly VehicleMotor[] motors = new VehicleMotor[VehicleSpec.KindCount];
         readonly List<Vector3Int> cellBuffer = new List<Vector3Int>(64);

@@ -89,6 +89,25 @@ namespace ProjectMine.World
         /// <summary>운전석 눈높이 (발 기준, m).</summary>
         public float EyeHeight => VehicleSpec.EyeHeight(Kind);
 
+        /// <summary>운전석에서의 시점. 차대의 이동과 방위를 따르며 표시 몸통의 쏠림은 받지 않는다.</summary>
+        public Vector3 DriverEye => transform.TransformPoint(new Vector3(DriverBootPosition.x,
+            Mathf.Min(DriverBootPosition.y + DriverModelHeight * 0.88f, VehicleSpec.BodyHeight(Kind) - 0.15f), DriverBootPosition.z));
+
+        Vector3 DriverBootPosition => Kind switch
+        {
+            VehicleKind.SmallTruck => new Vector3(0.18f, 1.24f, 0.42f),
+            VehicleKind.LargeTruck => new Vector3(-0.12f, 1.21f, 1.55f),
+            _ => new Vector3(0f, 0.98f, -0.07f),
+        };
+
+        float DriverModelHeight => Kind == VehicleKind.Atv ? 1.18f : 1.12f;
+
+        internal void HideDriverFromRideCamera(bool hide)
+        {
+            bool show = IsRidden && !hide;
+            if (driver != null && driver.activeSelf != show) driver.SetActive(show);
+        }
+
         /// <summary>발자국 원의 반지름 = 충돌 유효 반지름 r + skin = 유효 폭 E / 2. 상호작용 거리·설치물 칸 점유·차량끼리 간격이 이 반지름을 쓴다.</summary>
         public float Footprint => VehicleSpec.EffectiveWidth(Kind) * 0.5f;
 
@@ -319,15 +338,8 @@ namespace ProjectMine.World
             driverRoot.SetParent(root, false);
             var model = Instantiate(prefab, driverRoot, false);
             Bounds bounds = ModelBounds(driverRoot, model.GetComponentsInChildren<MeshFilter>(true));
-            var bootPosition = Kind switch
-            {
-                VehicleKind.SmallTruck => new Vector3(0.18f, 1.24f, 0.42f),
-                VehicleKind.LargeTruck => new Vector3(-0.12f, 1.21f, 1.55f),
-                _ => new Vector3(0f, 0.98f, -0.07f),
-            };
-            float height = Kind == VehicleKind.Atv ? 1.18f : 1.12f;
-            driverRoot.localPosition = (bootPosition - root.localPosition) / vehicleScale;
-            driverRoot.localScale = Vector3.one * (height / (bounds.size.y * vehicleScale));
+            driverRoot.localPosition = (DriverBootPosition - root.localPosition) / vehicleScale;
+            driverRoot.localScale = Vector3.one * (DriverModelHeight / (bounds.size.y * vehicleScale));
             model.transform.localPosition -= new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
             driverMaterial = TexturedMaterial(modelMaterial, texture, "Miner driver");
             foreach (var renderer in model.GetComponentsInChildren<MeshRenderer>(true))

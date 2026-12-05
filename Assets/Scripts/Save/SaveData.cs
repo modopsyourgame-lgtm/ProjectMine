@@ -76,6 +76,8 @@ namespace ProjectMine.Save
 
         // VehicleKind 순서의 카메라 거리 (v18). 땅에 설치하지 않은 차종도 포함한다.
         public float[] vehicleCameraDistances = Array.Empty<float>();
+        // VehicleKind 순서의 운전석 시점 선택 (v19). v17·18의 기본값은 3인칭이다.
+        public bool[] vehicleFirstPerson = Array.Empty<bool>();
 
         /// <summary>
         /// 이 파일을 저장할 때의 "처음 상태 지형" 지문 (16진수 문자열, TerrainGenerator.Fingerprint).
@@ -384,6 +386,7 @@ namespace ProjectMine.Save
         /// 지형 **생성 규칙**(지층·광석 덩어리 분포·밀도 규약)이 바뀌어도 올린다 — 델타는 그 규칙으로 만든 처음 상태와의 차이라서다.
         /// (손맛 조절로 값을 바꾸는 동안에는 올리지 않아도 terrainFingerprint 가 어긋남을 잡는다.)
         ///
+        /// 19 — 차종별 운전석 시점(vehicleFirstPerson). 17·18은 3인칭으로 복원한다.
         /// 18 — 차종별 카메라 거리(vehicleCameraDistances). 17은 기본 카메라 거리로 복원한다.
         /// 17 — 차량과 내용물을 기존 금고에 넣지 못했을 때 보관하는 vehicleRecovery.
         /// 16 — 입구 확장 + 차량. SaveFile.entranceStage(광산 입구 확장 단계 1~3 — 파낸 모양은 terrainDelta 가 이미 싣는다, 단계 정수만 따로 저장한다).
@@ -427,7 +430,7 @@ namespace ProjectMine.Save
         /// 2 — 광산수레(위치 + 인벤 20칸 + 보유 여부) 추가.
         /// 1 — 첫 형식. 플레이어 / 경제 / 인벤 / 곡괭이 / 복셀 델타.
         /// </summary>
-        public const int CurrentVersion = 18;
+        public const int CurrentVersion = 19;
         public const int MinimumReadableVersion = 17;
 
         /// <summary>

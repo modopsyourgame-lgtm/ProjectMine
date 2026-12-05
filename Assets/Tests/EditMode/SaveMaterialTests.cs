@@ -488,19 +488,20 @@ namespace ProjectMine.Tests
         // ── 버전 · 지문 ──────────────────────────────────────────────
 
         [Test]
-        public void 현재_세이브_버전은_18이고_16_이하_파일은_거부한다()
+        public void 현재_세이브_버전은_19이고_16_이하_파일은_거부한다()
         {
-            Assert.AreEqual(SaveVersion.VehicleCameraDistance, SaveFormat.CurrentVersion, "차종별 카메라 거리는 v18");
+            Assert.AreEqual(SaveVersion.VehicleFirstPerson, SaveFormat.CurrentVersion, "차종별 운전석 시점은 v19");
             Assert.AreEqual("save01-density.json", SaveFormat.FileName);
 
             var file = SaveSystem.Capture(world, null, null, null, null, null, null, out _);
-            Assert.AreEqual(18, file.version);
+            Assert.AreEqual(19, file.version);
             string json = JsonUtility.ToJson(file, prettyPrint: true);
             StringAssert.Contains("\"materialDelta\"", json);
             StringAssert.Contains("\"veinOverrides\"", json);
             StringAssert.Contains("\"entranceStage\"", json);
             StringAssert.Contains("\"vehicleRecovery\"", json);
             StringAssert.Contains("\"vehicleCameraDistances\"", json);
+            StringAssert.Contains("\"vehicleFirstPerson\"", json);
             StringAssert.Contains("\"vehicles\"", json);   // 3단계 차량 배열도 같은 16 (비어 있어도 필드는 실린다)
 
             foreach (int old in new[] { 16, 15, 14, 13, 1 })

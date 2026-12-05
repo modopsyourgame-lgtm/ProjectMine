@@ -95,6 +95,9 @@ namespace ProjectMine.Player
         float trackedVehicleDistance;
         float desiredVehicleCameraDistance;
         float easedVehicleCameraDistance;
+        bool vehicleFirstPerson;
+        float vehicleOrbitWeight;
+        Vector3 vehicleDriverEye;
         bool vehicleCameraDistanceLimited;
         int vehicleCameraMask;
         bool vehicleFreeLook;
@@ -176,22 +179,29 @@ namespace ProjectMine.Player
         /// 위치는 차량이 움직일 때마다 <see cref="OnVehicleMoved"/> 로 받는다.
         /// </summary>
         public void BeginVehicleRide(Vector3 vehicleFoot, float eyeHeight, float heading,
-            float cameraDistance = VehicleSpec.AtvCameraDistance)
+            float cameraDistance = VehicleSpec.AtvCameraDistance, bool firstPerson = false, Vector3? driverEye = null)
         {
             if (IsRiding) return;
             BeginRide(vehicleFoot, 0f, eyeHeight, false, true);
             vehicleCameraMask = PhysicsLayers.VehicleMask();
             vehicleFreeLook = false;
+            vehicleFirstPerson = firstPerson;
             desiredVehicleCameraDistance = cameraDistance;
             easedVehicleCameraDistance = cameraDistance;
             ResetVehicleCamera(vehicleFoot + Vector3.up * eyeHeight, heading);
-            OnVehicleMoved(vehicleFoot, heading, 0f);
+            OnVehicleMoved(vehicleFoot, heading, 0f, driverEye: driverEye);
         }
 
-        internal void SetVehicleCameraDistance(float distance) => desiredVehicleCameraDistance = distance;
+        internal bool RideCameraHidesDriver => vehicleFirstPerson || vehicleOrbitWeight < 0.65f;
+
+        internal void SetVehicleCameraDistance(float distance, bool firstPerson)
+        {
+            desiredVehicleCameraDistance = distance;
+            vehicleFirstPerson = firstPerson;
+        }
 
         /// <summary>차량을 움직인 프레임에 플레이어와 카메라를 함께 갱신한다.</summary>
-        public void OnVehicleMoved(Vector3 vehicleFoot, float heading, float dt, float bodyRoll = 0f)
+        public void OnVehicleMoved(Vector3 vehicleFoot, float heading, float dt, float bodyRoll = 0f, Vector3? driverEye = null)
         {
             if (!IsRidingVehicle) return;
             bool relocated = (vehicleFoot - transform.position).sqrMagnitude >
@@ -201,7 +211,9 @@ namespace ProjectMine.Player
 
             float blend = 1f - Mathf.Exp(-dt / VehicleCameraFollowTime);
             easedVehicleCameraDistance = Mathf.Lerp(easedVehicleCameraDistance, desiredVehicleCameraDistance, blend);
+            vehicleOrbitWeight = Mathf.Lerp(vehicleOrbitWeight, vehicleFirstPerson ? 0f : 1f, blend);
             Vector3 focus = vehicleFoot + Vector3.up * rideEye;
+            vehicleDriverEye = driverEye ?? focus;
             if (relocated) ResetVehicleCamera(focus, heading);
             if (vehicleFreeLook) TrackVehicleOrbit(focus);
             else if (!relocated)
@@ -210,7 +222,7 @@ namespace ProjectMine.Player
                 var followFocus = Vector3.Lerp(trackedVehicleFocus, focus, blend);
                 trackedVehicleFocus = focus + Vector3.ClampMagnitude(followFocus - focus, VehicleCameraMaxPositionLag);
                 trackedVehicleYaw = Mathf.LerpAngle(trackedVehicleYaw, heading, turnBlend);
-                trackedVehiclePitch = Mathf.Lerp(trackedVehiclePitch, VehicleCameraPitch, blend);
+                trackedVehiclePitch = Mathf.Lerp(trackedVehiclePitch, vehicleFirstPerson ? 0f : VehicleCameraPitch, blend);
                 float targetRoll = Mathf.Clamp(bodyRoll * VehicleCameraRollFraction, -VehicleCameraMaxRoll, VehicleCameraMaxRoll);
                 trackedVehicleRoll = Mathf.Lerp(trackedVehicleRoll, targetRoll, turnBlend);
             }
@@ -221,9 +233,10 @@ namespace ProjectMine.Player
         void RenderVehicleCamera(Vector3 focus, float dt)
         {
             Quaternion view = Quaternion.Euler(trackedVehiclePitch, trackedVehicleYaw, 0f);
-            Vector3 offset = trackedVehicleFocus - focus + view * Vector3.back * easedVehicleCameraDistance;
+            Vector3 orbitOffset = trackedVehicleFocus - focus + view * Vector3.back * easedVehicleCameraDistance;
+            Vector3 offset = Vector3.Lerp(vehicleDriverEye - focus, orbitOffset, vehicleOrbitWeight);
             float desiredDistance = offset.magnitude;
-            Vector3 back = offset / desiredDistance;
+            Vector3 back = desiredDistance > 0.0001f ? offset / desiredDistance : view * Vector3.back;
             bool obstructed = Physics.SphereCast(focus, VehicleCameraRadius, back, out var hit, desiredDistance,
                 vehicleCameraMask, QueryTriggerInteraction.Ignore);
             float safeDistance = obstructed ? Mathf.Max(0f, hit.distance - VehicleCameraClearance) : desiredDistance;
@@ -235,7 +248,8 @@ namespace ProjectMine.Player
             trackedVehicleDistance = Mathf.Min(trackedVehicleDistance, safeDistance);
             vehicleCameraDistanceLimited = obstructed || trackedVehicleDistance < desiredDistance - 0.001f;
 
-            Quaternion rotation = Quaternion.LookRotation(-back, Vector3.up);
+            Quaternion orbitView = Quaternion.LookRotation(-orbitOffset, Vector3.up);
+            Quaternion rotation = Quaternion.Slerp(view, orbitView, vehicleOrbitWeight);
             if (trackedVehicleRoll != 0f) rotation *= Quaternion.AngleAxis(trackedVehicleRoll, Vector3.forward);
             cam.transform.SetPositionAndRotation(focus + back * trackedVehicleDistance, rotation);
         }
@@ -252,8 +266,9 @@ namespace ProjectMine.Player
         {
             trackedVehicleFocus = focus;
             trackedVehicleYaw = heading;
-            trackedVehiclePitch = VehicleCameraPitch;
+            trackedVehiclePitch = vehicleFirstPerson ? 0f : VehicleCameraPitch;
             trackedVehicleRoll = 0f;
+            vehicleOrbitWeight = vehicleFirstPerson ? 0f : 1f;
             trackedVehicleDistance = easedVehicleCameraDistance;
             vehicleCameraDistanceLimited = false;
         }

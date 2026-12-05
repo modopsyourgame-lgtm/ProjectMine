@@ -113,6 +113,29 @@ namespace ProjectMine.Tests
             Assert.IsFalse(Garage.IsPlaced(VehicleKind.LargeTruck));
         }
 
+        [Test]
+        public void 운전석_시점은_차종별로_저장되고_v18_최소_거리는_삼인칭으로_열린다()
+        {
+            var min = VehicleSpec.CameraDistances(VehicleKind.SmallTruck).Min;
+            Garage.SetCameraDistance(VehicleKind.SmallTruck, min, firstPerson: true);
+            Assert.IsTrue(SaveNow().Ok);
+            Garage.RestoreCameraDistances(null);
+            Assert.IsTrue(LoadNow().Ok);
+            Assert.AreEqual(min, Garage.CameraDistance(VehicleKind.SmallTruck));
+            CollectionAssert.AreEqual(new[] { false, true, false }, Garage.CaptureCameraFirstPerson());
+
+            var legacy = CaptureNow();
+            legacy.version = SaveVersion.VehicleCameraDistance;
+            string json = JsonUtility.ToJson(legacy, prettyPrint: true);
+            int property = json.IndexOf(",\n    \"vehicleFirstPerson\"", System.StringComparison.Ordinal);
+            Assert.GreaterOrEqual(property, 0);
+            int endArray = json.IndexOf(']', property);
+            File.WriteAllText(savePath, json.Remove(property, endArray - property + 1));
+            Assert.IsTrue(LoadNow().Ok);
+            Assert.AreEqual(min, Garage.CameraDistance(VehicleKind.SmallTruck));
+            CollectionAssert.AreEqual(new[] { false, false, false }, Garage.CaptureCameraFirstPerson());
+        }
+
         void Steps(int frames)
         {
             for (int i = 0; i < frames; i++) Garage.Step(Dt);

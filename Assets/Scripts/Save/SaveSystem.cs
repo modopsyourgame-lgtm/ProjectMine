@@ -231,7 +231,11 @@ namespace ProjectMine.Save
             }
 
             CaptureVehicles(file, vehicles);
-            if (vehicles != null) file.vehicleCameraDistances = vehicles.CaptureCameraDistances();
+            if (vehicles != null)
+            {
+                file.vehicleCameraDistances = vehicles.CaptureCameraDistances();
+                file.vehicleFirstPerson = vehicles.CaptureCameraFirstPerson();
+            }
             if (vehicles != null && vehicles.PendingRecovery.Count > 0)
             {
                 var recovery = vehicles.PendingRecovery;
@@ -1307,7 +1311,7 @@ namespace ProjectMine.Save
                 {
                     Physics.SyncTransforms();   // Generate 가 방금 만든 지형 콜라이더를 아래 설치 판정 질의가 보게 한다
                     RestoreVehicles(vehicles, vehicleEntries, inventory, overflow, ref report);
-                    vehicles.RestoreCameraDistances(file.vehicleCameraDistances);
+                    vehicles.RestoreCameraDistances(file.vehicleCameraDistances, file.vehicleFirstPerson);
                 }
                 foreach (var slot in displaced) ReturnItem(slot.Type, slot.Count, inventory, overflow);
                 if (vehicles != null) RecoverSlots(overflow, file.vehicleRecovery?.slotTypes, file.vehicleRecovery?.slotCounts, "보관 대기");

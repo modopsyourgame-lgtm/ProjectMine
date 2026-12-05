@@ -29,5 +29,6 @@ namespace ProjectMine.Tests
 
         public const int VehicleRecovery = 17;
         public const int VehicleCameraDistance = 18;
+        public const int VehicleFirstPerson = 19;
     }
 }
