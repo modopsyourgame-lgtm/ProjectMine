@@ -86,21 +86,12 @@ namespace ProjectMine.World
         /// </summary>
         public Vector3 LastGroundedFoot { get; private set; }
 
-        /// <summary>운전석 눈높이 (발 기준, m).</summary>
+        /// <summary>3인칭 추적 높이 (차량 발 기준, m).</summary>
         public float EyeHeight => VehicleSpec.EyeHeight(Kind);
 
-        /// <summary>운전석에서의 시점. 차대의 이동과 방위를 따르며 표시 몸통의 쏠림은 받지 않는다.</summary>
-        public Vector3 DriverEye => transform.TransformPoint(new Vector3(DriverBootPosition.x,
-            Mathf.Min(DriverBootPosition.y + DriverModelHeight * 0.88f, VehicleSpec.BodyHeight(Kind) - 0.15f), DriverBootPosition.z));
-
-        Vector3 DriverBootPosition => Kind switch
-        {
-            VehicleKind.SmallTruck => new Vector3(0.18f, 1.24f, 0.42f),
-            VehicleKind.LargeTruck => new Vector3(-0.12f, 1.21f, 1.55f),
-            _ => new Vector3(0f, 0.98f, -0.07f),
-        };
-
-        float DriverModelHeight => Kind == VehicleKind.Atv ? 1.18f : 1.12f;
+        /// <summary>숨겨진 상태에서도 표시 운전자와 같은 위치를 쓰는 운전석 눈.</summary>
+        public Vector3 DriverEye => driver != null ? driver.transform.TransformPoint(driverEyeOffset)
+            : transform.TransformPoint(Vector3.up * EyeHeight);
 
         internal void HideDriverFromRideCamera(bool hide)
         {
@@ -326,6 +317,22 @@ namespace ProjectMine.World
             });
         }
 
+        // Driver.obj의 정사영에서 읽은 기준점. 앉은 모델의 발목·무릎·엉덩이·맨정수리 길이를 펴서 신장을 환산한다.
+        const float DriverMeshSole = -0.474854f;
+        const float DriverMeshHelmet = 0.476318f;
+        static readonly Vector3 DriverMeshAnkle = new(0f, -0.397f, 0.115f);
+        static readonly Vector3 DriverMeshKnee = new(0f, -0.061f, 0.142f);
+        static readonly Vector3 DriverMeshHip = new(0f, -0.106f, -0.155f);
+        static readonly Vector3 DriverMeshCrown = new(0f, 0.416f, 0.063f);
+        static readonly Vector3 DriverMeshSeat = new(0f, -0.158f, -0.162f);
+        static readonly Vector3 DriverMeshEyes = new(0f, 0.326f, 0.115f);
+        static readonly float DriverMeshStature = DriverMeshAnkle.y - DriverMeshSole
+            + Vector3.Distance(DriverMeshAnkle, DriverMeshKnee)
+            + Vector3.Distance(DriverMeshKnee, DriverMeshHip)
+            + Vector3.Distance(DriverMeshHip, DriverMeshCrown);
+
+        Vector3 driverEyeOffset;
+
         void BuildDriver(Transform root, float vehicleScale)
         {
             const string path = "VehicleModels/Driver";
@@ -338,9 +345,11 @@ namespace ProjectMine.World
             driverRoot.SetParent(root, false);
             var model = Instantiate(prefab, driverRoot, false);
             Bounds bounds = ModelBounds(driverRoot, model.GetComponentsInChildren<MeshFilter>(true));
-            driverRoot.localPosition = (DriverBootPosition - root.localPosition) / vehicleScale;
-            driverRoot.localScale = Vector3.one * (DriverModelHeight / (bounds.size.y * vehicleScale));
-            model.transform.localPosition -= new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
+            float importScale = bounds.size.y / (DriverMeshHelmet - DriverMeshSole);
+            driverRoot.localPosition = (VehicleSpec.DriverSeat(Kind) - root.localPosition) / vehicleScale;
+            driverRoot.localScale = Vector3.one * (VehicleSpec.DriverStandingHeight / (DriverMeshStature * importScale * vehicleScale));
+            model.transform.localPosition -= DriverMeshSeat * importScale;
+            driverEyeOffset = (DriverMeshEyes - DriverMeshSeat) * importScale;
             driverMaterial = TexturedMaterial(modelMaterial, texture, "Miner driver");
             foreach (var renderer in model.GetComponentsInChildren<MeshRenderer>(true))
                 renderer.sharedMaterial = driverMaterial;

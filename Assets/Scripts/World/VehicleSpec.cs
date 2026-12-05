@@ -180,8 +180,18 @@ namespace ProjectMine.World
 
         // ── 탑승 ──
 
-        /// <summary>운전석 눈높이 (발 기준, m).</summary>
+        /// <summary>3인칭 추적 카메라가 바라보는 높이 (차량 발 기준, m).</summary>
         public static float EyeHeight(VehicleKind kind) => kind == VehicleKind.Atv ? 1.5f : 2.2f;
+
+        public const float DriverStandingHeight = 1.77f;
+
+        /// <summary>앉은 광부의 엉덩이가 닿는 지점 (차량 발 기준, m).</summary>
+        public static Vector3 DriverSeat(VehicleKind kind) => kind switch
+        {
+            VehicleKind.SmallTruck => new Vector3(0.25f, 1.60f, 0.30f),
+            VehicleKind.LargeTruck => new Vector3(-0.30f, 1.62f, 1.16f),
+            _ => new Vector3(0f, 1.11f, -0.25f),
+        };
 
         public const float AtvCameraDistance = 4.5f;
         public const float CameraWheelStep = 0.5f;

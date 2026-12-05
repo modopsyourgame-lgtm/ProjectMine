@@ -1613,6 +1613,45 @@ namespace ProjectMine.Tests
         }
 
         [UnityTest]
+        public IEnumerator 운전자는_같은_사람_크기로_앉고_카메라는_차종별_얼굴_높이에_놓인다(
+            [Values(VehicleKind.Atv, VehicleKind.SmallTruck, VehicleKind.LargeTruck)] VehicleKind kind)
+        {
+            Inv.Add(ItemDatabase.ItemOf(kind), 1);
+            Assert.IsTrue(Garage.Install(kind, new Vector3(-30f, 0f, 46f), 90f));
+            Steps(40);
+            var v = Garage.Get(kind);
+            var driver = v.transform.Find("Body/Driver");
+            Assert.IsNotNull(driver);
+            var seat = v.transform.InverseTransformPoint(driver.position);
+            Assert.Less(Vector3.Distance(VehicleSpec.DriverSeat(kind), seat), 0.01f);
+
+            var bounds = driver.GetComponentInChildren<MeshRenderer>(true).bounds;
+            // 헬멧 포함 포즈 높이 0.951m, 발목·무릎·엉덩이·맨정수리를 펴서 잰 원본 신장 1.281m.
+            float standingHeight = bounds.size.y * (1.281f / 0.951f);
+            Assert.That(standingHeight, Is.InRange(1.75f, 1.80f));
+            float helmet = bounds.max.y - v.Foot.y;
+            Vector3 eye = v.transform.InverseTransformPoint(v.DriverEye);
+            Assert.AreEqual(0.876f, helmet - seat.y, 0.015f, "앉은 엉덩이부터 헬멧 끝까지의 높이");
+            Assert.AreEqual(0.207f, helmet - eye.y, 0.015f, "카메라 눈은 헬멧 끝보다 한 얼굴 위쪽 반 길이 아래다");
+            Assert.AreEqual(0.383f, eye.z - seat.z, 0.015f, "앉은 자세에서 눈은 엉덩이보다 앞에 있다");
+
+            if (kind != VehicleKind.Atv)
+            {
+                var chassis = v.transform.Find("Body/Model/Chassis").GetComponentInChildren<MeshRenderer>();
+                Assert.Less(bounds.max.y, chassis.bounds.max.y - 0.04f, "운전자의 헬멧이 운전석 지붕 아래에 있다");
+            }
+
+            PutPlayer(new Vector3(-33f, 0.02f, 46f), 90f);
+            Garage.SetCameraDistance(kind, VehicleSpec.CameraDistances(kind).Min, firstPerson: true);
+            Interactor.HandleRideToggle();
+            Assert.IsTrue(v.IsRidden);
+            Assert.IsFalse(driver.gameObject.activeInHierarchy);
+            Assert.Less(Vector3.Distance(v.DriverEye, bootstrap.PlayerCamera.transform.position), 0.02f);
+            Debug.Log($"[운전자 실측] {kind}: 서 있는 키 환산 {standingHeight:F3}m, 앉은 모델 높이 {bounds.size.y:F3}m, 차량 발→헬멧 {helmet:F3}m, 차량 발→눈 {eye.y:F3}m");
+            yield return null;
+        }
+
+        [UnityTest]
         public IEnumerator 탑승_휠은_카메라_거리를_부드럽게_바꾸고_하차_휠은_핫바를_고른다()
         {
             var v = PlaceAtv(new Vector3(-30f, 0f, 46f), 90f);
